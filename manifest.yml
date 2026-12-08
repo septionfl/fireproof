@@ -5,15 +5,22 @@ modules:
       resolver:
         function: resolver
       render: native
-      title: cg-app
+      title: ContextGuard
   function:
     - key: resolver
-      handler: index.handler
+      handler: resolvers/index.handler
 resources:
   - key: main
-    path: src/frontend/index.jsx
+    path: src/frontend/index.tsx
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - storage:app
 app:
   runtime:
+    # D-25: same major version as local Node v24.23.0; the fallback is nodejs22.x.
     name: nodejs24.x
     memoryMB: 256
     architecture: arm64
