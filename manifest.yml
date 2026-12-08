@@ -1,0 +1,20 @@
+modules:
+  jira:projectPage:
+    - key: cg-app-hello-world-project-page
+      resource: main
+      resolver:
+        function: resolver
+      render: native
+      title: cg-app
+  function:
+    - key: resolver
+      handler: index.handler
+resources:
+  - key: main
+    path: src/frontend/index.jsx
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/9233083f-73c1-4b40-b4f0-ed25259b0944
