@@ -20,6 +20,7 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
+    "@forge/api": "^8.6.0",
     "@forge/bridge": "^7.5.0",
     "@forge/kvs": "^2.1.4",
     "@forge/react": "^12.6.1",
