@@ -80,6 +80,13 @@ export type Change =
   | { type: "CONDITION_CHANGED"; elementId: string; from: string[]; to: string[] }
   | { type: "UNSUPPORTED_FIELD_CHANGED"; elementId: string };
 
+// The first class says that the engine supports the change. Whether the evidence still holds
+// is read from the verdict, so the class is not called evaluated.
+// classifyChange gives these, but the type is here and not in classify.ts, because
+// the frontend labels the classes and classify.ts reaches node:crypto through
+// resolveConstraint.
+export type ChangeClass = "MAPPED_SUPPORTED" | "MAPPED_UNRESOLVED" | "SUPPORTED_UNMAPPED" | "NOT_EVALUATED";
+
 export type ConditionalRule = { invariantKey: string; field: "intent"; values: string[]; validValues: string[] };
 
 // Representation is the JSON form of the element, one value or an array. The base FHIR
