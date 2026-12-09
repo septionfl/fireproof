@@ -47,12 +47,18 @@ export type InvariantDef = {
   elementIds: string[];
 };
 
+// A snapshot holds the content of a specification only. Where and when it was imported is
+// kept with the assessment, so one definition from two bundles is stored once.
+// Type, kind, derivation and fhirVersion let resolveConstraint refuse a definition that it
+// does not support.
 export type SpecSnapshot = {
   hash: string;
   canonical: string;
   version: string;
-  sourceUrl: string;
-  accessedAt?: string;
+  type: string;
+  kind: string;
+  derivation: string;
+  fhirVersion: string;
   elements: ElementDef[];
   invariants: InvariantDef[];
 };
