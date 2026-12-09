@@ -27,15 +27,22 @@ function hasOnlyKeys(value: Record<string, unknown>, keys: readonly string[]): b
   return Object.keys(value).every((key) => keys.includes(key));
 }
 
+// An absolute URL is a string that parses as a URL with no base, so one that only starts like a URL
+// is malformed. The parser drops whitespace at both ends of its
+// input, so a string that has some is no URL as it is written, and it is malformed too
+//  (decided 9 Dec).
+function isAbsoluteUrl(reference: string): boolean {
+  return reference === reference.trim() && URL.canParse(reference);
+}
+
 // Four forms are unsupported: identifier-only, extension, logical reference and
 // absolute URL. A logical reference is one with an identifier (FHIR R4, Reference.identifier), so
-// the identifier covers the first and the third. An absolute URL is a string that parses as a URL
-// with no base, so one that only starts like a URL is malformed.
+// the identifier covers the first and the third.
 export function invalidReferenceDetail(value: unknown): "UNSUPPORTED_REFERENCE_FORM" | "MALFORMED_REFERENCE" | undefined {
   if (!isPlainObject(value)) {
     return "MALFORMED_REFERENCE";
   }
-  const hasAbsoluteUrl = typeof value.reference === "string" && URL.canParse(value.reference);
+  const hasAbsoluteUrl = typeof value.reference === "string" && isAbsoluteUrl(value.reference);
   if (value.identifier !== undefined || value.extension !== undefined || hasAbsoluteUrl) {
     return "UNSUPPORTED_REFERENCE_FORM";
   }

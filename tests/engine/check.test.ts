@@ -137,8 +137,13 @@ test.each([
 // that only starts like a URL and cannot be parsed as one is not an absolute URL.
 // A pattern reads an array of one string as that string, so the second row fails when
 // the type of reference is not checked.
+// A URL parser drops whitespace at both ends of its input, so a reference that has some is no
+// absolute URL as it is written (decided 9 Dec).
 test.each([
   { name: "a URL that cannot be parsed", requester: { reference: "https://[broken" } },
+  { name: "a space before a URL", requester: { reference: " https://example.org/Practitioner/s1" } },
+  { name: "a space after a URL", requester: { reference: "https://example.org/Practitioner/s1 " } },
+  { name: "a tab before a URL", requester: { reference: "\thttps://example.org/Practitioner/s1" } },
   { name: "a reference in an array", requester: { reference: ["Practitioner/s1"] } },
   { name: "a key that D-02 does not list", requester: { reference: "Practitioner/synthetic-1", id: "r1" } },
   { name: "a display and no reference", requester: { display: "x" } },
