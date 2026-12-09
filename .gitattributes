@@ -1,0 +1,2 @@
+* text=auto eol=lf
+src/sample/specs/us-core/*.json -text
