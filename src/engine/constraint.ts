@@ -77,8 +77,8 @@ function unregisteredInvariantNaming(spec: SpecSnapshot, elementId: string): Inv
   );
 }
 
-// The constraint gets its own arrays, so that changing a constraint cannot change the registry.
-function copyOfRule(rule: ConditionalRule): ConditionalRule {
+// The registry is frozen and a constraint is plain data, so the constraint gets its own arrays.
+function copyOfRule(rule: SupportedInvariant["rule"]): ConditionalRule {
   return { ...rule, values: [...rule.values], validValues: [...rule.validValues] };
 }
 

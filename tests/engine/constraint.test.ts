@@ -1,8 +1,8 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { hashJson } from "../../src/engine/canonical";
 import { constraintHash, isRootLevel, resolveConstraint } from "../../src/engine/constraint";
-import { recognizeInvariant } from "../../src/engine/registry";
+import { recognizeInvariant, SUPPORTED_CLAIMS, SUPPORTED_INVARIANTS } from "../../src/engine/registry";
 import { normalizeSnapshot } from "../../src/engine/snapshot";
 import type { SpecSnapshot } from "../../src/engine/types";
 import syntheticV1 from "../../src/sample/specs/synthetic/synthetic-v1.json";
@@ -74,6 +74,13 @@ test("synthetic dosageInstruction resolves in both versions", () => {
   expect(resolveConstraint(v1, DOSAGE)).toStrictEqual({ kind: "ELEMENT", profileCanonical: SYN, elementId: DOSAGE,
     min: 0, max: "*", representation: "ARRAY", valueKind: "complex", allowedTypes: ["Dosage"] });
   expect(resolveConstraint(v2, DOSAGE)).toMatchObject({ kind: "ELEMENT", min: 1, max: "*" });
+});
+
+// The JSON form follows the base element, so a profile that limits
+// dosageInstruction to 0..1 still gets an array.
+test("dosageInstruction limited to 0..1 keeps representation ARRAY", () => {
+  expect(resolveConstraint(withCardinality(syntheticV1, DOSAGE, 0, "1"), DOSAGE)).toMatchObject({ kind: "ELEMENT",
+    min: 0, max: 1, representation: "ARRAY" });
 });
 
 test.each([
@@ -166,4 +173,46 @@ test("constraint hashes differ across versions and are stable", () => {
   expect(a).not.toBe(constraintHash(resolveConstraint(s610, REQ)));
   expect(a).toBe(constraintHash(resolveConstraint(s311, REQ)));
   expect(a).toBe(hashJson(resolveConstraint(s311, REQ)));
+});
+
+function unfrozenPaths(value: unknown, path: string): string[] {
+  if (typeof value !== "object" || value === null) {
+    return [];
+  }
+  const unfrozenInside = Object.entries(value).flatMap(([key, inner]) => unfrozenPaths(inner, `${path}.${key}`));
+  return Object.isFrozen(value) ? unfrozenInside : [path, ...unfrozenInside];
+}
+
+// The process shares one registry and every constraint hash is made from it, so
+// no caller may be able to change an entry or an array inside one.
+test("the registry is frozen, with every entry and every array inside it", () => {
+  expect([
+    ...unfrozenPaths(SUPPORTED_INVARIANTS, "SUPPORTED_INVARIANTS"),
+    ...unfrozenPaths(SUPPORTED_CLAIMS, "SUPPORTED_CLAIMS"),
+  ]).toEqual([]);
+});
+
+// The types reject sort() on these arrays. This stands for a caller that got around the types.
+function sortInPlace(value: unknown): void {
+  if (Array.isArray(value)) {
+    value.sort();
+  }
+}
+
+// Sorting validValues for display changed the hash of every later constraint,
+// so stored evidence stopped matching. The modules are loaded again for this test, so that a
+// registry that can be changed does not reach the other tests.
+test("a caller that sorts the valid values of a recognized invariant cannot change the constraint hash", async () => {
+  vi.resetModules();
+  const isolatedRegistry = await import("../../src/engine/registry");
+  const isolatedConstraint = await import("../../src/engine/constraint");
+  const hashBefore = isolatedConstraint.constraintHash(isolatedConstraint.resolveConstraint(s610, REQ));
+  const recognized = s610.invariants
+    .filter((invariant) => invariant.key === "us-core-21")
+    .map((invariant) => isolatedRegistry.recognizeInvariant(invariant, US_CORE_MR));
+
+  expect(() => {
+    sortInPlace(recognized[0]?.rule.validValues);
+  }).toThrow(TypeError);
+  expect(isolatedConstraint.constraintHash(isolatedConstraint.resolveConstraint(s610, REQ))).toBe(hashBefore);
 });

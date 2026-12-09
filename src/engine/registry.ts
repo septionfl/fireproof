@@ -1,27 +1,34 @@
 import { sha256Hex } from "./canonical";
-import type { ConditionalRule, InvariantDef } from "./types";
+import type { InvariantDef } from "./types";
 
 // This file is the contract of what ContextGuard evaluates (V12-05). A change to it needs a new
 // REGISTRY_VERSION.
+// rule has the fields of ConditionalRule, read-only. resolveConstraint copies it into the
+// constraint.
 export type SupportedInvariant = {
-  profileCanonical: string;
-  key: string;
-  severity: "error";
-  expressionHash: string;
-  ownerElementId: string;
-  appliesTo: string;
-  rule: ConditionalRule;
+  readonly profileCanonical: string;
+  readonly key: string;
+  readonly severity: "error";
+  readonly expressionHash: string;
+  readonly ownerElementId: string;
+  readonly appliesTo: string;
+  readonly rule: {
+    readonly invariantKey: string;
+    readonly field: "intent";
+    readonly values: readonly string[];
+    readonly validValues: readonly string[];
+  };
 };
 
 // Representation comes from the base FHIR element (base.max "1" is SINGLE, anything else is
 // ARRAY), so it is set here and not read from max in the profile.
 export type SupportedClaim = {
-  profileCanonical: string;
-  elementId: string;
-  valueKind: "primitive" | "complex";
-  representation: "SINGLE" | "ARRAY";
-  allowedTypes: readonly string[];
-  invariantKeys: readonly string[];
+  readonly profileCanonical: string;
+  readonly elementId: string;
+  readonly valueKind: "primitive" | "complex";
+  readonly representation: "SINGLE" | "ARRAY";
+  readonly allowedTypes: readonly string[];
+  readonly invariantKeys: readonly string[];
 };
 
 const US_CORE_MEDICATION_REQUEST = "http://hl7.org/fhir/us/core/StructureDefinition/us-core-medicationrequest";
@@ -66,6 +73,21 @@ export const SUPPORTED_CLAIMS: readonly SupportedClaim[] = [
     invariantKeys: [],
   },
 ];
+
+// The process shares one registry, and every constraint hash is made from it.
+// A caller that changed an entry, for example by sorting validValues for display, would give
+// every later constraint another hash, and stored evidence would stop matching. The read-only
+// types do not stop a caller that gets around them, so the values are frozen too, with the
+// arrays inside the entries.
+function freezeDeep(value: unknown): void {
+  if (typeof value === "object" && value !== null) {
+    Object.values(value).forEach(freezeDeep);
+    Object.freeze(value);
+  }
+}
+
+freezeDeep(SUPPORTED_INVARIANTS);
+freezeDeep(SUPPORTED_CLAIMS);
 
 // An invariant is recognized only when its profile, key and severity
 // are the registered ones, its expression is the registered one character for character, and it
