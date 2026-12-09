@@ -18,12 +18,18 @@ function isPrimitiveType(type: string): boolean {
   return /^[a-z]/.test(type);
 }
 
+// Review of Task 10, finding 1: an element without a type (one that has a contentReference, for
+// example) is no candidate, and every() alone would let an empty list through.
 function isOneKindOfType(types: readonly string[]): boolean {
-  return types.every(isPrimitiveType) || types.every((type) => !isPrimitiveType(type));
+  return types.length > 0 && (types.every(isPrimitiveType) || types.every((type) => !isPrimitiveType(type)));
 }
 
-function isSameList(left: readonly string[], right: readonly string[]): boolean {
-  return left.length === right.length && left.every((member, index) => member === right[index]);
+// Review of Task 10, finding 2: the registry compares types sorted (plan Task 7, rule 4 of
+// resolveConstraint), so the filter does too.
+function haveSameMembers(left: readonly string[], right: readonly string[]): boolean {
+  const sortedLeft = [...left].sort();
+  const sortedRight = [...right].sort();
+  return sortedLeft.length === sortedRight.length && sortedLeft.every((member, index) => member === sortedRight[index]);
 }
 
 function isOptionalMadeRequired(change: Extract<Change, { type: "CARDINALITY_CHANGED" }>): boolean {
@@ -49,7 +55,7 @@ function candidatesOf({ source, target }: SpecPair): Candidate[] {
       !change.elementId.endsWith("[x]") &&
       isUnconditionalAndUnsliced(sourceElement) &&
       isUnconditionalAndUnsliced(targetElement) &&
-      isSameList(sourceElement.types, targetElement.types) &&
+      haveSameMembers(sourceElement.types, targetElement.types) &&
       isOneKindOfType(targetElement.types);
     return isCandidate
       ? [{ profileCanonical: target.canonical, elementId: change.elementId, types: [...targetElement.types], from: change.from, to: change.to }]
@@ -72,16 +78,22 @@ export function findTighteningCandidates(pairs: SpecPair[]): Candidate[] {
 
 // D-01: a claim gets its JSON form from base.max of the element ("1" is SINGLE, anything else is
 // ARRAY), and normalizeSnapshot leaves base out, so the CLI reads it from the file.
-const BaseMaxSchema = z.object({
-  snapshot: z.object({ element: z.array(z.object({ id: z.string(), base: z.object({ max: z.string() }).optional() })) }),
-});
+// Review of Task 10, finding 3: each element is read on its own, so an element without a readable
+// base.max is the only one that is printed as unknown.
+const ElementListSchema = z.object({ snapshot: z.object({ element: z.array(z.unknown()) }) });
+const ElementBaseMaxSchema = z.object({ id: z.string(), base: z.object({ max: z.string() }) });
 
 type PackageDefinition = { snapshot: SpecSnapshot; baseMaxByElementId: Map<string, string> };
 
-function baseMaxByElementId(rawDefinition: unknown): Map<string, string> {
-  const parsed = BaseMaxSchema.safeParse(rawDefinition);
-  const elements = parsed.success ? parsed.data.snapshot.element : [];
-  return new Map(elements.flatMap((element) => (element.base === undefined ? [] : [[element.id, element.base.max]])));
+export function baseMaxByElementId(rawDefinition: unknown): Map<string, string> {
+  const definition = ElementListSchema.safeParse(rawDefinition);
+  const elements = definition.success ? definition.data.snapshot.element : [];
+  return new Map(
+    elements.flatMap((rawElement) => {
+      const element = ElementBaseMaxSchema.safeParse(rawElement);
+      return element.success ? [[element.data.id, element.data.base.max]] : [];
+    }),
+  );
 }
 
 // Plan Task 10, Step 3: a file that normalizeSnapshot refuses is left out with one line of warning.

@@ -11,6 +11,8 @@
 
 Skrip hanya membaca file `StructureDefinition-*.json` di tingkat atas kedua folder. Folder `example/` tidak dibaca.
 
+**Setelah perbaikan (9 Des 2026 pukul 22:21:39 WIB):** skrip dijalankan ulang pada kedua package yang sama, dan hasil Step 5 tetap sama: exit code 0, stdout dan stderr kosong. Perbaikannya: elemen tanpa tipe bukan kandidat, tipe kedua versi dibandingkan setelah diurutkan, dan `base.max` dibaca per elemen.
+
 ## Pengecekan mandiri dari JSON mentah
 
 Output kosong itu diperiksa dengan skrip terpisah yang membaca file JSON yang sama secara langsung, tanpa `normalizeSnapshot`, `diffSnapshots`, maupun filter di `find-tightening.ts`.

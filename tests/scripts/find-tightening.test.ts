@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { findTighteningCandidates } from "../../scripts/find-tightening";
+import { baseMaxByElementId, findTighteningCandidates } from "../../scripts/find-tightening";
 import { normalizeSnapshot } from "../../src/engine/snapshot";
 import type { SpecSnapshot } from "../../src/engine/types";
 import syntheticV1 from "../../src/sample/specs/synthetic/synthetic-v1.json";
@@ -61,6 +61,7 @@ test.each([
   { name: "a choice element", pair: syntheticPair(CHOICE, CHOICE) },
   { name: "slicing in the source", pair: syntheticPair(SLICING, {}) },
   { name: "slicing in the target", pair: syntheticPair({}, SLICING) },
+  { name: "no type at all", pair: syntheticPair({ type: [] }, { type: [] }) },
   { name: "another type in the target", pair: syntheticPair({}, { type: [{ code: "Timing" }] }) },
   { name: "a primitive type beside a complex one", pair: syntheticPair(TWO_KINDS, TWO_KINDS) },
   { name: "a condition in the source", pair: syntheticPair(CONDITION, {}) },
@@ -84,4 +85,34 @@ test("candidates are ordered by canonical, then by element id", () => {
     { profileCanonical: US_CORE, elementId: "MedicationRequest.priority", types: ["code"], ...optionalToRequired },
     { profileCanonical: SYN, elementId: DOSAGE, types: ["Dosage"], from: { min: 0, max: "*" }, to: { min: 1, max: "*" } },
   ]);
+});
+
+// The types of the two versions are compared as the registry compares
+// them, sorted first, so their order does not matter.
+test("the same types in another order are still a candidate", () => {
+  const pair = syntheticPair({ type: [{ code: "Dosage" }, { code: "Timing" }] }, { type: [{ code: "Timing" }, { code: "Dosage" }] });
+  expect(findTighteningCandidates([pair])).toEqual([
+    { profileCanonical: SYN, elementId: DOSAGE, types: ["Timing", "Dosage"], from: { min: 0, max: "*" }, to: { min: 1, max: "*" } },
+  ]);
+});
+
+// Base.max is read element by element, so one element that has no
+// readable base.max does not hide the value of the others.
+test("an element without a readable base.max leaves the other elements readable", () => {
+  const definition = {
+    snapshot: {
+      element: [
+        { id: "MedicationRequest.priority", base: { max: "1" } },
+        { id: "MedicationRequest.note", base: { max: 5 } },
+        { id: "MedicationRequest.intent" },
+        { id: "MedicationRequest.dosageInstruction", base: { max: "*" } },
+      ],
+    },
+  };
+  expect(baseMaxByElementId(definition)).toEqual(
+    new Map([
+      ["MedicationRequest.priority", "1"],
+      ["MedicationRequest.dosageInstruction", "*"],
+    ]),
+  );
 });
