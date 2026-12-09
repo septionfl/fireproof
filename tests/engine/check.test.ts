@@ -128,13 +128,18 @@ test.each([
   { name: "an extension only", requester: { extension: [false] } },
   { name: "a type and an identifier",
     requester: { type: "Practitioner", identifier: { system: "https://example.org/ids", value: "synthetic-1" } } },
-  { name: "an absolute URL", requester: { reference: "https://example.org/fhir/Practitioner/synthetic-1" } },
+  { name: "an absolute URL", requester: { reference: "https://example.org/Practitioner/s1" } },
 ])("a Reference with $name is an unsupported form", ({ requester }) => {
   expect(observeElement(mr({ requester }), R610)).toEqual({ kind: "INVALID_SHAPE", detail: "UNSUPPORTED_REFERENCE_FORM" });
 });
 
-// The pattern of reference is ^[A-Z][A-Za-z]+\/[A-Za-z0-9\-.]{1,64}$.
+// Reference is a string with the pattern ^[A-Z][A-Za-z]+\/[A-Za-z0-9\-.]{1,64}$. A string
+// that only starts like a URL and cannot be parsed as one is not an absolute URL.
+// A pattern reads an array of one string as that string, so the second row fails when
+// the type of reference is not checked.
 test.each([
+  { name: "a URL that cannot be parsed", requester: { reference: "https://[broken" } },
+  { name: "a reference in an array", requester: { reference: ["Practitioner/s1"] } },
   { name: "a key that D-02 does not list", requester: { reference: "Practitioner/synthetic-1", id: "r1" } },
   { name: "a display and no reference", requester: { display: "x" } },
   { name: "a resource type in lower case", requester: { reference: "practitioner/synthetic-1" } },
@@ -189,10 +194,20 @@ test("F43: two items of an array element that is limited to 0..1 are disjoint fr
 
 // Only Reference and Dosage have a validator. resolveConstraint gives no ELEMENT constraint
 // for another complex type, so the test makes one.
+const CATEGORY: ElementConstraint = { kind: "ELEMENT", profileCanonical: "t", elementId: "MedicationRequest.category",
+  min: 0, max: "*", representation: "ARRAY", valueKind: "complex", allowedTypes: ["CodeableConcept"] };
+
 test("a value of a complex type without a validator is not counted", () => {
-  const category: ElementConstraint = { kind: "ELEMENT", profileCanonical: "t", elementId: "MedicationRequest.category",
-    min: 0, max: "*", representation: "ARRAY", valueKind: "complex", allowedTypes: ["CodeableConcept"] };
-  expect(observeElement(mr({ category: [{ text: "x" }] }), category)).toEqual({ kind: "INVALID_SHAPE", detail: "TYPE_NOT_SUPPORTED" });
+  expect(observeElement(mr({ category: [{ text: "x" }] }), CATEGORY)).toEqual({ kind: "INVALID_SHAPE", detail: "TYPE_NOT_SUPPORTED" });
+});
+
+// A type that the engine cannot validate is refused before the data is
+// read, so that it never gets a count, not even 0. The second row has another fault in its data.
+test.each<{ name: string; resource: unknown }>([
+  { name: "no such element in the resource", resource: mr({}) },
+  { name: "a pair beside the element", resource: mr({ _category: { id: "x" } }) },
+])("a complex type without a validator is refused with $name", ({ resource }) => {
+  expect(observeElement(resource, CATEGORY)).toEqual({ kind: "INVALID_SHAPE", detail: "TYPE_NOT_SUPPORTED" });
 });
 
 // Every primitive type that the plan lists, with a value of that type. false and 0
@@ -238,13 +253,32 @@ test("a value of a primitive type that the plan does not list is not counted", (
     detail: "UNSUPPORTED_PRIMITIVE_TYPE" });
 });
 
+// The same for a primitive type. The first three rows are the cases
+// that the decision names, and the last two have another fault in their data.
+const BINARY = primitive("base64Binary");
+const BINARIES: ElementConstraint = { ...BINARY, max: "*", representation: "ARRAY" };
+
+test.each<{ name: string; resource: unknown; constraint: ElementConstraint }>([
+  { name: "a pair and no value", resource: mr({ _value: { id: "x" } }), constraint: BINARY },
+  { name: "pairs in an array and no values", resource: mr({ _value: [{ id: "x" }] }), constraint: BINARIES },
+  { name: "no such element in the resource", resource: mr({}), constraint: BINARY },
+  { name: "a value in an array", resource: mr({ value: ["AAAA"] }), constraint: BINARY },
+  { name: "null for both value and pair", resource: mr({ value: null, _value: null }), constraint: BINARY },
+])("a primitive type that the plan does not list is refused with $name", ({ resource, constraint }) => {
+  expect(observeElement(resource, constraint)).toEqual({ kind: "INVALID_SHAPE", detail: "UNSUPPORTED_PRIMITIVE_TYPE" });
+});
+
 // A position is there when its value or its extension pair is valid, and the pair is
 // valid with a non-empty extension list or with an id. A value or a pair that is given and wrong
-// makes the shape invalid, whatever the other one is. null is counted as absent, as the plan does
-// for a complex value.
+// makes the shape invalid, whatever the other one is. One null with no partner is counted as
+// absent, as the plan does for a complex value. A value and a pair that are both null are
+// NULL_PAIR, as the plan says for one position.
 test.each<{ name: string; resource: unknown; expected: Observation }>([
   { name: "no value and no pair", resource: mr({}), expected: { kind: "EXACT", count: 0 } },
   { name: "a null value", resource: mr({ authoredOn: null }), expected: { kind: "EXACT", count: 0 } },
+  { name: "a null pair and no value", resource: mr({ _authoredOn: null }), expected: { kind: "EXACT", count: 0 } },
+  { name: "null for both value and pair", resource: mr({ authoredOn: null, _authoredOn: null }),
+    expected: { kind: "INVALID_SHAPE", detail: "NULL_PAIR" } },
   { name: "a pair that has an id", resource: mr({ _authoredOn: { id: "a1" } }), expected: { kind: "EXACT", count: 1 } },
   { name: "a pair with an empty extension list", resource: mr({ _authoredOn: { extension: [] } }),
     expected: { kind: "INVALID_SHAPE", detail: "BAD_EXTENSION_PAIR" } },
@@ -270,6 +304,8 @@ test.each<{ name: string; resource: unknown; expected: Observation }>([
     expected: { kind: "INVALID_SHAPE", detail: "NULL_PAIR" } },
   { name: "null for both value and pair",
     resource: mr({ instantiatesUri: [PROTOCOL_A, null], _instantiatesUri: [null, null] }),
+    expected: { kind: "INVALID_SHAPE", detail: "NULL_PAIR" } },
+  { name: "null in place of both arrays", resource: mr({ instantiatesUri: null, _instantiatesUri: null }),
     expected: { kind: "INVALID_SHAPE", detail: "NULL_PAIR" } },
   { name: "a bad value", resource: mr({ instantiatesUri: [PROTOCOL_A, ""] }), expected: { kind: "INVALID_SHAPE", detail: "BAD_VALUE" } },
   { name: "a bad pair", resource: mr({ instantiatesUri: [PROTOCOL_A], _instantiatesUri: [{}] }),

@@ -10,15 +10,12 @@ const DOSAGE_KEYS: readonly string[] = ["text", "sequence", "patientInstruction"
 // Relative reference pattern: a relative literal reference such as Practitioner/synthetic-1.
 const RELATIVE_REFERENCE = /^[A-Z][A-Za-z]+\/[A-Za-z0-9\-.]{1,64}$/;
 
-// An absolute URL starts with a scheme and a colon (RFC 3986, section 3.1).
-const URI_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
-
 // The values are those of JSON text, where an object that is not an array is a plain one.
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isNonEmptyString(value: unknown): value is string {
+export function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
 }
 
@@ -32,12 +29,13 @@ function hasOnlyKeys(value: Record<string, unknown>, keys: readonly string[]): b
 
 // Four forms are unsupported: identifier-only, extension, logical reference and
 // absolute URL. A logical reference is one with an identifier (FHIR R4, Reference.identifier), so
-// the identifier covers the first and the third.
+// the identifier covers the first and the third. An absolute URL is a string that parses as a URL
+// with no base, so one that only starts like a URL is malformed.
 export function invalidReferenceDetail(value: unknown): "UNSUPPORTED_REFERENCE_FORM" | "MALFORMED_REFERENCE" | undefined {
   if (!isPlainObject(value)) {
     return "MALFORMED_REFERENCE";
   }
-  const hasAbsoluteUrl = typeof value.reference === "string" && URI_SCHEME.test(value.reference);
+  const hasAbsoluteUrl = typeof value.reference === "string" && URL.canParse(value.reference);
   if (value.identifier !== undefined || value.extension !== undefined || hasAbsoluteUrl) {
     return "UNSUPPORTED_REFERENCE_FORM";
   }

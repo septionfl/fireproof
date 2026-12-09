@@ -44,6 +44,19 @@ test.each<{ name: string; proven: Proven; constraint: ElementConstraint }>([
   expect(relate(proven, constraint)).toBe("OVERLAPS");
 });
 
+// Relate reads the intent of interval evidence as it reads that of an exact count. No
+// test had interval evidence against a conditional rule, so none failed when a mutation left the
+// intent of an interval out.
+test.each<{ name: string; proven: Proven; relation: string }>([
+  { name: "R610: INTERVAL 0..1, intent order", proven: { kind: "INTERVAL", min: 0, max: 1, intent: "order" },
+    relation: "OVERLAPS" },
+  { name: "R610: INTERVAL 0..1, intent plan", proven: { kind: "INTERVAL", min: 0, max: 1, intent: "plan" },
+    relation: "ENTAILS" },
+  { name: "R610: INTERVAL 0..1, no intent", proven: { kind: "INTERVAL", min: 0, max: 1 }, relation: "UNDETERMINED_INTENT" },
+])("$name is $relation", ({ proven, relation }) => {
+  expect(relate(proven, R610)).toBe(relation);
+});
+
 // For an intent that the rule names, the lowest count allowed is max(min, 1), so a min
 // above 1 stays. No bundled rule has one, and no test failed when the mutation run put 1
 // in its place.
