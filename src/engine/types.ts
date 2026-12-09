@@ -65,12 +65,16 @@ export type SpecSnapshot = {
 
 export type ConditionalRule = { invariantKey: string; field: "intent"; values: string[]; validValues: string[] };
 
+// Representation is the JSON form of the element, one value or an array. The base FHIR
+// element sets it, not max in the profile: an element that repeats in the base resource is an
+// array even where a profile limits it to 0..1.
 export type ElementConstraint = {
   kind: "ELEMENT";
   profileCanonical: string;
   elementId: string;
   min: number;
   max: MaxCard;
+  representation: "SINGLE" | "ARRAY";
   valueKind: "primitive" | "complex";
   allowedTypes: string[];
   conditional?: ConditionalRule;
@@ -156,6 +160,7 @@ export const ConstraintSchema: z.ZodType<Constraint> = z.discriminatedUnion("kin
       elementId: z.string(),
       min: CountSchema,
       max: MaxCardSchema,
+      representation: z.enum(["SINGLE", "ARRAY"]),
       valueKind: z.enum(["primitive", "complex"]),
       allowedTypes: z.array(z.string()),
       conditional: ConditionalRuleSchema.optional(),

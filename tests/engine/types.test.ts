@@ -9,7 +9,7 @@ import { ConstraintSchema, ProvenSchema, REASON_CODES, ReconcileInputSchema } fr
 const view = { id: "e1", artifactHash: "h1", specHash: "s1", constraintHash: "c1", origin: "SERVER_CHECK",
   proven: { kind: "EXACT", count: 1 }, trusted: true, complete: true };
 const input = { constraint: { kind: "ELEMENT", profileCanonical: "p", elementId: "MedicationRequest.requester",
-    min: 1, max: 1, valueKind: "complex", allowedTypes: ["Reference"] },
+    min: 1, max: 1, representation: "SINGLE", valueKind: "complex", allowedTypes: ["Reference"] },
   targetSpecHash: "s1", currentArtifactHash: "h1", applicability: { status: "APPLICABLE" }, evidence: [view] };
 
 test("accepts a well-formed input", () => {
@@ -34,6 +34,14 @@ test("rejects inverted intervals and constraints, and unsafe integers", () => {
   expect(ConstraintSchema.safeParse({ ...input.constraint, min: 2, max: 1 }).success).toBe(false);
   expect(ProvenSchema.safeParse({ kind: "EXACT", count: 2 ** 53 }).success).toBe(false);
   expect(ProvenSchema.safeParse({ kind: "INTERVAL", min: 3, max: "*" }).success).toBe(true);
+});
+
+// The JSON form of an element, one value or an array, is part of an ELEMENT constraint.
+test("an ELEMENT constraint needs representation SINGLE or ARRAY", () => {
+  const withoutRepresentation = Object.fromEntries(Object.entries(input.constraint).filter(([key]) => key !== "representation"));
+  expect(ConstraintSchema.safeParse(withoutRepresentation).success).toBe(false);
+  expect(ConstraintSchema.safeParse({ ...input.constraint, representation: "LIST" }).success).toBe(false);
+  expect(ConstraintSchema.safeParse({ ...input.constraint, representation: "ARRAY" }).success).toBe(true);
 });
 
 test("accepts INVALID_SHAPE observations and rejects unknown origins", () => {
