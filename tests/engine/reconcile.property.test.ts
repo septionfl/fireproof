@@ -122,18 +122,22 @@ function bindsToTarget(drawnClaim: Claim, entry: EvidenceFields): boolean {
   );
 }
 
+function checkBoundTo(drawnClaim: Claim, proven: Proven): EvidenceFields {
+  return {
+    artifactHash: CURRENT,
+    specHash: drawnClaim.targetSpecHash,
+    constraintHash: drawnClaim.targetConstraintHash,
+    origin: "SERVER_CHECK",
+    proven,
+    trusted: true,
+    complete: true,
+  };
+}
+
 // An exact count with an intent, so that the conditional rule of the requester claim can be read.
 function boundCheckOf(drawnClaim: Claim): fc.Arbitrary<{ fields: EvidenceFields; count: number; intent: string }> {
   return fc.tuple(count, recordedIntent).map(([provenCount, provenIntent]) => ({
-    fields: {
-      artifactHash: CURRENT,
-      specHash: drawnClaim.targetSpecHash,
-      constraintHash: drawnClaim.targetConstraintHash,
-      origin: "SERVER_CHECK",
-      proven: exactOf(provenCount, provenIntent),
-      trusted: true,
-      complete: true,
-    },
+    fields: checkBoundTo(drawnClaim, exactOf(provenCount, provenIntent)),
     count: provenCount,
     intent: provenIntent,
   }));
@@ -299,6 +303,28 @@ test("target binding: a current server check bound to the target is VERIFIED whe
         evidenceIds: ["check"],
         basis: "SERVER_CHECK",
       });
+    }),
+    RUNS,
+  );
+});
+
+// A bound check that takes its intent or its count from another entry is not the run that
+// decides. The bound check of this property has any observation: an exact count or an interval,
+// with an intent or without one.
+test("target binding: VERIFIED and CONFLICT have a bound check that gives that relation alone", () => {
+  const evidenceWithBoundCheck = claim.chain((drawnClaim) =>
+    fc
+      .tuple(fc.oneof(exact, interval), fc.array(evidenceFieldsOf(drawnClaim), { maxLength: 3 }))
+      .map(([proven, others]) => ({ drawnClaim, evidence: withIds([checkBoundTo(drawnClaim, proven), ...others]) })),
+  );
+  fc.assert(
+    fc.property(evidenceWithBoundCheck, ({ drawnClaim, evidence }) => {
+      const { verdict } = reconcile(inputOf(drawnClaim, evidence));
+      fc.pre(verdict === "VERIFIED" || verdict === "CONFLICT");
+      const relationsOfBoundChecks = evidence
+        .filter((entry) => bindsToTarget(drawnClaim, entry))
+        .map((entry) => relate(entry.proven, drawnClaim.constraint));
+      expect(relationsOfBoundChecks).toContain(verdict === "VERIFIED" ? "ENTAILS" : "DISJOINT");
     }),
     RUNS,
   );

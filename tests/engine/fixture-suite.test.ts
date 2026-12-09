@@ -287,6 +287,41 @@ test("a failed target check with the hash of another constraint is not a confirm
   expect(reconcile(requester(entries))).toStrictEqual(result("REVALIDATE", "EVIDENCE_INSUFFICIENT", ["d03"], "SERVER_CHECK"));
 });
 
+// VERIFIED and CONFLICT need a bound check that gives the relation alone. In every row the
+// bound check decides nothing alone, and a check that is not bound to the target supplies what it
+// lacks: the intent in the requester rows, the exact count in the dosage rows.
+test.each<{ name: string; input: Input; verdict: Verdict; reasonCode: ReasonCode }>([
+  { name: "the intent plan of a source check",
+    input: requester([chk("bound", S610, exact(0)), chk("other", S311, exact(0, "plan"))]),
+    verdict: "RETAINED", reasonCode: "EVIDENCE_ENTAILS_TARGET" },
+  { name: "the intent order of a source check",
+    input: requester([chk("bound", S610, exact(0)), chk("other", S311, exact(0, "order"))]),
+    verdict: "REVALIDATE", reasonCode: "EVIDENCE_INSUFFICIENT" },
+  { name: "the intent plan of a target check with the hash of another constraint",
+    input: requester([chk("bound", S610, exact(0)), { ...chk("other", S610, exact(0, "plan")), constraintHash: S311.constraintHash }]),
+    verdict: "RETAINED", reasonCode: "EVIDENCE_ENTAILS_TARGET" },
+  { name: "the intent order of a target check with the hash of another constraint",
+    input: requester([chk("bound", S610, exact(0)), { ...chk("other", S610, exact(0, "order")), constraintHash: S311.constraintHash }]),
+    verdict: "REVALIDATE", reasonCode: "EVIDENCE_INSUFFICIENT" },
+  { name: "the count 1 of a source check",
+    input: dosage([chk("bound", SD2, interval(0, "*")), chk("other", SD1, exact(1))]),
+    verdict: "RETAINED", reasonCode: "EVIDENCE_ENTAILS_TARGET" },
+  { name: "the count 0 of a source check",
+    input: dosage([chk("bound", SD2, interval(0, "*")), chk("other", SD1, exact(0))]),
+    verdict: "REVALIDATE", reasonCode: "EVIDENCE_INSUFFICIENT" },
+])("a bound check that decides nothing alone is no check result with $name", ({ input, verdict, reasonCode }) => {
+  expect(reconcile(input)).toStrictEqual(result(verdict, reasonCode, ["bound", "other"], "SERVER_CHECK"));
+});
+
+// The rule calls for one bound check that gives the relation alone, not for every chosen check to be one.
+test.each<{ name: string; intent: string; verdict: Verdict; reasonCode: ReasonCode }>([
+  { name: "passed", intent: "plan", verdict: "VERIFIED", reasonCode: "CURRENT_CHECK_PASSED" },
+  { name: "failed", intent: "order", verdict: "CONFLICT", reasonCode: "CURRENT_CHECK_FAILED" },
+])("a bound check that $name alone keeps its answer beside a source check that agrees", ({ intent, verdict, reasonCode }) => {
+  const entries = [chk("bound", S610, exact(0, intent)), chk("other", S311, exact(0, intent))];
+  expect(reconcile(requester(entries))).toStrictEqual(result(verdict, reasonCode, ["bound", "other"], "SERVER_CHECK"));
+});
+
 // VERIFIED and CONFLICT need a basis of server checks alone. Here the target
 // check records no intent, so it decides nothing alone, and an attestation supplies the intent.
 // The result then rests on the attestation as well, and it is not the result of a check.
@@ -310,6 +345,14 @@ test("a target check that is not complete supports no verdict", () => {
 test("an invalid shape beside evidence that entails the rule is not counted", () => {
   const entries = [att("counted", SD1, interval(1, 1)), chk("shape", SD2, { kind: "INVALID_SHAPE", detail: "UNSUPPORTED_DOSAGE_FORM" })];
   expect(reconcile(dosage(entries))).toStrictEqual(result("UNKNOWN", "INVALID_SHAPE", ["shape"], null));
+});
+
+// The result names every observation with an
+// invalid shape, sorted by id. The entries come in the other order.
+test("two invalid shapes beside evidence that can be counted are both named, sorted by id", () => {
+  const invalidShape: Proven = { kind: "INVALID_SHAPE", detail: "UNSUPPORTED_DOSAGE_FORM" };
+  const entries = [chk("b", SD2, invalidShape), chk("a", SD2, invalidShape), att("counted", SD1, interval(1, 1))];
+  expect(reconcile(dosage(entries))).toStrictEqual(result("UNKNOWN", "INVALID_SHAPE", ["a", "b"], null));
 });
 
 // The basis is SIMULATED as soon as one of the chosen entries is simulated.

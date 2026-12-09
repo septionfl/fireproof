@@ -78,14 +78,20 @@ function basisOf(chosen: EvidenceView[]): EvidenceOrigin {
 function verdictOfCurrentEvidence(same: CountedEvidence[], constraint: ElementConstraint, targetSpecHash: string): ReconcileResult {
   const chosen = chooseDecidingEvidence(same, constraint);
   const basis = basisOf(chosen);
+  const relation = relate(combine(chosen), constraint);
   // A check is a run against the target only when it has the hash of the target spec
   // and the hash of this constraint. Steps 4 and 5 have bound it to the artifact revision and to
-  // trusted, complete evidence.
+  // trusted, complete evidence. The run decides only when its own observation gives the
+  // relation, so a check that takes its intent or its count from another entry is no check result.
   const targetConstraintHash = constraintHash(constraint);
-  const hasTargetRun = chosen.some(
-    (view) => view.origin === "SERVER_CHECK" && view.specHash === targetSpecHash && view.constraintHash === targetConstraintHash,
+  const targetRunGivesRelationAlone = chosen.some(
+    (view) =>
+      view.origin === "SERVER_CHECK" &&
+      view.specHash === targetSpecHash &&
+      view.constraintHash === targetConstraintHash &&
+      relate(view.proven, constraint) === relation,
   );
-  const decidedByTargetCheck = hasTargetRun && basis === "SERVER_CHECK";
+  const decidedByTargetCheck = targetRunGivesRelationAlone && basis === "SERVER_CHECK";
   const withBasis = (verdict: Verdict, reasonCode: ReasonCode): ReconcileResult => ({
     verdict,
     reasonCode,
@@ -93,7 +99,7 @@ function verdictOfCurrentEvidence(same: CountedEvidence[], constraint: ElementCo
     basis,
   });
 
-  switch (relate(combine(chosen), constraint)) {
+  switch (relation) {
     case "ENTAILS":
       return decidedByTargetCheck ? withBasis("VERIFIED", "CURRENT_CHECK_PASSED") : withBasis("RETAINED", "EVIDENCE_ENTAILS_TARGET");
     case "DISJOINT":
