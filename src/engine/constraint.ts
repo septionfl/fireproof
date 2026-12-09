@@ -1,6 +1,6 @@
 import { hashJson } from "./canonical";
 import { findSupportedClaim, recognizeInvariant } from "./registry";
-import type { SupportedClaim, SupportedInvariant } from "./registry";
+import type { SupportedClaim, SupportedInvariant } from "./registry-data";
 import type {
   ConditionalRule,
   Constraint,

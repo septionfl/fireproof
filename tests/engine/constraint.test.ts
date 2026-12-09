@@ -2,7 +2,8 @@ import { expect, test, vi } from "vitest";
 
 import { hashJson } from "../../src/engine/canonical";
 import { constraintHash, isRootLevel, resolveConstraint } from "../../src/engine/constraint";
-import { recognizeInvariant, SUPPORTED_CLAIMS, SUPPORTED_INVARIANTS } from "../../src/engine/registry";
+import { recognizeInvariant } from "../../src/engine/registry";
+import { SUPPORTED_CLAIMS, SUPPORTED_INVARIANTS } from "../../src/engine/registry-data";
 import { normalizeSnapshot } from "../../src/engine/snapshot";
 import type { SpecSnapshot } from "../../src/engine/types";
 import syntheticV1 from "../../src/sample/specs/synthetic/synthetic-v1.json";

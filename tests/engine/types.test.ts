@@ -88,9 +88,13 @@ test("VERSION_INCOMPATIBLE is a reason code (D-19)", () => {
   expect(REASON_CODES).toContain("VERSION_INCOMPATIBLE");
 });
 
-// The frontend imports engine modules, and a Node built-in cannot be bundled for the
-// browser. canonical.ts brings in node:crypto, so neither module may import it.
-test.each(["types.ts", "canonical-json.ts"])("%s imports no Node built-in and not canonical.ts", (fileName) => {
+// The frontend imports engine modules, and a Node built-in cannot be bundled for
+// the browser. canonical.ts brings in node:crypto, so none of these modules may import it.
+// The rule also holds for a type import, which the scan below lists like any other, and
+// registry-data.ts is under it because the Settings screen reads the registry from that file.
+const MODULES_THE_FRONTEND_USES = ["types.ts", "canonical-json.ts", "registry-data.ts"];
+
+test.each(MODULES_THE_FRONTEND_USES)("%s imports no Node built-in and not canonical.ts", (fileName) => {
   const source = readFileSync(new URL(`../../src/engine/${fileName}`, import.meta.url), "utf8");
   const specifiers = ts.preProcessFile(source, true, true).importedFiles.map((imported) => imported.fileName);
   expect(specifiers.filter((specifier) => isBuiltin(specifier) || /(^|\/)canonical(\.ts|\.js)?$/.test(specifier))).toEqual([]);

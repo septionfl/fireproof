@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { resolveConstraint } from "../../src/engine/constraint";
 import { findSupportedClaim, recognizeInvariant } from "../../src/engine/registry";
-import type { SupportedClaim, SupportedInvariant } from "../../src/engine/registry";
+import type { SupportedClaim, SupportedInvariant } from "../../src/engine/registry-data";
 import { normalizeSnapshot } from "../../src/engine/snapshot";
 import raw610 from "../../src/sample/specs/us-core/StructureDefinition-us-core-medicationrequest-6.1.0.json";
 import { withAddedConstraint, withElementFields } from "../helpers/raw-definition";

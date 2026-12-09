@@ -1,9 +1,8 @@
 import { expect, test } from "vitest";
 
 import { diffSnapshots, IncomparableSpecsError } from "../../src/engine/diff";
-import type { Card } from "../../src/engine/diff";
 import { normalizeSnapshot } from "../../src/engine/snapshot";
-import type { ElementDef, SpecSnapshot } from "../../src/engine/types";
+import type { Card, ElementDef, SpecSnapshot } from "../../src/engine/types";
 import syntheticV1 from "../../src/sample/specs/synthetic/synthetic-v1.json";
 import syntheticV2 from "../../src/sample/specs/synthetic/synthetic-v2.json";
 import raw311 from "../../src/sample/specs/us-core/StructureDefinition-us-core-medicationrequest-3.1.1.json";

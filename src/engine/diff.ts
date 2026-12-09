@@ -1,21 +1,7 @@
 import { recognizeInvariant } from "./registry";
-import type { ElementDef, InvariantDef, MaxCard, SpecSnapshot } from "./types";
+import type { Card, Change, ElementDef, InvariantDef, MaxCard, SpecSnapshot } from "./types";
 
-export type Card = { min: number; max: MaxCard };
-
-type CardinalityDirection = "TIGHTENED" | "RELAXED" | "MIXED";
-
-// IMP-06: a change that the engine does not evaluate is still reported, so that it can be shown as
-// not evaluated. supported says whether the registry recognizes the invariant, and
-// UNSUPPORTED_FIELD_CHANGED stands for a change in the rest of the element definition, which
-// otherHash covers. CG-11: a condition that changes is an event of its own, because the
-// cardinality can stay the same when it does.
-export type Change =
-  | { type: "CARDINALITY_CHANGED"; elementId: string; from: Card; to: Card; direction: CardinalityDirection }
-  | { type: "ELEMENT_ADDED" | "ELEMENT_REMOVED"; elementId: string }
-  | { type: "INVARIANT_ADDED" | "INVARIANT_REMOVED" | "INVARIANT_CHANGED"; key: string; elementId: string; supported: boolean }
-  | { type: "CONDITION_CHANGED"; elementId: string; from: string[]; to: string[] }
-  | { type: "UNSUPPORTED_FIELD_CHANGED"; elementId: string };
+type CardinalityDirection = Extract<Change, { type: "CARDINALITY_CHANGED" }>["direction"];
 
 export class IncomparableSpecsError extends Error {
   constructor() {
