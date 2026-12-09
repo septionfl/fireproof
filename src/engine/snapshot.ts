@@ -25,7 +25,7 @@ const SPEC_VALIDATION_MESSAGES: Record<SpecValidationCode, string> = {
   DUPLICATE_ELEMENT: "StructureDefinition snapshot has two elements with the same id.",
   INVALID_CARDINALITY: "StructureDefinition snapshot has an element with an invalid min or max.",
   CONFLICTING_INVARIANT: "StructureDefinition snapshot defines one invariant key in two different ways.",
-  TOO_COMPLEX: "The JSON is nested too deeply or has too many values.",
+  TOO_COMPLEX: "The JSON is nested too deeply or has too many values (limit: 25 levels, 50,000 values).",
   NON_FINITE_NUMBER: "A number in the JSON is too large or not finite.",
 };
 
@@ -39,12 +39,16 @@ export class SpecValidationError extends Error {
   }
 }
 
-// A depth above 25 or more than 50.000 nodes is too complex.
+// A depth above 25 or more than 50.000 nodes is too complex. The TOO_COMPLEX message
+// names both numbers, so the two change together.
 const DEFAULT_COMPLEXITY_LIMITS = { maxDepth: 25, maxNodes: 50_000 };
 
 // Depth counts the objects and arrays around a value, the value itself included, so [[0]] has
 // depth 2. A node is any value: the root, every container and every scalar.
 // The recursion goes no deeper than maxDepth.
+// The guard is for what JSON.parse returns. A value that JSON text cannot hold, such as an
+// undefined array element, is not rejected here: it comes from a bug in the caller, and The code keeps
+// the TypeError that hashJson throws for it apart from input errors.
 export function assertJsonComplexity(
   value: unknown,
   limits: { maxDepth: number; maxNodes: number } = DEFAULT_COMPLEXITY_LIMITS,

@@ -82,6 +82,15 @@ test("turns the synthetic v1 definition into a snapshot of its content", () => {
   });
 });
 
+// resolveConstraint refuses a definition by these values, so they must be the definition's
+// own. Both fixtures carry the same four, which a constant would also satisfy.
+test("reads url, version, type, kind, derivation and fhirVersion from the definition", () => {
+  const other = { ...syntheticV1, url: "https://example.org/fhir/StructureDefinition/other", version: "0.9.0-draft",
+    type: "Observation", kind: "logical", derivation: "specialization", fhirVersion: "5.0.0" };
+  expect(normalizeSnapshot(other)).toMatchObject({ canonical: "https://example.org/fhir/StructureDefinition/other",
+    version: "0.9.0-draft", type: "Observation", kind: "logical", derivation: "specialization", fhirVersion: "5.0.0" });
+});
+
 test("the synthetic v2 definition differs from v1 only in its version and in dosageInstruction 1..*", () => {
   const v2 = normalizeSnapshot(syntheticV2);
   expect(v2.hash).not.toBe(v1.hash);
@@ -206,6 +215,28 @@ test("rejects differential-only StructureDefinition", () => {
   expect(() => normalizeSnapshot(raw)).toThrow(expect.objectContaining({
     message: "StructureDefinition has no snapshot. Generate a snapshot (for example with SUSHI or the IG Publisher) before importing.",
   }));
+});
+
+// The project owner approved these nine texts on 9 Des.
+// They reach the user as INPUT_INVALID.
+test.each([
+  { error: new SpecValidationError("NOT_STRUCTURE_DEFINITION"), message: "The JSON is not a valid StructureDefinition." },
+  { error: new SpecValidationError("MISSING_IDENTITY"),
+    message: "StructureDefinition must have url, version, type, kind, derivation and fhirVersion." },
+  { error: new SpecValidationError("INVALID_IDENTIFIER"),
+    message: "StructureDefinition has a url, version or element id that is not a valid identifier." },
+  { error: new SpecValidationError("MISSING_SNAPSHOT"),
+    message: "StructureDefinition has no snapshot. Generate a snapshot (for example with SUSHI or the IG Publisher) before importing." },
+  { error: new SpecValidationError("DUPLICATE_ELEMENT"), message: "StructureDefinition snapshot has two elements with the same id." },
+  { error: new SpecValidationError("INVALID_CARDINALITY"),
+    message: "StructureDefinition snapshot has an element with an invalid min or max." },
+  { error: new SpecValidationError("CONFLICTING_INVARIANT"),
+    message: "StructureDefinition snapshot defines one invariant key in two different ways." },
+  { error: new SpecValidationError("TOO_COMPLEX"),
+    message: "The JSON is nested too deeply or has too many values (limit: 25 levels, 50,000 values)." },
+  { error: new SpecValidationError("NON_FINITE_NUMBER"), message: "A number in the JSON is too large or not finite." },
+])("the message for $error.code is the approved text", ({ error, message }) => {
+  expect(error.message).toBe(message);
 });
 
 test.each(["1e999", "-1e999"])("assertJsonComplexity rejects the number that JSON.parse makes of %s (D-28)", (numberText) => {
