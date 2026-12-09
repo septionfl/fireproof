@@ -1,0 +1,9 @@
+{
+  "resourceType": "MedicationRequest",
+  "id": "case-t",
+  "status": "active",
+  "intent": "order",
+  "medicationCodeableConcept": { "text": "Synthetic drug" },
+  "subject": { "reference": "Patient/synthetic-1" },
+  "dosageInstruction": [{ "text": "Synthetic: once daily" }]
+}

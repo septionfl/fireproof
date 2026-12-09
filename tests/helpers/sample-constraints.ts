@@ -6,7 +6,7 @@ import syntheticV2 from "../../src/sample/specs/synthetic/synthetic-v2.json";
 import raw311 from "../../src/sample/specs/us-core/StructureDefinition-us-core-medicationrequest-3.1.1.json";
 import raw610 from "../../src/sample/specs/us-core/StructureDefinition-us-core-medicationrequest-6.1.0.json";
 
-function elementConstraint(rawDefinition: unknown, elementId: string): ElementConstraint {
+export function elementConstraint(rawDefinition: unknown, elementId: string): ElementConstraint {
   const constraint = resolveConstraint(normalizeSnapshot(rawDefinition), elementId);
   if (constraint.kind !== "ELEMENT") {
     throw new Error(`${elementId} resolves to UNSUPPORTED ${constraint.detail}`);
