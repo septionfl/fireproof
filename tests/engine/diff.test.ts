@@ -7,7 +7,7 @@ import syntheticV1 from "../../src/sample/specs/synthetic/synthetic-v1.json";
 import syntheticV2 from "../../src/sample/specs/synthetic/synthetic-v2.json";
 import raw311 from "../../src/sample/specs/us-core/StructureDefinition-us-core-medicationrequest-3.1.1.json";
 import raw610 from "../../src/sample/specs/us-core/StructureDefinition-us-core-medicationrequest-6.1.0.json";
-import { withAddedConstraint, withChangedConstraint, withElementFields, withoutElement } from "../helpers/raw-definition";
+import { withAddedConstraint, withChangedConstraint, withConstraintCopied, withElementFields, withoutElement } from "../helpers/raw-definition";
 import type { RawDefinition } from "../helpers/raw-definition";
 
 const ROOT = "MedicationRequest";
@@ -33,6 +33,10 @@ function withInvariantField(definition: RawDefinition, key: string, field: strin
   return normalizeSnapshot(withChangedConstraint(definition, key, (constraint) => ({ ...constraint, [field]: value })));
 }
 
+function ownersOf(spec: SpecSnapshot, key: string): string[] {
+  return spec.invariants.filter((invariant) => invariant.key === key).flatMap((invariant) => invariant.elementIds);
+}
+
 test("synthetic pair has exactly one tightening", () => {
   expect(diffSnapshots(v1, v2)).toEqual([{ type: "CARDINALITY_CHANGED", elementId: DOSAGE,
     from: { min: 0, max: "*" }, to: { min: 1, max: "*" }, direction: "TIGHTENED" }]);
@@ -46,12 +50,15 @@ test("US Core 3.1.1 → 6.1.0 relaxes requester and adds supported us-core-21", 
   expect(changes).toContainEqual({ type: "CONDITION_CHANGED", elementId: REQ, from: [], to: ["us-core-21"] });
 });
 
-// "*" counts as infinite. The first two rows are the plan's.
+// "*" counts as infinite. The first two rows are the plan's. In the
+// last two rows both upper bounds are numbers above 1.
 const DIRECTION_CASES: { name: string; from: Card; to: Card; direction: string }[] = [
   { name: "1..1 → 0..*", from: { min: 1, max: 1 }, to: { min: 0, max: "*" }, direction: "RELAXED" },
   { name: "0..1 → 1..*", from: { min: 0, max: 1 }, to: { min: 1, max: "*" }, direction: "MIXED" },
   { name: "0..* → 0..1", from: { min: 0, max: "*" }, to: { min: 0, max: 1 }, direction: "TIGHTENED" },
   { name: "1..* → 0..1", from: { min: 1, max: "*" }, to: { min: 0, max: 1 }, direction: "MIXED" },
+  { name: "0..2 → 0..3", from: { min: 0, max: 2 }, to: { min: 0, max: 3 }, direction: "RELAXED" },
+  { name: "0..3 → 0..2", from: { min: 0, max: 3 }, to: { min: 0, max: 2 }, direction: "TIGHTENED" },
 ];
 
 test.each(DIRECTION_CASES)("$name is $direction", ({ from, to, direction }) => {
@@ -102,6 +109,26 @@ test("an invariant whose expression or severity differs is reported as changed",
 
 test("an invariant whose human text alone differs is not reported", () => {
   expect(diffSnapshots(s610, withInvariantField(raw610, "us-core-21", "human", "reworded"))).toEqual([]);
+});
+
+// Us-core-21 on a second element is no longer the registered invariant, so
+// resolveConstraint stops evaluating requester, while expression and severity stay the same.
+const usCore21AlsoOnIntent = normalizeSnapshot(withConstraintCopied(raw610, "us-core-21", ROOT, INTENT));
+
+test("an invariant that is no longer supported is reported as changed", () => {
+  expect(diffSnapshots(s610, usCore21AlsoOnIntent)).toEqual([{ type: "INVARIANT_CHANGED", key: "us-core-21", elementId: ROOT, supported: false }]);
+});
+
+test("an invariant that becomes supported is reported as changed", () => {
+  expect(diffSnapshots(usCore21AlsoOnIntent, s610)).toEqual([{ type: "INVARIANT_CHANGED", key: "us-core-21", elementId: ROOT, supported: true }]);
+});
+
+// The root of the bundled 6.1.0 profile has no ele-1. With it the invariant has one more owner and
+// another first owner, and the registry recognizes it as little as before.
+test("an invariant whose owners alone differ, with the same support, is not reported", () => {
+  const ele1AlsoOnRoot = normalizeSnapshot(withConstraintCopied(raw610, "ele-1", INTENT, ROOT));
+  expect(ownersOf(ele1AlsoOnRoot, "ele-1")).toEqual([ROOT, ...ownersOf(s610, "ele-1")]);
+  expect(diffSnapshots(s610, ele1AlsoOnRoot)).toEqual([]);
 });
 
 // The condition keys are compared sorted.

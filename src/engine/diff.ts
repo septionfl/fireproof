@@ -71,21 +71,26 @@ function elementChanges(source: SpecSnapshot, target: SpecSnapshot): Change[] {
   return changes;
 }
 
+function isRecognized(invariant: InvariantDef, profileCanonical: string): boolean {
+  return recognizeInvariant(invariant, profileCanonical) !== undefined;
+}
+
 function invariantChange(
   type: "INVARIANT_ADDED" | "INVARIANT_REMOVED" | "INVARIANT_CHANGED",
   invariant: InvariantDef,
   profileCanonical: string,
 ): Change {
-  return {
-    type,
-    key: invariant.key,
-    elementId: invariant.elementId,
-    supported: recognizeInvariant(invariant, profileCanonical) !== undefined,
-  };
+  return { type, key: invariant.key, elementId: invariant.elementId, supported: isRecognized(invariant, profileCanonical) };
 }
 
-// Supported and the element come from the target invariant, and from the source
-// invariant when the target no longer has it.
+// An invariant is changed when its expression or severity differs. supported and the
+// element come from the target invariant, and from the source invariant when the target no longer
+// has it.
+// INVARIANT_CHANGED is also reported when the registry
+// recognizes the invariant on one side and not on the other. An invariant can stop being
+// recognized with the same expression and severity, for example when a second element gets it
+// too, and resolveConstraint then no longer evaluates the claim. Owners that differ while the
+// recognition stays the same, like those of ele-1, are not reported.
 function invariantChanges(source: SpecSnapshot, target: SpecSnapshot): Change[] {
   const sourceByKey = new Map(source.invariants.map((invariant) => [invariant.key, invariant]));
   const targetKeys = new Set(target.invariants.map((invariant) => invariant.key));
@@ -94,7 +99,11 @@ function invariantChanges(source: SpecSnapshot, target: SpecSnapshot): Change[] 
     const sourceInvariant = sourceByKey.get(invariant.key);
     if (sourceInvariant === undefined) {
       changes.push(invariantChange("INVARIANT_ADDED", invariant, target.canonical));
-    } else if (sourceInvariant.expression !== invariant.expression || sourceInvariant.severity !== invariant.severity) {
+    } else if (
+      sourceInvariant.expression !== invariant.expression ||
+      sourceInvariant.severity !== invariant.severity ||
+      isRecognized(sourceInvariant, source.canonical) !== isRecognized(invariant, target.canonical)
+    ) {
       changes.push(invariantChange("INVARIANT_CHANGED", invariant, target.canonical));
     }
   }
