@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { canonicalJson } from "./canonical";
+import { canonicalJson } from "./canonical-json";
 
 export const VERDICTS = ["RETAINED", "VERIFIED", "REVALIDATE", "CONFLICT", "UNKNOWN", "NOT_APPLICABLE"] as const;
 export type Verdict = (typeof VERDICTS)[number];

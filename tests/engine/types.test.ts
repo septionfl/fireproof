@@ -1,3 +1,7 @@
+import { readFileSync } from "node:fs";
+import { isBuiltin } from "node:module";
+
+import ts from "typescript";
 import { expect, test } from "vitest";
 
 import { ConstraintSchema, ProvenSchema, REASON_CODES, ReconcileInputSchema } from "../../src/engine/types";
@@ -62,10 +66,24 @@ test("rejects an evidence id that is reused with different content", () => {
   expect(ReconcileInputSchema.safeParse({ ...input, evidence: [view, sameIdOtherCount] }).success).toBe(false);
 });
 
-test("accepts identical copies of one evidence entry", () => {
-  expect(ReconcileInputSchema.safeParse({ ...input, evidence: [view, { ...view }] }).success).toBe(true);
+test("keeps identical copies of one evidence entry", () => {
+  expect(ReconcileInputSchema.parse({ ...input, evidence: [view, { ...view }] }).evidence).toStrictEqual([view, view]);
+});
+
+// constraintHash is what binds an evidence entry to its constraint, so it has no default.
+test("rejects an evidence view without constraintHash", () => {
+  const viewWithoutConstraintHash = Object.fromEntries(Object.entries(view).filter(([key]) => key !== "constraintHash"));
+  expect(ReconcileInputSchema.safeParse({ ...input, evidence: [viewWithoutConstraintHash] }).success).toBe(false);
 });
 
 test("VERSION_INCOMPATIBLE is a reason code (D-19)", () => {
   expect(REASON_CODES).toContain("VERSION_INCOMPATIBLE");
+});
+
+// The frontend imports engine modules, and a Node built-in cannot be bundled for the
+// browser. canonical.ts brings in node:crypto, so neither module may import it.
+test.each(["types.ts", "canonical-json.ts"])("%s imports no Node built-in and not canonical.ts", (fileName) => {
+  const source = readFileSync(new URL(`../../src/engine/${fileName}`, import.meta.url), "utf8");
+  const specifiers = ts.preProcessFile(source, true, true).importedFiles.map((imported) => imported.fileName);
+  expect(specifiers.filter((specifier) => isBuiltin(specifier) || /(^|\/)canonical(\.ts|\.js)?$/.test(specifier))).toEqual([]);
 });
