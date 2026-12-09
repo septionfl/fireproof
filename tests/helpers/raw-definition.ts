@@ -16,6 +16,13 @@ function withChangedElements(definition: RawDefinition, change: (element: RawEle
   return { ...definition, snapshot: { ...definition.snapshot, element: definition.snapshot.element.map(change) } };
 }
 
+export function withoutElement(definition: RawDefinition, elementId: string): RawDefinition {
+  return {
+    ...definition,
+    snapshot: { ...definition.snapshot, element: definition.snapshot.element.filter((element) => element.id !== elementId) },
+  };
+}
+
 export function withElementFields(definition: RawDefinition, elementId: string, fields: RawElement): RawDefinition {
   return withChangedElements(definition, (element) => (element.id === elementId ? { ...element, ...fields } : element));
 }
