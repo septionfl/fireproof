@@ -10,7 +10,7 @@ import { summarize } from "../engine/group";
 import { isPlainObject } from "../engine/shapes";
 import { SpecValidationError, assertJsonComplexity, normalizeSnapshot } from "../engine/snapshot";
 import type { ElementConstraint, Proven, SpecSnapshot } from "../engine/types";
-import { CURRENT_VERSIONS, evaluateFinding, isStale, recordedOf } from "./evaluate";
+import { CURRENT_VERSIONS, evaluateFinding, isStale, recordedOf, withVerdictRecorded } from "./evaluate";
 import { assessmentIdFor, evidenceIdFor, findingIdFor } from "./ids";
 import { KEYS, LIMITS, LIMIT_REACHED, LimitError, assertBelowLimit, assertFitsInOneValue, type Repository } from "./repository";
 import { KNOWN_EVALUATOR } from "./trust";
@@ -23,7 +23,6 @@ import type {
   EvidenceRecord,
   Finding,
   FindingState,
-  HistoryEntry,
   LiveVerdict,
   SpecLabel,
   SpecProvenance,
@@ -166,11 +165,11 @@ function withInputErrors<T>(work: () => T): T {
   }
 }
 
-// The import works on a copy of its own, so nothing that the caller does to its
-// object while the import waits for the repository reaches what is hashed, checked or stored. The
-// copy is the JSON form of the input, which is the form that a repository stores:
+// The import and the check work on a copy of their own, so nothing that
+// the caller does to its object while they wait for the repository reaches what is hashed, checked
+// or stored. The copy is the JSON form of the input, which is the form that a repository stores:
 // the value that is hashed and checked is then the very value that is stored.
-function ownCopyOf(input: unknown): unknown {
+export function ownCopyOf(input: unknown): unknown {
   if (input === undefined) {
     return undefined;
   }
@@ -231,9 +230,10 @@ function specPairsOf(bundle: AssessmentBundle, origin: "BUNDLED" | "CUSTOM"): Sp
   return pairs;
 }
 
-// The check of the whole bundle in step 1 covers the depth, the size and the
+// A revision has at most this many bytes of JSON
+// text. In the import, the check of the whole bundle in step 1 covers the depth, the size and the
 // numbers of every revision, so hashJson takes each of them.
-const MAX_REVISION_BYTES = 100_000;
+export const MAX_REVISION_BYTES = 100_000;
 
 type ArtifactRevisions = { all: ArtifactRevision[]; last: ArtifactRevision; resourceTypes: string[] };
 
@@ -645,17 +645,13 @@ async function recordedIfStale(deps: AppDeps, actor: Actor, state: FindingState)
     return state;
   }
   const { finding, live } = state;
-  const entry: HistoryEntry = {
-    ...recordedOf(live),
+  const reassessed = withVerdictRecorded(finding, live, {
     at: deps.now(),
     actor: actor.accountId,
     versions: deps.versions ?? CURRENT_VERSIONS,
-    from: finding.recorded.verdict,
-
     trigger: "REASSESS",
-  };
-  const stored = await deps.repo.putFinding({ ...finding, recorded: recordedOf(live), history: [...finding.history, entry] }, finding.revision);
-  return { finding: stored, live, stale: false };
+  });
+  return { finding: await deps.repo.putFinding(reassessed, finding.revision), live, stale: false };
 }
 
 export async function runAssessment(deps: AppDeps, assessmentId: string, actor: Actor, artifactName?: string): Promise<FindingState[]> {

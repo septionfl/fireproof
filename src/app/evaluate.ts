@@ -6,7 +6,7 @@ import { reconcile } from "../engine/reconcile";
 import type { Constraint, ReconcileResult, SpecSnapshot } from "../engine/types";
 import { ENGINE_VERSION, EVALUATOR_VERSION, NORMALIZATION_VERSION, REGISTRY_VERSION } from "../engine/versions";
 import { toEvidenceView } from "./trust";
-import type { AssessmentMapping, EvidenceRecord, LiveVerdict, Recorded, Versions } from "./types";
+import type { AssessmentMapping, EvidenceRecord, Finding, HistoryEntry, LiveVerdict, Recorded, Versions } from "./types";
 
 // Plan refinement 43: the versions of the rules that this code runs. They are stored with every
 // assessment and with every history entry.
@@ -19,7 +19,7 @@ export const CURRENT_VERSIONS: Versions = {
 
 // Another engine version is only a reason to compute again, and another evaluator version is
 // for the trust rules, which read the evaluator of each evidence record.
-function wasMadeUnderTheCurrentRules(versions: Versions): boolean {
+export function wasMadeUnderTheCurrentRules(versions: Versions): boolean {
   return versions.normalization === NORMALIZATION_VERSION && versions.registry === REGISTRY_VERSION;
 }
 
@@ -92,4 +92,12 @@ export function recordedOf(live: LiveVerdict): Recorded {
 
 export function isStale(recorded: Recorded, live: LiveVerdict): boolean {
   return canonicalJson(recorded) !== canonicalJson(recordedOf(live));
+}
+
+// runAssessment: the verdict that is computed now becomes the recorded one, and a
+// history entry says what the verdict was before. Everything else of the finding stays, the
+// remediation with it. Trigger says what made the entry.
+export function withVerdictRecorded(finding: Finding, live: LiveVerdict, entry: Pick<HistoryEntry, "at" | "actor" | "versions" | "trigger">): Finding {
+  const recorded = recordedOf(live);
+  return { ...finding, recorded, history: [...finding.history, { ...recorded, ...entry, from: finding.recorded.verdict }] };
 }
