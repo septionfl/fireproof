@@ -21,6 +21,9 @@ const REQUESTER = "MedicationRequest.requester";
 // Plan Task 13, "Isi sample bundle": seven synthetic artifacts, one for each verdict that the demo
 // shows. The loader of the sample imports it with the origin BUNDLED, which makes the attested run
 // of case-t simulated evidence. D-17: its time is a UTC timestamp.
+// D-36 point 5: the definitions and the artifacts are JSON modules that every call shares, so the
+// caller gets a copy. A caller that changed its bundle would otherwise change the sample of
+// everyone after it.
 export function buildSampleBundle(): AssessmentBundle {
   const usCore = normalizeSnapshot(usCore610).canonical;
   const caseT = normalizeSnapshot(CASE_T.target.structureDefinition).canonical;
@@ -38,7 +41,7 @@ export function buildSampleBundle(): AssessmentBundle {
     elementId: REQUESTER,
     applicability,
   });
-  return {
+  return structuredClone({
     name: "Meridian sample migration",
     specPairs: [
       {
@@ -88,5 +91,5 @@ export function buildSampleBundle(): AssessmentBundle {
       requesterOf("integration-f", "UNRESOLVED"),
       { artifactName: "case-t", profileCanonical: caseT, elementId: CASE_T.elementId, applicability: "APPLICABLE" },
     ],
-  };
+  });
 }

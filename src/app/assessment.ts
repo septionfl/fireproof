@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { hashJson } from "../engine/canonical";
+import { canonicalJson } from "../engine/canonical-json";
 import { CheckInputError, runTargetedCheck } from "../engine/check";
 import { classifyChange } from "../engine/classify";
 import { constraintHash, resolveConstraint } from "../engine/constraint";
@@ -11,7 +12,7 @@ import { SpecValidationError, assertJsonComplexity, normalizeSnapshot } from "..
 import type { ElementConstraint, Proven, SpecSnapshot } from "../engine/types";
 import { CURRENT_VERSIONS, evaluateFinding, isStale, recordedOf } from "./evaluate";
 import { assessmentIdFor, evidenceIdFor, findingIdFor } from "./ids";
-import { LIMITS, type Repository } from "./repository";
+import { KEYS, LIMITS, LIMIT_REACHED, LimitError, assertBelowLimit, assertFitsInOneValue, type Repository } from "./repository";
 import { KNOWN_EVALUATOR } from "./trust";
 import type {
   ArtifactRevision,
@@ -23,6 +24,7 @@ import type {
   Finding,
   FindingState,
   HistoryEntry,
+  LiveVerdict,
   SpecLabel,
   SpecProvenance,
   Versions,
@@ -164,11 +166,25 @@ function withInputErrors<T>(work: () => T): T {
   }
 }
 
-function parsedBundle(bundle: unknown): AssessmentBundle {
+// The import works on a copy of its own, so nothing that the caller does to its
+// object while the import waits for the repository reaches what is hashed, checked or stored. The
+// copy is the JSON form of the input, which is the form that a repository stores:
+// the value that is hashed and checked is then the very value that is stored.
+function ownCopyOf(input: unknown): unknown {
+  if (input === undefined) {
+    return undefined;
+  }
+  const copy: unknown = JSON.parse(JSON.stringify(input));
+  return copy;
+}
+
+// The complexity check comes first: it refuses a number that is not finite, for which JSON would
+// write null without a word, and a value that is nested too deeply to be copied.
+function parsedBundle(input: unknown): AssessmentBundle {
   withInputErrors(() => {
-    assertJsonComplexity(bundle);
+    assertJsonComplexity(input);
   });
-  const parsed = AssessmentBundleSchema.safeParse(bundle);
+  const parsed = AssessmentBundleSchema.safeParse(ownCopyOf(input));
   if (!parsed.success) {
     throw invalidAt(...(parsed.error.issues[0]?.path ?? []));
   }
@@ -219,7 +235,7 @@ function specPairsOf(bundle: AssessmentBundle, origin: "BUNDLED" | "CUSTOM"): Sp
 // numbers of every revision, so hashJson takes each of them.
 const MAX_REVISION_BYTES = 100_000;
 
-type ArtifactRevisions = { all: ArtifactRevision[]; last: ArtifactRevision };
+type ArtifactRevisions = { all: ArtifactRevision[]; last: ArtifactRevision; resourceTypes: string[] };
 
 function revisionsByArtifact(bundle: AssessmentBundle): Map<string, ArtifactRevisions> {
   const byName = new Map<string, ArtifactRevisions>();
@@ -227,18 +243,22 @@ function revisionsByArtifact(bundle: AssessmentBundle): Map<string, ArtifactRevi
     if (byName.has(artifact.name)) {
       throw invalidAt("artifacts", artifactIndex, "name");
     }
-    const all = artifact.revisions.map((revision, revisionIndex) => {
-      const isResource = isPlainObject(revision) && typeof revision.resourceType === "string";
-      if (!isResource || new TextEncoder().encode(JSON.stringify(revision)).length > MAX_REVISION_BYTES) {
+    const resources = artifact.revisions.map((revision, revisionIndex) => {
+      if (
+        !isPlainObject(revision) ||
+        typeof revision.resourceType !== "string" ||
+        new TextEncoder().encode(JSON.stringify(revision)).length > MAX_REVISION_BYTES
+      ) {
         throw invalidAt("artifacts", artifactIndex, "revisions", revisionIndex);
       }
-      return { hash: hashJson(revision), resource: revision };
+      return { resourceType: revision.resourceType, stored: { hash: hashJson(revision), resource: revision } };
     });
+    const all = resources.map((resource) => resource.stored);
     const last = all.at(-1);
     if (last === undefined) {
       throw invalidAt("artifacts", artifactIndex, "revisions");
     }
-    byName.set(artifact.name, { all, last });
+    byName.set(artifact.name, { all, last, resourceTypes: resources.map((resource) => resource.resourceType) });
   });
   return byName;
 }
@@ -258,6 +278,12 @@ function claimsOf(bundle: AssessmentBundle, pairs: SpecPair[], revisions: Map<st
     const pair = pairs.find((candidate) => candidate.source.canonical === mapping.profileCanonical);
     if (pair === undefined) {
       throw invalidAt("mappings", index, "profileCanonical");
+    }
+    // A claim is about a resource of the type that its element id begins with. An
+    // artifact is one resource through all its revisions, so each of them has to be of that type.
+    const claimedType = mapping.elementId.split(".")[0];
+    if (artifact.resourceTypes.some((resourceType) => resourceType !== claimedType)) {
+      throw invalidAt("mappings", index, "elementId");
     }
     const claim = JSON.stringify([mapping.artifactName, mapping.profileCanonical, mapping.elementId]);
     if (seen.has(claim)) {
@@ -342,21 +368,77 @@ function observationOf(run: Run, origin: "BUNDLED" | "CUSTOM", actor: Actor): Ob
   };
 }
 
+// The id of evidence leaves out who approved the run, so a run that a bundle gives
+// once as approved and once as not would be one record with two contents. The records are in
+// seed order.
+function assertOneContentForEachId(evidence: EvidenceRecord[]): void {
+  const contentOf = new Map<string, string>();
+  evidence.forEach((record, seedIndex) => {
+    const content = canonicalJson(record);
+    if ((contentOf.get(record.id) ?? content) !== content) {
+      throw invalidAt("evidence", seedIndex);
+    }
+    contentOf.set(record.id, content);
+  });
+}
+
+// Who imports, when, and under which versions of the rules.
+type ImportStamp = { actor: Actor; at: string; versions: Versions };
+
+// A finding starts with the verdict of the import as its one history entry.
+// revision is the one that the repository gives a record that it creates.
+function initialFindingOf(assessmentId: string, mapping: AssessmentMapping, live: LiveVerdict, stamp: ImportStamp): Finding {
+  const recorded = recordedOf(live);
+  return {
+    id: mapping.findingId,
+    assessmentId,
+    artifactName: mapping.artifactName,
+    profileCanonical: mapping.profileCanonical,
+    elementId: mapping.elementId,
+    recorded,
+    // Trigger says what made the entry.
+    history: [{ ...recorded, at: stamp.at, actor: stamp.actor.accountId, versions: stamp.versions, trigger: "IMPORT" }],
+    revision: 1,
+  };
+}
+
 type ImportPlan = {
   specs: SpecSnapshot[];
   artifacts: ArtifactRevision[];
-  // In seed order, one list for each artifact.
-  evidenceByArtifact: EvidenceRecord[][];
+  // For each artifact that has evidence, its records in seed order.
+  evidenceByArtifact: { artifactName: string; records: EvidenceRecord[] }[];
   findings: Finding[];
   assessment: Assessment;
 };
+
+// The size of every record is known before anything is written. A record that would
+// be refused in the middle of the writes is refused here, under the key that the repository
+// would name.
+function assertEveryRecordFits(plan: ImportPlan): void {
+  plan.specs.forEach((spec) => {
+    assertFitsInOneValue(KEYS.spec(spec.hash), spec);
+  });
+  plan.artifacts.forEach((artifact) => {
+    assertFitsInOneValue(KEYS.artifact(artifact.hash), artifact);
+  });
+  plan.evidenceByArtifact.forEach(({ records }) => {
+    records.forEach((record) => {
+      assertFitsInOneValue(KEYS.evidence(record.id), record);
+    });
+  });
+  plan.findings.forEach((finding) => {
+    assertFitsInOneValue(KEYS.finding(finding.id), finding);
+  });
+  assertFitsInOneValue(KEYS.assessment(plan.assessment.id), plan.assessment);
+}
 
 function uniqueByHash<T extends { hash: string }>(records: T[]): T[] {
   return [...new Map(records.map((record) => [record.hash, record])).values()];
 }
 
 // Everything is checked and computed here, and nothing is written.
-function planImport(input: unknown, actor: Actor, origin: "BUNDLED" | "CUSTOM", versions: Versions, now: string): ImportPlan {
+function planImport(input: unknown, origin: "BUNDLED" | "CUSTOM", stamp: ImportStamp): ImportPlan {
+  const { actor, versions } = stamp;
   const bundle = parsedBundle(input);
   const pairs = specPairsOf(bundle, origin);
   const revisions = revisionsByArtifact(bundle);
@@ -379,11 +461,11 @@ function planImport(input: unknown, actor: Actor, origin: "BUNDLED" | "CUSTOM", 
       evaluator,
       provenance,
     };
-    return { ...content, id: evidenceIdFor(content), createdAt: now, createdBy: actor.accountId };
+    return { ...content, id: evidenceIdFor(content), createdAt: stamp.at, createdBy: actor.accountId };
   });
+  assertOneContentForEachId(evidence);
 
-  // A mapping points at the last revision of its artifact, and its finding
-  // starts with the verdict of the import as its one history entry.
+  // A mapping points at the last revision of its artifact.
   const mapped = claims.map(({ mapping: claimed, pair, artifactHash }): { mapping: AssessmentMapping; finding: Finding } => {
     const mapping = {
       ...claimed,
@@ -391,33 +473,22 @@ function planImport(input: unknown, actor: Actor, origin: "BUNDLED" | "CUSTOM", 
       findingId: findingIdFor(assessmentId, claimed.artifactName, claimed.profileCanonical, claimed.elementId),
     };
     const evidenceOfArtifact = evidence.filter((record) => record.artifactName === mapping.artifactName);
-    const recorded = recordedOf(evaluateFinding({ mapping, source: pair.source, target: pair.target, evidence: evidenceOfArtifact, versions }));
-    return {
-      mapping,
-      finding: {
-        id: mapping.findingId,
-        assessmentId,
-        artifactName: mapping.artifactName,
-        profileCanonical: mapping.profileCanonical,
-        elementId: mapping.elementId,
-        recorded,
-        // Trigger says what made the entry.
-        history: [{ ...recorded, at: now, actor: actor.accountId, versions, trigger: "IMPORT" }],
-        revision: 0,
-      },
-    };
+    const live = evaluateFinding({ mapping, source: pair.source, target: pair.target, evidence: evidenceOfArtifact, versions });
+    return { mapping, finding: initialFindingOf(assessmentId, mapping, live, stamp) };
   });
 
-  return {
+  const plan: ImportPlan = {
     specs: uniqueByHash(pairs.flatMap((pair) => [pair.source, pair.target])),
     artifacts: uniqueByHash([...revisions.values()].flatMap((artifact) => artifact.all)),
-    evidenceByArtifact: [...revisions.keys()].map((name) => evidence.filter((record) => record.artifactName === name)),
+    evidenceByArtifact: [...revisions.keys()]
+      .map((artifactName) => ({ artifactName, records: evidence.filter((record) => record.artifactName === artifactName) }))
+      .filter(({ records }) => records.length > 0),
     findings: mapped.map(({ finding }) => finding),
     assessment: {
       id: assessmentId,
       name: bundle.name,
       origin,
-      createdAt: now,
+      createdAt: stamp.at,
       createdBy: actor.accountId,
       versions,
       specPairs: pairs.map((pair) => ({
@@ -430,45 +501,11 @@ function planImport(input: unknown, actor: Actor, origin: "BUNDLED" | "CUSTOM", 
       })),
       changes: pairs.map((pair) => ({ profileCanonical: pair.source.canonical, changes: diffSnapshots(pair.source, pair.target) })),
       mappings: mapped.map(({ mapping }) => mapping),
-      revision: 0,
+      revision: 1,
     },
   };
-}
-
-// The findings of one assessment share one list, so they are written one after another: writers
-// at the same time would take each other's place in it. The reads do not depend on each
-// other, so they run at the same time.
-async function putMissingFindings(repo: Repository, findings: Finding[]): Promise<void> {
-  const stored = await Promise.all(findings.map((finding) => repo.getFinding(finding.id)));
-  const missing = findings.filter((_, index) => stored[index] === undefined);
-  for (const finding of missing) {
-    await repo.putFinding(finding, null);
-  }
-}
-
-async function putInOrder(repo: Repository, records: EvidenceRecord[]): Promise<void> {
-  for (const record of records) {
-    await repo.putEvidence(record);
-  }
-}
-
-// The assessment is written last, and that write is
-// the commit. Everything before it can be written again, so an import that failed is repeated as
-// it is. The evidence of one artifact is in one list and keeps the order of its seeds, so it is
-// written in order, and the artifacts beside one another.
-export async function importBundle(deps: AppDeps, bundle: unknown, actor: Actor, origin: "BUNDLED" | "CUSTOM"): Promise<{ assessmentId: string; created: boolean }> {
-  const { repo } = deps;
-  const plan = planImport(bundle, actor, origin, deps.versions ?? CURRENT_VERSIONS, deps.now());
-  const assessmentId = plan.assessment.id;
-  if ((await repo.getAssessment(assessmentId)) !== undefined) {
-    await putMissingFindings(repo, plan.findings);
-    return { assessmentId, created: false };
-  }
-  await Promise.all([...plan.specs.map((spec) => repo.putSpec(spec)), ...plan.artifacts.map((artifact) => repo.putArtifact(artifact))]);
-  await Promise.all(plan.evidenceByArtifact.map((records) => putInOrder(repo, records)));
-  await putMissingFindings(repo, plan.findings);
-  await repo.putAssessment(plan.assessment, null);
-  return { assessmentId, created: true };
+  assertEveryRecordFits(plan);
+  return plan;
 }
 
 type StoredPair = { source: SpecSnapshot; target: SpecSnapshot };
@@ -494,26 +531,111 @@ function pairOf(pairs: Map<string, StoredPair>, assessment: Assessment, profileC
   return pair;
 }
 
-// What does not depend on each other is read at the same time. A mapping whose finding is
-// not stored is left out: plan step 8 writes it at the next import of the same bundle.
-async function statesOf(repo: Repository, assessment: Assessment, mappings: AssessmentMapping[]): Promise<{ pairs: Map<string, StoredPair>; states: FindingState[] }> {
+type MappedVerdict = { mapping: AssessmentMapping; live: LiveVerdict };
+
+// The verdict of each mapping as it is computed now, from the specs and the evidence that are
+// stored. What does not depend on each other is read at the same time.
+async function liveVerdictsOf(repo: Repository, assessment: Assessment, mappings: AssessmentMapping[]): Promise<{ pairs: Map<string, StoredPair>; verdicts: MappedVerdict[] }> {
   const artifactNames = [...new Set(mappings.map((mapping) => mapping.artifactName))];
-  const [pairs, findings, evidenceLists] = await Promise.all([
+  const [pairs, evidenceLists] = await Promise.all([
     storedPairsOf(repo, assessment),
-    Promise.all(mappings.map((mapping) => repo.getFinding(mapping.findingId))),
     Promise.all(artifactNames.map((artifactName) => repo.listEvidence(assessment.id, artifactName))),
   ]);
   const evidenceOf = new Map(artifactNames.map((artifactName, index) => [artifactName, evidenceLists[index] ?? []]));
-  const states = mappings.flatMap((mapping, index): FindingState[] => {
-    const finding = findings[index];
-    if (finding === undefined) {
-      return [];
-    }
+  const verdicts = mappings.map((mapping) => {
     const { source, target } = pairOf(pairs, assessment, mapping.profileCanonical);
     const live = evaluateFinding({ mapping, source, target, evidence: evidenceOf.get(mapping.artifactName) ?? [], versions: assessment.versions });
-    return [{ finding, live, stale: isStale(finding.recorded, live) }];
+    return { mapping, live };
+  });
+  return { pairs, verdicts };
+}
+
+// A mapping whose finding is not stored is left out: plan step 8 writes it at the next import of
+// the same bundle.
+async function statesOf(repo: Repository, assessment: Assessment, mappings: AssessmentMapping[]): Promise<{ pairs: Map<string, StoredPair>; states: FindingState[] }> {
+  const [{ pairs, verdicts }, findings] = await Promise.all([
+    liveVerdictsOf(repo, assessment, mappings),
+    Promise.all(mappings.map((mapping) => repo.getFinding(mapping.findingId))),
+  ]);
+  const states = verdicts.flatMap(({ live }, index): FindingState[] => {
+    const finding = findings[index];
+    return finding === undefined ? [] : [{ finding, live, stale: isStale(finding.recorded, live) }];
   });
   return { pairs, states };
+}
+
+// The findings of one assessment share one list, so they are written one after another: writers
+// at the same time would take each other's place in it.
+async function putFindingsInOrder(repo: Repository, findings: Finding[]): Promise<void> {
+  for (const finding of findings) {
+    await repo.putFinding(finding, null);
+  }
+}
+
+async function putEvidenceInOrder(repo: Repository, records: EvidenceRecord[]): Promise<void> {
+  for (const record of records) {
+    await repo.putEvidence(record);
+  }
+}
+
+// An assessment that is stored with a finding missing gets the finding back.
+// The finding is computed from what is stored now, and not from the seeds of this
+// bundle, so it names evidence that exists and its verdict is the one that the view shows.
+async function putMissingFindings(repo: Repository, assessment: Assessment, stamp: ImportStamp): Promise<void> {
+  const stored = await Promise.all(assessment.mappings.map((mapping) => repo.getFinding(mapping.findingId)));
+  const missing = assessment.mappings.filter((_, index) => stored[index] === undefined);
+  if (missing.length === 0) {
+    return;
+  }
+  const { verdicts } = await liveVerdictsOf(repo, assessment, missing);
+  const findings = verdicts.map(({ mapping, live }) => initialFindingOf(assessment.id, mapping, live, stamp));
+  findings.forEach((finding) => {
+    assertFitsInOneValue(KEYS.finding(finding.id), finding);
+  });
+  await putFindingsInOrder(repo, findings);
+}
+
+// The assessment is written last, and that write is
+// the commit. Everything before it can be written again, so an import that failed is repeated as
+// it is. The evidence of one artifact is in one list and keeps the order of its seeds, so it is
+// written in order, and the artifacts beside one another.
+// Evidence whose id is stored is left as it is, so the first approver of a run stays
+// on its record when a second admin repeats the import.
+// Everything is read before the first write, and the limits that the reads show are
+// checked there: ten assessments, and 25 evidence records for an artifact with what is stored
+// already. The repository checks them again at each write, which is what holds when two imports
+// run at the same time.
+export async function importBundle(deps: AppDeps, bundle: unknown, actor: Actor, origin: "BUNDLED" | "CUSTOM"): Promise<{ assessmentId: string; created: boolean }> {
+  const { repo } = deps;
+  const stamp = { actor, at: deps.now(), versions: deps.versions ?? CURRENT_VERSIONS };
+  const plan = planImport(bundle, origin, stamp);
+  const assessmentId = plan.assessment.id;
+  const committed = await repo.getAssessment(assessmentId);
+  if (committed !== undefined) {
+    await putMissingFindings(repo, committed, stamp);
+    return { assessmentId, created: false };
+  }
+  const [assessments, storedEvidence, storedFindings] = await Promise.all([
+    repo.listAssessments(),
+    Promise.all(plan.evidenceByArtifact.map(({ artifactName }) => repo.listEvidence(assessmentId, artifactName))),
+    Promise.all(plan.findings.map((finding) => repo.getFinding(finding.id))),
+  ]);
+  assertBelowLimit(KEYS.assessmentLog, assessments.length, LIMITS.maxAssessments);
+  const evidenceToWrite = plan.evidenceByArtifact.map(({ artifactName, records }, index) => {
+    const storedIds = new Set((storedEvidence[index] ?? []).map((record) => record.id));
+    const newIds = new Set(records.map((record) => record.id).filter((id) => !storedIds.has(id)));
+    if (storedIds.size + newIds.size > LIMITS.maxEvidencePerArtifact) {
+      throw new LimitError(KEYS.evidenceLog(assessmentId, artifactName), LIMIT_REACHED);
+    }
+    return records.filter((record) => newIds.has(record.id));
+  });
+  const findingsToWrite = plan.findings.filter((_, index) => storedFindings[index] === undefined);
+
+  await Promise.all([...plan.specs.map((spec) => repo.putSpec(spec)), ...plan.artifacts.map((artifact) => repo.putArtifact(artifact))]);
+  await Promise.all(evidenceToWrite.map((records) => putEvidenceInOrder(repo, records)));
+  await putFindingsInOrder(repo, findingsToWrite);
+  await repo.putAssessment(plan.assessment, null);
+  return { assessmentId, created: true };
 }
 
 // runAssessment: the verdict that is computed now is recorded when it differs from

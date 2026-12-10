@@ -1,11 +1,21 @@
 import { expect, test } from "vitest";
 
+import type { KvLike } from "../../src/adapters/kv-types";
 import { openKvsRepository } from "../../src/adapters/kvs-repo";
-import { InputError, NotFoundError, getAssessmentView, importBundle, runAssessment, type Actor, type AppDeps } from "../../src/app/assessment";
+import {
+  AssessmentBundleSchema,
+  InputError,
+  NotFoundError,
+  getAssessmentView,
+  importBundle,
+  runAssessment,
+  type Actor,
+  type AppDeps,
+} from "../../src/app/assessment";
 import { CURRENT_VERSIONS } from "../../src/app/evaluate";
 import { assessmentIdFor, evidenceIdFor } from "../../src/app/ids";
 import { MemoryRepository } from "../../src/app/memory-repo";
-import type { Repository } from "../../src/app/repository";
+import { LimitError, type Repository } from "../../src/app/repository";
 import { KNOWN_EVALUATOR } from "../../src/app/trust";
 import type { AssessmentView, EvidenceRecord, FindingState } from "../../src/app/types";
 import { hashJson } from "../../src/engine/canonical";
@@ -19,13 +29,16 @@ import syntheticV2 from "../../src/sample/specs/synthetic/synthetic-v2.json";
 import raw311 from "../../src/sample/specs/us-core/StructureDefinition-us-core-medicationrequest-3.1.1.json";
 import raw610 from "../../src/sample/specs/us-core/StructureDefinition-us-core-medicationrequest-6.1.0.json";
 import tighteningBundle from "../fixtures/bundles/synthetic-tightening.bundle.json";
+import { evidenceRecord } from "../helpers/app-records";
 import {
   DOSAGE,
+  LARGE_PROFILE,
   PRACTITIONER,
   REQUESTER,
   SYNTHETIC,
   US_CORE,
   checkSeed,
+  definitionWithElements,
   importSeed,
   mapping,
   medicationRequest,
@@ -37,7 +50,7 @@ import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
 import { kvWithSetHook, observedKv } from "../helpers/observed-kv";
 import { failingOnce, observedRepo } from "../helpers/observed-repo";
-import { R610 } from "../helpers/sample-constraints";
+import { D1, D2, R610 } from "../helpers/sample-constraints";
 
 const ACTOR: Actor = { accountId: "synthetic-account-1" };
 const NOW = "2026-12-10T03:00:00.000Z";
@@ -363,9 +376,28 @@ const INVALID_BUNDLES: { name: string; bundle: unknown; message?: RegExp }[] = [
   { name: "a revision that is no object", bundle: xOnly({ artifacts: [{ name: "x", revisions: ["MedicationRequest"] }] }) },
   { name: "a revision without a resource type", bundle: xOnly({ artifacts: [{ name: "x", revisions: [{ status: "active" }] }] }) },
   {
-    name: "a revision of another resource type than the rule is about",
-    bundle: xOnly({ artifacts: [{ name: "x", revisions: [{ resourceType: "Patient" }] }] }),
+    name: "a check seed for a revision of another resource type than the rule is about",
+    bundle: xOnly({
+      artifacts: [
+        { name: "x", revisions: [X_REVISION] },
+        { name: "w", revisions: [{ resourceType: "Patient" }] },
+      ],
+      evidence: [checkSeed("w", "SOURCE", SYNTHETIC, DOSAGE)],
+    }),
     message: /^Revision must be a MedicationRequest resource\.$/,
+  },
+  // The artifact of a mapping is a resource of the
+  // type that the claim is about. An artifact is one resource through all its revisions, so every
+  // revision has that type.
+  {
+    name: "a mapping of a Patient artifact to a claim about a MedicationRequest",
+    bundle: xOnly({ artifacts: [{ name: "x", revisions: [{ resourceType: "Patient" }] }], evidence: [] }),
+    message: /^The bundle is not valid at mappings\.0\.elementId\.$/,
+  },
+  {
+    name: "a mapping of an artifact whose first revision is a resource of another type",
+    bundle: xOnly({ artifacts: [{ name: "x", revisions: [{ resourceType: "Patient" }, X_REVISION] }], evidence: [] }),
+    message: /^The bundle is not valid at mappings\.0\.elementId\.$/,
   },
   {
     name: "a revision of more than 100,000 bytes",
@@ -378,6 +410,13 @@ const INVALID_BUNDLES: { name: string; bundle: unknown; message?: RegExp }[] = [
     bundle: tighteningWith({
       evidence: Array.from({ length: 26 }, (_, index) => importSeed("y", SYNTHETIC, DOSAGE, { executionRef: `sample:partner-run-${String(index)}` })),
     }),
+  },
+  // The id of evidence does not say who approved it, so a run that a bundle gives
+  // once as approved and once as not would be one record with two contents.
+  {
+    name: "one attested run that is given once as approved and once as not approved",
+    bundle: tighteningWith({ evidence: [importSeed("y", SYNTHETIC, DOSAGE), importSeed("y", SYNTHETIC, DOSAGE, { approved: false })] }),
+    message: /^The bundle is not valid at evidence.1.$/,
   },
   { name: "a value that is no bundle", bundle: "Meridian sample migration" },
 ];
@@ -484,7 +523,8 @@ test("R07: an import whose commit fails five times over KVS succeeds at the sixt
   });
   for (let attempt = 1; attempt <= 5; attempt += 1) {
     const request = await openKvsRepository(crashing, "10000", seqGen());
-    await expect(importBundle(depsOver(request), buildSampleBundle(), ACTOR, "BUNDLED")).rejects.toThrow("synthetic crash");
+    // A failure of KVS reaches the caller as the cause of a StorageError.
+    await expect(importBundle(depsOver(request), buildSampleBundle(), ACTOR, "BUNDLED")).rejects.toHaveProperty("cause.message", "synthetic crash");
   }
   expect(await (await openKvsRepository(store, "10000", seqGen())).listAssessments()).toEqual([]);
 
@@ -753,4 +793,270 @@ test("D-11: the view of the sample assessment costs at most 150 reads of KVS, an
   expect(liveVerdictsOf(view.findings)).toEqual(SAMPLE_VERDICTS);
   expect(observed.gets.length).toBeLessThanOrEqual(150);
   expect(observed.sets).toEqual([]);
+});
+
+async function rejectionOf(attempt: Promise<unknown>): Promise<unknown> {
+  return attempt.then(
+    () => {
+      throw new Error("the call was not refused");
+    },
+    (reason: unknown) => reason,
+  );
+}
+
+function openRequest(kv: KvLike): Promise<Repository> {
+  return openKvsRepository(kv, "10000", seqGen());
+}
+
+// Review, finding 1. The caller keeps the object that it gave, and the
+// import waits for the repository before it writes. What is stored must be what was hashed and
+// checked, whatever the caller does to its object in the meantime.
+test("an input that changes while the import waits for the repository does not change what is stored", async () => {
+  const inner = new MemoryRepository();
+  const revision = medicationRequest({ intent: "order", dosageInstruction: [{ text: "Synthetic: once daily" }] });
+  const bundle = xOnly({ artifacts: [{ name: "x", revisions: [revision] }] });
+  const changingTheInput: Repository = {
+    ...observedRepo(inner).repo,
+    getAssessment: (id) => {
+      delete revision.dosageInstruction;
+      return inner.getAssessment(id);
+    },
+  };
+
+  const { assessmentId } = await importBundle(depsOver(changingTheInput), bundle, ACTOR, "CUSTOM");
+
+  const evidence = (await inner.listEvidence(assessmentId, "x")).at(0);
+  const stored = await inner.getArtifact(evidence?.artifactHash ?? "");
+  expect(hashJson(stored?.resource)).toBe(stored?.hash);
+  expect(evidence?.proven).toEqual(runTargetedCheck(stored?.resource, D1));
+  expect(evidence?.proven).toEqual({ kind: "EXACT", count: 1, intent: "order" });
+});
+
+// Review, finding 2. A limit that can be known before the first write
+// is checked before it, so an import that cannot finish leaves nothing behind.
+function largeBundle(source: unknown, target: unknown): Record<string, unknown> {
+  return {
+    name: "Synthetic large definitions",
+    specPairs: [{ synthetic: false, source: { structureDefinition: source, sourceUrl: "synthetic" }, target: { structureDefinition: target, sourceUrl: "synthetic" } }],
+    artifacts: [{ name: "x", revisions: [medicationRequest({ intent: "order" })] }],
+    evidence: [],
+    mappings: [mapping("x", LARGE_PROFILE, DOSAGE)],
+  };
+}
+
+test.each([
+  {
+    // 550 elements go and 550 come, so the two snapshots fit and the list of 1,100 changes does not.
+    name: "a list of changes that is too large to store",
+    bundle: largeBundle(definitionWithElements("1.0.0", "a", 550), definitionWithElements("2.0.0", "b", 550)),
+    key: /^assessment:a_[0-9a-f]{32}$/,
+  },
+  {
+    name: "a target definition whose snapshot is too large to store",
+    bundle: largeBundle(definitionWithElements("1.0.0", "a", 1), definitionWithElements("2.0.0", "a", 700)),
+    key: /^spec:[0-9a-f]{64}$/,
+  },
+])("a bundle with $name is refused before the first write", async ({ bundle, key }) => {
+  const observed = observedKv(fakeKv());
+  const rejection = await rejectionOf(importBundle(depsOver(await openRequest(observed.kv)), bundle, ACTOR, "CUSTOM"));
+  expect(rejection).toBeInstanceOf(LimitError);
+  expect(rejection).toHaveProperty("message", "Too large to store.");
+  expect(rejection).toHaveProperty("key", expect.stringMatching(key));
+  expect(observed.sets).toHaveLength(0);
+});
+
+test("the eleventh import is refused before its first write", async () => {
+  const store = fakeKv();
+  for (let count = 1; count <= 10; count += 1) {
+    await importBundle(depsOver(await openRequest(store)), xOnly({ name: `Synthetic tightening ${String(count)}` }), ACTOR, "CUSTOM");
+  }
+  const observed = observedKv(store);
+  const rejection = await rejectionOf(importBundle(depsOver(await openRequest(observed.kv)), xOnly({ name: "Synthetic tightening 11" }), ACTOR, "CUSTOM"));
+  expect(rejection).toBeInstanceOf(LimitError);
+  expect(rejection).toHaveProperty("message", "Limit reached. Reset demo data to continue.");
+  expect(rejection).toHaveProperty("key", "log:assessments");
+  expect(observed.sets).toHaveLength(0);
+  expect(await (await openRequest(store)).listAssessments()).toHaveLength(10);
+});
+
+// For the evidence of one artifact: what is stored already counts with what the
+// import would add. The 25 records stand for what an import by another version of the app left.
+test("an import that would leave an artifact with more evidence than the repository keeps is refused before its first write", async () => {
+  const store = fakeKv();
+  const assessmentId = assessmentIdFor(AssessmentBundleSchema.parse(attestedBundle(1)), "CUSTOM", CURRENT_VERSIONS);
+  const earlier = await openRequest(store);
+  for (let count = 1; count <= 25; count += 1) {
+    await earlier.putEvidence(evidenceRecord(`e_earlier-${String(count)}`, { assessmentId, artifactName: "y" }));
+  }
+
+  const observed = observedKv(store);
+  const rejection = await rejectionOf(importBundle(depsOver(await openRequest(observed.kv)), attestedBundle(1), ACTOR, "CUSTOM"));
+  expect(rejection).toBeInstanceOf(LimitError);
+  expect(rejection).toHaveProperty("message", "Limit reached. Reset demo data to continue.");
+  expect(rejection).toHaveProperty("key", `log:evidence:${assessmentId}:y`);
+  expect(observed.sets).toHaveLength(0);
+});
+
+test("a run that a bundle gives twice in the same way is one evidence record", async () => {
+  const repo = new MemoryRepository();
+  const bundle = { ...attestedBundle(1), evidence: [importSeed("y", SYNTHETIC, DOSAGE), importSeed("y", SYNTHETIC, DOSAGE)] };
+  const { assessmentId } = await importBundle(depsOver(repo), bundle, ACTOR, "CUSTOM");
+  expect(await repo.listEvidence(assessmentId, "y")).toHaveLength(1);
+});
+
+// Review, findings 3 and 4. The id of evidence says which run it is and
+// not who brought it in, so a second admin who repeats an import meets the records of the first.
+const SECOND_ACTOR: Actor = { accountId: "synthetic-account-2" };
+
+function attestedBundle(seedCount: number): Record<string, unknown> {
+  return {
+    name: "Synthetic attested runs",
+    specPairs: [syntheticPair()],
+    artifacts: [{ name: "y", revisions: [medicationRequest({ intent: "order" })] }],
+    evidence: Array.from({ length: seedCount }, (_, index) => importSeed("y", SYNTHETIC, DOSAGE, { executionRef: `sample:partner-run-${String(index)}` })),
+    mappings: [mapping("y", SYNTHETIC, DOSAGE)],
+  };
+}
+
+function kvWhoseAssessmentWriteFailsOnce(store: KvLike): KvLike {
+  let failed = false;
+  return kvWithSetHook(store, (key) => {
+    if (/:assessment:a_[0-9a-f]{32}:r:1$/.test(key) && !failed) {
+      failed = true;
+      return Promise.reject(new Error("synthetic crash"));
+    }
+    return Promise.resolve();
+  });
+}
+
+function runOf(record: EvidenceRecord): { executionRef: string | undefined; approvedBy: string | undefined } {
+  return record.provenance.origin === "ADMIN_ATTESTED"
+    ? { executionRef: record.provenance.executionRef, approvedBy: record.provenance.approvedBy }
+    : { executionRef: undefined, approvedBy: undefined };
+}
+
+test.each([{ seeds: 25 }, { seeds: 1 }])(
+  "an import of $seeds attested runs that a second admin repeats after the first one failed keeps one record for each run, with the first approver",
+  async ({ seeds }) => {
+    const store = fakeKv();
+    const first = importBundle(depsOver(await openRequest(kvWhoseAssessmentWriteFailsOnce(store))), attestedBundle(seeds), ACTOR, "CUSTOM");
+    await expect(first).rejects.toHaveProperty("cause.message", "synthetic crash");
+
+    const observed = observedKv(store);
+    const second = await importBundle(depsOver(await openRequest(observed.kv)), attestedBundle(seeds), SECOND_ACTOR, "CUSTOM");
+
+    expect(second.created).toBe(true);
+    // Neither a record nor a log entry of evidence is written again.
+    expect(observed.sets.filter((key) => key.includes(":evidence:"))).toEqual([]);
+    const later = await openRequest(store);
+    const runs = (await later.listEvidence(second.assessmentId, "y")).map(runOf);
+    expect(runs).toEqual(Array.from({ length: seeds }, (_, index) => ({ executionRef: `sample:partner-run-${String(index)}`, approvedBy: "synthetic-account-1" })));
+    const view = await viewOf(later, second.assessmentId);
+    expect(view.findings.map((state) => state.stale)).toEqual([false]);
+    expect(liveVerdictsOf(view.findings)).toEqual([{ artifact: "y", verdict: "REVALIDATE", reasonCode: "EVIDENCE_INSUFFICIENT", basis: "ADMIN_ATTESTED" }]);
+  },
+);
+
+async function loseTheFindingOf(store: KvLike, assessmentId: string): Promise<void> {
+  const finding = (await (await openRequest(store)).listFindings(assessmentId)).at(0);
+  await store.delete(`v1:p:10000:ginitial:finding:${finding?.id ?? ""}:r:1`);
+  await store.delete(`v1:p:10000:ginitial:finding:${finding?.id ?? ""}:head`);
+  expect(await (await openRequest(store)).listFindings(assessmentId)).toEqual([]);
+}
+
+async function expectRecoveredFindingToNameStoredEvidence(store: KvLike, assessmentId: string): Promise<FindingState> {
+  const later = await openRequest(store);
+  const storedIds = (await later.listEvidence(assessmentId, "y")).map((record) => record.id);
+  const recovered = stateOf(await viewOf(later, assessmentId), "y");
+  const named = [...recovered.finding.recorded.evidenceIds, ...recovered.finding.history.flatMap((entry) => entry.evidenceIds)];
+  expect(named.length).toBeGreaterThan(0);
+  expect(named.filter((id) => !storedIds.includes(id))).toEqual([]);
+  expect(recovered.stale).toBe(false);
+  return recovered;
+}
+
+test("a finding that the import of a second admin recovers names evidence that is stored, and is not stale", async () => {
+  const store = fakeKv();
+  const first = await importBundle(depsOver(await openRequest(store)), attestedBundle(1), ACTOR, "CUSTOM");
+  await loseTheFindingOf(store, first.assessmentId);
+
+  const second = await importBundle(depsOver(await openRequest(store)), attestedBundle(1), SECOND_ACTOR, "CUSTOM");
+
+  expect(second).toEqual({ assessmentId: first.assessmentId, created: false });
+  const recovered = await expectRecoveredFindingToNameStoredEvidence(store, first.assessmentId);
+  expect(recovered.finding.history.map((entry) => [entry.trigger, entry.actor])).toEqual([["IMPORT", "synthetic-account-2"]]);
+});
+
+// The stored evidence is what counts, not the seeds: a check that ran after the first import is
+// part of the verdict that the recovered finding records.
+test("a recovered finding records the verdict of the evidence that is stored now, not of the seeds alone", async () => {
+  const store = fakeKv();
+  const first = await importBundle(depsOver(await openRequest(store)), attestedBundle(1), ACTOR, "CUSTOM");
+  const revision = medicationRequest({ intent: "order" });
+  const checked = {
+    assessmentId: first.assessmentId,
+    artifactName: "y",
+    profileCanonical: SYNTHETIC,
+    elementId: DOSAGE,
+    artifactHash: hashJson(revision),
+    specHash: normalizeSnapshot(syntheticV2).hash,
+    constraintHash: constraintHash(D2),
+    proven: runTargetedCheck(revision, D2),
+    evaluator: KNOWN_EVALUATOR,
+    provenance: { origin: "SERVER_CHECK" as const },
+  };
+  const failedCheck = await (await openRequest(store)).putEvidence({ ...checked, id: evidenceIdFor(checked), createdAt: NOW, createdBy: ACTOR.accountId });
+  await loseTheFindingOf(store, first.assessmentId);
+
+  await importBundle(depsOver(await openRequest(store)), attestedBundle(1), SECOND_ACTOR, "CUSTOM");
+
+  const recovered = await expectRecoveredFindingToNameStoredEvidence(store, first.assessmentId);
+  expect(recovered.finding.recorded).toMatchObject({ verdict: "CONFLICT", reasonCode: "CURRENT_CHECK_FAILED", basis: "SERVER_CHECK", evidenceIds: [failedCheck.id] });
+});
+
+test("the id of evidence does not depend on who approved it", () => {
+  const attested = {
+    assessmentId: "a_1",
+    artifactName: "y",
+    profileCanonical: SYNTHETIC,
+    elementId: DOSAGE,
+    artifactHash: "artifact-1",
+    specHash: "spec-source",
+    constraintHash: "constraint-1",
+    proven: { kind: "INTERVAL" as const, min: 0, max: "*" as const },
+    evaluator: { name: "partner-test-harness", version: "2.3" },
+  };
+  const run = { origin: "ADMIN_ATTESTED" as const, executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00Z" };
+  const id = evidenceIdFor({ ...attested, provenance: { ...run, approvedBy: "synthetic-account-1" } });
+  expect(evidenceIdFor({ ...attested, provenance: { ...run, approvedBy: "synthetic-account-2" } })).toBe(id);
+  expect(evidenceIdFor({ ...attested, provenance: run })).toBe(id);
+  // Which run it was stays part of the id.
+  expect(evidenceIdFor({ ...attested, provenance: { ...run, executionRef: "sample:partner-run-0043" } })).not.toBe(id);
+  expect(evidenceIdFor({ ...attested, provenance: { ...run, executedAt: "2025-11-04T00:00:00Z" } })).not.toBe(id);
+  expect(evidenceIdFor({ ...attested, provenance: { origin: "SIMULATED", executionRef: run.executionRef, executedAt: run.executedAt } })).not.toBe(id);
+});
+
+// Review, finding 5. This test changes what the first call gave, so it is
+// the last one of the file: before the fix the change reached the JSON modules that every call
+// shares.
+test("the sample bundle is a new copy at every call", async () => {
+  const first = buildSampleBundle();
+  for (const artifact of first.artifacts) {
+    for (const revision of artifact.revisions) {
+      if (typeof revision === "object" && revision !== null) {
+        Reflect.deleteProperty(revision, "requester");
+        Object.assign(revision, { intent: "option" });
+      }
+    }
+  }
+  for (const pair of first.specPairs) {
+    Object.assign(pair.target, { structureDefinition: { resourceType: "Patient" } });
+  }
+  first.evidence.length = 0;
+
+  const repo = new MemoryRepository();
+  const { assessmentId } = await importBundle(depsOver(repo), buildSampleBundle(), ACTOR, "BUNDLED");
+  const view = await viewOf(repo, assessmentId);
+  expect(liveVerdictsOf([stateOf(view, "order-b")])).toEqual([{ artifact: "order-b", verdict: "RETAINED", reasonCode: "EVIDENCE_ENTAILS_TARGET", basis: "SERVER_CHECK" }]);
+  expect(view.summary).toEqual({ STILL_VALID: 3, NEEDS_ACTION: 3, NEEDS_CONTEXT: 1, EXCLUDED: 0 });
 });

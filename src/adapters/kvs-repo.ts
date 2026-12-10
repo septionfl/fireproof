@@ -4,11 +4,10 @@ import {
   ConcurrencyError,
   KEYS,
   LIMITS,
-  LimitError,
   RepositoryError,
-  TOO_LARGE_TO_STORE,
   UnstorableValueError,
   assertBelowLimit,
+  assertFitsInOneValue,
   assertHistoryFits,
   assertSameAssessment,
   assertSameContent,
@@ -43,6 +42,38 @@ export class StoredValueError extends RepositoryError {
   }
 }
 
+// KVS itself failed. Its error says nothing of the key that the call was for, so it
+// is kept as the cause of an error that does, and the resolver maps that one like any other error
+// without a mapping of its own. The key is the whole KVS key, as for a
+// StoredValueError.
+export class StorageError extends RepositoryError {
+  constructor(key: string, cause: unknown) {
+    super(key, `KVS failed at ${key}.`);
+    this.name = "StorageError";
+    this.cause = cause;
+  }
+}
+
+async function getFromKvs(kv: KvLike, key: string): Promise<unknown> {
+  try {
+    return await kv.get(key);
+  } catch (error) {
+    throw new StorageError(key, error);
+  }
+}
+
+// A key that exists is no failure of KVS: it is how a writer learns that another one came first.
+async function setInKvs(kv: KvLike, key: string, value: unknown, opts?: { failIfExists: boolean }): Promise<void> {
+  try {
+    await kv.set(key, value, opts);
+  } catch (error) {
+    if (error instanceof KeyExistsError) {
+      throw error;
+    }
+    throw new StorageError(key, error);
+  }
+}
+
 // KVS is outside the app, so a value that is read from it passes its schema
 // before the app uses it. The schemas of the records are in src/app/types.ts,
 // because both repositories must check with them what they are given to store.
@@ -55,14 +86,6 @@ function parseStored<T>(key: string, stored: unknown, schema: z.ZodType<T>): T {
     throw new StoredValueError(key);
   }
   return parsed.data;
-}
-
-// The limit is in UTF-8 bytes of the JSON text. KVS took 245,760 characters in one
-// value in the spike, and the limit is below that.
-function assertFitsInOneValue(key: string, value: unknown): void {
-  if (Buffer.byteLength(JSON.stringify(value), "utf8") > LIMITS.maxValueBytes) {
-    throw new LimitError(key, TOO_LARGE_TO_STORE);
-  }
 }
 
 // A project whose generation key was never written is in this generation.
@@ -455,7 +478,7 @@ class GenerationRecords implements Omit<Repository, "reset"> {
 
   // What this request wrote while KVS was answering is the later value, so it is not replaced.
   private async readFromKvs(key: string): Promise<unknown> {
-    const value = await this.kv.get(key);
+    const value = await getFromKvs(this.kv, key);
     if (value !== undefined && !this.seen.has(key)) {
       this.seen.set(key, value);
     }
@@ -480,7 +503,7 @@ class GenerationRecords implements Omit<Repository, "reset"> {
   private async set(name: string, value: unknown, opts?: { failIfExists: boolean }): Promise<void> {
     assertFitsInOneValue(name, value);
     const key = this.prefix + name;
-    await this.kv.set(key, value, opts);
+    await setInKvs(this.kv, key, value, opts);
     this.seen.set(key, structuredClone(value));
   }
 }
@@ -495,7 +518,7 @@ async function writeNewGeneration(kv: KvLike, projectId: string, newGeneration: 
   if (!RESET_GENERATION.test(generation)) {
     throw new UnstorableValueError(key, `${key} would get an id that is not 32 hexadecimal digits in lower case`);
   }
-  await kv.set(key, generation);
+  await setInKvs(kv, key, generation);
   return generation;
 }
 
@@ -590,7 +613,7 @@ export class KvsRepository implements Repository {
 // The generation is read once, here.
 export async function openKvsRepository(kv: KvLike, projectId: string, newGeneration: () => string): Promise<KvsRepository> {
   const key = generationKeyOf(projectId);
-  const stored = await kv.get(key);
+  const stored = await getFromKvs(kv, key);
   const generation = stored === undefined ? INITIAL_GENERATION : parseStored(key, stored, GenerationSchema);
   return new KvsRepository(kv, projectId, generation, newGeneration);
 }

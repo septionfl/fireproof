@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import type { KvLike } from "../../src/adapters/kv-types";
-import { StoredValueError, openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-repo";
+import { StorageError, StoredValueError, openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-repo";
 import {
   ConcurrencyError,
   ImmutableRecordError,
@@ -294,7 +294,8 @@ test("R07: an import that crashes after its log entry, five times, leaves the id
 
   for (let attempt = 1; attempt <= 5; attempt += 1) {
     const request = await openRequest(crashing);
-    await expect(request.putAssessment(assessment("a_1"), null)).rejects.toThrow("synthetic crash");
+    // A failure of KVS reaches the caller as the cause of a StorageError.
+    await expect(request.putAssessment(assessment("a_1"), null)).rejects.toHaveProperty("cause.message", "synthetic crash");
   }
   expect(await store.get(`${INITIAL}log:assessments:1`)).toBe("a_1");
   expect(await store.get(`${INITIAL}log:assessments:2`)).toBeUndefined();
@@ -1070,5 +1071,54 @@ test.each(KVS_ERRORS_WITH_THEIR_KEY)("the error for $name has the key $key", asy
   );
   expect(rejection).toHaveProperty("key", key);
   expect(rejection).toBeInstanceOf(error);
+  expect(rejection).toBeInstanceOf(RepositoryError);
+});
+
+// Review, finding 6. An error of KVS itself says nothing about the key
+// it was for. The repository wraps it in an error of its own that has the key, and keeps the
+// first error as the cause.
+const OUTAGE = new Error("synthetic outage");
+
+function kvThatFails(inner: KvLike, call: "get" | "set", failingKey: string): KvLike {
+  return {
+    get: (key) => (call === "get" && key === failingKey ? Promise.reject(OUTAGE) : inner.get(key)),
+    set: (key, value, opts) => (call === "set" && key === failingKey ? Promise.reject(OUTAGE) : inner.set(key, value, opts)),
+    delete: (key) => inner.delete(key),
+  };
+}
+
+test.each<{ name: string; call: "get" | "set"; key: string; attempt: (kv: KvLike) => Promise<unknown> }>([
+  { name: "the read of the generation", call: "get", key: GENERATION_KEY, attempt: (kv) => openRequest(kv) },
+  { name: "the read of a record", call: "get", key: `${INITIAL}spec:spec-1`, attempt: async (kv) => (await openRequest(kv)).getSpec("spec-1") },
+  { name: "the read of a log slot", call: "get", key: `${INITIAL}log:assessments:1`, attempt: async (kv) => (await openRequest(kv)).listAssessments() },
+  {
+    name: "the write of a record",
+    call: "set",
+    key: `${INITIAL}spec:spec-1`,
+    attempt: async (kv) => (await openRequest(kv)).putSpec(specSnapshot("spec-1")),
+  },
+  {
+    name: "the write of a head",
+    call: "set",
+    key: `${INITIAL}finding:f_1:head`,
+    attempt: async (kv) => (await openRequest(kv)).putFinding(finding("f_1"), null),
+  },
+  { name: "the write of the generation by a reset", call: "set", key: GENERATION_KEY, attempt: async (kv) => (await openRequest(kv)).reset() },
+  {
+    name: "the write of the generation by resetKvsRepository",
+    call: "set",
+    key: GENERATION_KEY,
+    attempt: (kv) => resetKvsRepository(kv, "10000", seqGen()),
+  },
+])("a failure of KVS at $name is a StorageError with the key and the cause", async ({ call, key, attempt }) => {
+  const rejection: unknown = await attempt(kvThatFails(fakeKv(), call, key)).then(
+    () => {
+      throw new Error("the call was not refused");
+    },
+    (reason: unknown) => reason,
+  );
+  expect(rejection).toHaveProperty("key", key);
+  expect(rejection).toHaveProperty("cause", OUTAGE);
+  expect(rejection).toBeInstanceOf(StorageError);
   expect(rejection).toBeInstanceOf(RepositoryError);
 });

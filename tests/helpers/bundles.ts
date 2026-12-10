@@ -81,3 +81,26 @@ export function requesterBundle(name: string, revision: Record<string, unknown>,
     mappings: [mapping(name, US_CORE, REQUESTER)],
   };
 }
+
+// A definition with many elements under long ids, for the size limits of D-36 point 2. An element
+// of it is about 340 bytes in a stored snapshot, and about 240 bytes as an entry of a change list.
+export const LARGE_PROFILE = "https://example.org/fhir/StructureDefinition/synthetic-large";
+
+export function definitionWithElements(version: string, idPrefix: string, count: number): Record<string, unknown> {
+  const element = (id: string): Record<string, unknown> => ({ id, path: id, min: 0, max: "*" });
+  return {
+    resourceType: "StructureDefinition",
+    url: LARGE_PROFILE,
+    version,
+    fhirVersion: "4.0.1",
+    kind: "resource",
+    type: "MedicationRequest",
+    derivation: "constraint",
+    snapshot: {
+      element: [
+        element("MedicationRequest"),
+        ...Array.from({ length: count }, (_, index) => element(`MedicationRequest.${idPrefix}${String(index).padStart(5, "0")}${"x".repeat(170)}`)),
+      ],
+    },
+  };
+}
