@@ -6,9 +6,22 @@ import {
   assertSameContent,
   firstWriteOf,
   nextRevision,
+  storedFormOf,
   type Repository,
 } from "./repository";
-import type { ArtifactRevision, Assessment, CheckRun, EvidenceRecord, Finding } from "./types";
+import {
+  ArtifactRevisionSchema,
+  AssessmentSchema,
+  CheckRunSchema,
+  EvidenceRecordSchema,
+  FindingSchema,
+  SpecSnapshotSchema,
+  type ArtifactRevision,
+  type Assessment,
+  type CheckRun,
+  type EvidenceRecord,
+  type Finding,
+} from "./types";
 
 // The work of every method runs at once and without an await, so no two calls interleave. An
 // error that the work throws has to reject the promise, as it does in the KVS repository, and a
@@ -19,18 +32,19 @@ function asPromise<T>(work: () => T): Promise<T> {
   });
 }
 
-function putUnderHash<T>(records: Map<string, T>, hash: string, record: T, name: string): void {
+function putUnderHash<T>(records: Map<string, T>, hash: string, put: T, name: string): void {
   const stored = records.get(hash);
   if (stored === undefined) {
-    records.set(hash, structuredClone(record));
+    records.set(hash, put);
   } else {
-    assertSameContent(name, stored, record);
+    assertSameContent(name, stored, put);
   }
 }
 
-// The same count limits as the KVS repository, and structuredClone on the way in and
-// on the way out, so that no caller holds an object of the repository. A Map keeps the order in
-// which its keys were first set, which is the order the lists are given in.
+// The same count limits as the KVS repository, and no caller holds an object of the
+// repository. What is kept is the JSON form of a record, which storedFormOf builds
+// as a new object, and structuredClone copies it on the way out. A Map keeps the order in which
+// its keys were first set, which is the order the lists are given in.
 export class MemoryRepository implements Repository {
   private readonly specs = new Map<string, SpecSnapshot>();
   private readonly artifacts = new Map<string, ArtifactRevision>();
@@ -45,7 +59,8 @@ export class MemoryRepository implements Repository {
 
   putSpec(spec: SpecSnapshot): Promise<void> {
     return asPromise(() => {
-      putUnderHash(this.specs, spec.hash, spec, `spec ${spec.hash}`);
+      const name = `spec ${spec.hash}`;
+      putUnderHash(this.specs, spec.hash, storedFormOf(name, spec, SpecSnapshotSchema), name);
     });
   }
 
@@ -55,19 +70,21 @@ export class MemoryRepository implements Repository {
 
   putArtifact(artifact: ArtifactRevision): Promise<void> {
     return asPromise(() => {
-      putUnderHash(this.artifacts, artifact.hash, artifact, `artifact ${artifact.hash}`);
+      const name = `artifact ${artifact.hash}`;
+      putUnderHash(this.artifacts, artifact.hash, storedFormOf(name, artifact, ArtifactRevisionSchema), name);
     });
   }
 
   putEvidence(record: EvidenceRecord): Promise<EvidenceRecord> {
     return asPromise(() => {
-      const stored = this.evidence.get(record.id);
+      const put = storedFormOf(`evidence ${record.id}`, record, EvidenceRecordSchema);
+      const stored = this.evidence.get(put.id);
       if (stored !== undefined) {
-        return structuredClone(firstWriteOf(stored, record));
+        return structuredClone(firstWriteOf(stored, put));
       }
-      assertBelowLimit(this.evidenceOf(record.assessmentId, record.artifactName).length, LIMITS.maxEvidencePerArtifact);
-      this.evidence.set(record.id, structuredClone(record));
-      return structuredClone(record);
+      assertBelowLimit(this.evidenceOf(put.assessmentId, put.artifactName).length, LIMITS.maxEvidencePerArtifact);
+      this.evidence.set(put.id, put);
+      return structuredClone(put);
     });
   }
 
@@ -85,13 +102,14 @@ export class MemoryRepository implements Repository {
 
   putAssessment(assessment: Assessment, expectedRevision: number | null): Promise<Assessment> {
     return asPromise(() => {
-      const revision = nextRevision(`assessment ${assessment.id}`, this.assessments.get(assessment.id), expectedRevision);
+      const name = `assessment ${assessment.id}`;
+      const revision = nextRevision(name, this.assessments.get(assessment.id), expectedRevision);
+      const next = storedFormOf(name, { ...assessment, revision }, AssessmentSchema);
       if (expectedRevision === null) {
         assertBelowLimit(this.assessments.size, LIMITS.maxAssessments);
       }
-      const stored = { ...structuredClone(assessment), revision };
-      this.assessments.set(assessment.id, stored);
-      return structuredClone(stored);
+      this.assessments.set(next.id, next);
+      return structuredClone(next);
     });
   }
 
@@ -106,21 +124,23 @@ export class MemoryRepository implements Repository {
   putFinding(finding: Finding, expectedRevision: number | null): Promise<Finding> {
     return asPromise(() => {
       assertHistoryFits(finding);
-      const revision = nextRevision(`finding ${finding.id}`, this.findings.get(finding.id), expectedRevision);
+      const name = `finding ${finding.id}`;
+      const revision = nextRevision(name, this.findings.get(finding.id), expectedRevision);
+      const next = storedFormOf(name, { ...finding, revision }, FindingSchema);
       if (expectedRevision === null) {
-        assertBelowLimit(this.findingsOf(finding.assessmentId).length, LIMITS.maxMappingsPerBundle);
+        assertBelowLimit(this.findingsOf(next.assessmentId).length, LIMITS.maxMappingsPerBundle);
       }
-      const stored = { ...structuredClone(finding), revision };
-      this.findings.set(finding.id, stored);
-      return structuredClone(stored);
+      this.findings.set(next.id, next);
+      return structuredClone(next);
     });
   }
 
   appendCheckRun(findingId: string, run: CheckRun): Promise<void> {
     return asPromise(() => {
+      const put = storedFormOf(`a check run of finding ${findingId}`, run, CheckRunSchema);
       const runs = this.checkRuns.get(findingId) ?? [];
       assertBelowLimit(runs.length, LIMITS.maxCheckRunsPerFinding);
-      this.checkRuns.set(findingId, [...runs, structuredClone(run)]);
+      this.checkRuns.set(findingId, [...runs, put]);
     });
   }
 

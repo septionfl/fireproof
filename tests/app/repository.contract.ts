@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { ConcurrencyError, ImmutableRecordError, LimitError, type Repository } from "../../src/app/repository";
+import { ConcurrencyError, ImmutableRecordError, LimitError, UnstorableValueError, type Repository } from "../../src/app/repository";
 import type { CheckRun, EvidenceProvenance, EvidenceRecord, Remediation } from "../../src/app/types";
 import type { Change, EvidenceOrigin, Proven } from "../../src/engine/types";
 import {
@@ -102,20 +102,71 @@ const BASES: (EvidenceOrigin | null)[] = ["SERVER_CHECK", "ADMIN_ATTESTED", "SIM
 // The five results of relate().
 const CHECK_RESULTS: CheckRun["result"][] = ["ENTAILS", "DISJOINT", "OVERLAPS", "INVALID_SHAPE", "UNDETERMINED_INTENT"];
 
-// Every implementation of Repository has to
-// pass these tests.
+// A put refuses a record that could not be read back as it is given. Each row is a
+// record that structuredClone keeps and JSON does not, or that the schema of its kind does not take.
+const EVIDENCE_WITH_A_FIELD_TOO_MANY = { ...evidenceRecord("e_1"), trusted: true };
+const ASSESSMENT_WITH_A_FIELD_TOO_MANY = { ...assessment("a_1"), trusted: true };
+const FINDING_WITH_A_FIELD_TOO_MANY = { ...finding("f_1"), trusted: true };
+const CHECK_RUN_WITH_A_FIELD_TOO_MANY = { ...checkRun("2026-12-10T01:00:00.000Z"), trusted: true };
+
+const NOT_STORABLE: { name: string; put: (repo: Repository) => Promise<unknown> }[] = [
+  {
+    name: "a spec with a cardinality that is not finite",
+    put: (repo) =>
+      repo.putSpec(
+        specSnapshot("spec-1", {
+          elements: [{ id: ELEMENT, min: 0, max: Number.POSITIVE_INFINITY, types: [], condition: [], sliced: false, otherHash: "other" }],
+        }),
+      ),
+  },
+  // The schema that reads a spec is the one that a put checks with.
+  {
+    name: "a spec with an element whose min is greater than its max",
+    put: (repo) =>
+      repo.putSpec(
+        specSnapshot("spec-1", { elements: [{ id: ELEMENT, min: 2, max: 1, types: [], condition: [], sliced: false, otherHash: "other" }] }),
+      ),
+  },
+  { name: "an artifact whose resource is undefined", put: (repo) => repo.putArtifact({ hash: "artifact-1", resource: undefined }) },
+  {
+    name: "an artifact whose resource holds NaN",
+    put: (repo) => repo.putArtifact({ hash: "artifact-1", resource: { resourceType: "MedicationRequest", extension: [{ valueDecimal: Number.NaN }] } }),
+  },
+  {
+    name: "an artifact whose resource holds -Infinity",
+    put: (repo) =>
+      repo.putArtifact({ hash: "artifact-1", resource: { resourceType: "MedicationRequest", extension: [{ valueDecimal: Number.NEGATIVE_INFINITY }] } }),
+  },
+  { name: "evidence whose count is NaN", put: (repo) => repo.putEvidence(evidenceRecord("e_1", { proven: { kind: "EXACT", count: Number.NaN } })) },
+  { name: "evidence with a field that evidence does not have", put: (repo) => repo.putEvidence(EVIDENCE_WITH_A_FIELD_TOO_MANY) },
+  {
+    name: "an assessment with a field that an assessment does not have",
+    put: (repo) => repo.putAssessment(ASSESSMENT_WITH_A_FIELD_TOO_MANY, null),
+  },
+  { name: "a finding with a field that a finding does not have", put: (repo) => repo.putFinding(FINDING_WITH_A_FIELD_TOO_MANY, null) },
+  {
+    name: "a check run with a field that a check run does not have",
+    put: (repo) => repo.appendCheckRun("f_1", CHECK_RUN_WITH_A_FIELD_TOO_MANY),
+  },
+];
+
+async function expectNothingStored(repo: Repository): Promise<void> {
+  expect(await repo.getSpec("spec-1")).toBeUndefined();
+  expect(await repo.getArtifact("artifact-1")).toBeUndefined();
+  expect(await repo.getAssessment("a_1")).toBeUndefined();
+  expect(await repo.getFinding("f_1")).toBeUndefined();
+  expect(await repo.listAssessments()).toEqual([]);
+  expect(await repo.listFindings("a_1")).toEqual([]);
+  expect(await repo.listEvidence("a_1", "order-d")).toEqual([]);
+  expect(await repo.listCheckRuns("f_1")).toEqual([]);
+}
+
+// Every implementation of Repository
+// has to pass these tests.
 export function repositoryContract(name: string, makeRepository: () => Promise<Repository>): void {
   describe(name, () => {
     test("what was never stored is not there", async () => {
-      const repo = await makeRepository();
-      expect(await repo.getSpec("spec-1")).toBeUndefined();
-      expect(await repo.getArtifact("artifact-1")).toBeUndefined();
-      expect(await repo.getAssessment("a_1")).toBeUndefined();
-      expect(await repo.getFinding("f_1")).toBeUndefined();
-      expect(await repo.listAssessments()).toEqual([]);
-      expect(await repo.listFindings("a_1")).toEqual([]);
-      expect(await repo.listEvidence("a_1", "order-d")).toEqual([]);
-      expect(await repo.listCheckRuns("f_1")).toEqual([]);
+      await expectNothingStored(await makeRepository());
     });
 
     test("a spec that is put twice with the same content is stored once", async () => {
@@ -508,6 +559,34 @@ export function repositoryContract(name: string, makeRepository: () => Promise<R
       }
       Object.assign(read.resource, { status: "changed-after-read" });
       expect(await repo.getArtifact("artifact-1")).toEqual(artifactRevision("artifact-1"));
+    });
+    test.each(NOT_STORABLE)("$name is refused, and nothing is stored", async ({ put }) => {
+      const repo = await makeRepository();
+      await expect(put(repo)).rejects.toBeInstanceOf(UnstorableValueError);
+      await expectNothingStored(repo);
+    });
+
+    // What is stored and what is given back is the JSON form of the record, so a
+    // caller sees the record that a later request reads.
+    test("a record is stored and given back in its JSON form, with -0 as 0 and without an optional property that is undefined", async () => {
+      const repo = await makeRepository();
+      const returned = await repo.putEvidence(
+        evidenceRecord("e_1", {
+          proven: { kind: "EXACT", count: -0 },
+          provenance: { origin: "ADMIN_ATTESTED", approvedBy: undefined, executionRef: "sample:partner-run-0042", executedAt: "2025-11-03" },
+        }),
+      );
+      const stored = evidenceRecord("e_1", {
+        proven: { kind: "EXACT", count: 0 },
+        provenance: { origin: "ADMIN_ATTESTED", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03" },
+      });
+      expect(returned).toStrictEqual(stored);
+      expect(Object.is(returned.proven.kind === "EXACT" ? returned.proven.count : undefined, 0)).toBe(true);
+      expect(await repo.listEvidence("a_1", "order-d")).toStrictEqual([stored]);
+
+      const created = await repo.putFinding({ ...finding("f_1"), remediation: undefined }, null);
+      expect(created).toStrictEqual({ ...finding("f_1"), revision: 1 });
+      expect(await repo.getFinding("f_1")).toStrictEqual({ ...finding("f_1"), revision: 1 });
     });
   });
 }

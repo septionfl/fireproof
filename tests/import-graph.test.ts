@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
@@ -195,4 +195,14 @@ test.each(ROOTS)("%s reaches no file that imports a Node built-in", (root) => {
 // before any frontend file imports them.
 test.each(["src/engine/explain.ts", "src/engine/group.ts"])("%s reaches no file that imports a Node built-in", (file) => {
   expect(walkFrom(REPOSITORY_ROOT, file).builtinImports).toEqual([]);
+});
+
+// The walk follows the compiler, so for a JavaScript file with a declaration
+// file beside it it would read the declarations, and it sees no import that a JSDoc comment
+// writes. Neither case can come up while src/ holds no JavaScript.
+test("src holds no JavaScript file", () => {
+  const javaScriptFiles = readdirSync(join(REPOSITORY_ROOT, "src"), { recursive: true, encoding: "utf8" }).filter((file) =>
+    /\.(js|mjs|cjs|jsx)$/.test(file),
+  );
+  expect(javaScriptFiles).toEqual([]);
 });

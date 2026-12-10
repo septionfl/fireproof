@@ -1,7 +1,11 @@
+import type { z } from "zod";
+
 import { canonicalJson } from "../engine/canonical-json";
 import type { SpecSnapshot } from "../engine/types";
 import type { ArtifactRevision, Assessment, CheckRun, EvidenceRecord, Finding } from "./types";
 
+// The message of an error of the repository is for the log. It names the record and
+// never holds a value, and the resolver gives the user a text of its own.
 export class ConcurrencyError extends Error {
   constructor(message: string) {
     super(message);
@@ -13,6 +17,15 @@ export class ImmutableRecordError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "ImmutableRecordError";
+  }
+}
+
+// What a caller gave to store is not a record that could be read back. That is a
+// fault of the caller, and nothing was written.
+export class UnstorableValueError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UnstorableValueError";
   }
 }
 
@@ -116,4 +129,31 @@ export function firstWriteOf(stored: EvidenceRecord, put: EvidenceRecord): Evide
     { ...put, createdAt: undefined, createdBy: undefined },
   );
   return stored;
+}
+
+function holdsNonFiniteNumber(value: unknown): boolean {
+  if (typeof value === "number") {
+    return !Number.isFinite(value);
+  }
+  if (Array.isArray(value)) {
+    return value.some(holdsNonFiniteNumber);
+  }
+  return typeof value === "object" && value !== null && Object.values(value).some(holdsNonFiniteNumber);
+}
+
+// A repository stores the JSON form of a record, and the form has to pass the schema
+// that reads it. A number that is not finite is refused first, because JSON writes null for it
+// without a word. The result is what both repositories store, keep and hand back, so a caller
+// never holds a record that a later request would read differently. record names the record in
+// the message of the error.
+export function storedFormOf<T>(record: string, value: T, schema: z.ZodType<T>): T {
+  if (holdsNonFiniteNumber(value)) {
+    throw new UnstorableValueError(`${record} holds a number that is not finite`);
+  }
+  const jsonForm: unknown = JSON.parse(JSON.stringify(value));
+  const parsed = schema.safeParse(jsonForm);
+  if (!parsed.success) {
+    throw new UnstorableValueError(`${record} would not pass its schema when it is read back`);
+  }
+  return parsed.data;
 }

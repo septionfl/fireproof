@@ -5,15 +5,29 @@ import {
   LIMITS,
   LimitError,
   TOO_LARGE_TO_STORE,
+  UnstorableValueError,
   assertBelowLimit,
   assertHistoryFits,
   assertSameContent,
   firstWriteOf,
   nextRevision,
+  storedFormOf,
   type Repository,
 } from "../app/repository";
-import type { ArtifactRevision, Assessment, CheckRun, EvidenceRecord, Finding } from "../app/types";
-import { ProvenSchema, REASON_CODES, VERDICTS, type Change, type SpecSnapshot } from "../engine/types";
+import {
+  ArtifactRevisionSchema,
+  AssessmentSchema,
+  CheckRunSchema,
+  EvidenceRecordSchema,
+  FindingSchema,
+  SpecSnapshotSchema,
+  type ArtifactRevision,
+  type Assessment,
+  type CheckRun,
+  type EvidenceRecord,
+  type Finding,
+} from "../app/types";
+import type { SpecSnapshot } from "../engine/types";
 import { KeyExistsError, type KvLike } from "./kv-types";
 
 // The key says where to look. The value can be anything, so it stays out of the message, and with
@@ -26,202 +40,10 @@ export class StoredValueError extends Error {
 }
 
 // KVS is outside the app, so a value that is read from it passes its schema
-// before the app uses it. Each schema is checked by the compiler against the type it stands for.
-const CountSchema = z.int().nonnegative();
-const MaxCardSchema = z.union([CountSchema, z.literal("*")]);
-const CardSchema = z.strictObject({ min: CountSchema, max: MaxCardSchema });
-
-const SpecSnapshotSchema: z.ZodType<SpecSnapshot> = z.strictObject({
-  hash: z.string(),
-  canonical: z.string(),
-  version: z.string(),
-  type: z.string(),
-  kind: z.string(),
-  derivation: z.string(),
-  fhirVersion: z.string(),
-  elements: z.array(
-    z.strictObject({
-      id: z.string(),
-      min: CountSchema,
-      max: MaxCardSchema,
-      types: z.array(z.string()),
-      condition: z.array(z.string()),
-      sliced: z.boolean(),
-      otherHash: z.string(),
-    }),
-  ),
-  invariants: z.array(
-    z.strictObject({
-      key: z.string(),
-      severity: z.string(),
-      human: z.string(),
-      expression: z.string(),
-      elementId: z.string(),
-      elementIds: z.array(z.string()),
-    }),
-  ),
-});
-
-// The resource was checked when its bundle was imported, and the evaluator guards the
-// shape of what it reads.
-const ArtifactRevisionSchema: z.ZodType<ArtifactRevision> = z.strictObject({ hash: z.string(), resource: z.unknown() });
-
-const EvidenceRecordSchema: z.ZodType<EvidenceRecord> = z.strictObject({
-  id: z.string(),
-  assessmentId: z.string(),
-  artifactName: z.string(),
-  profileCanonical: z.string(),
-  elementId: z.string(),
-  artifactHash: z.string(),
-  specHash: z.string(),
-  constraintHash: z.string(),
-  proven: ProvenSchema,
-  evaluator: z.strictObject({ name: z.string(), version: z.string() }),
-  provenance: z.discriminatedUnion("origin", [
-    z.strictObject({ origin: z.literal("SERVER_CHECK") }),
-    z.strictObject({
-      origin: z.literal("ADMIN_ATTESTED"),
-      approvedBy: z.string().optional(),
-      executionRef: z.string(),
-      executedAt: z.string(),
-    }),
-    z.strictObject({ origin: z.literal("SIMULATED"), executionRef: z.string(), executedAt: z.string() }),
-  ]),
-  createdAt: z.string(),
-  createdBy: z.string(),
-});
-
-const ChangeSchema: z.ZodType<Change> = z.discriminatedUnion("type", [
-  z.strictObject({
-    type: z.literal("CARDINALITY_CHANGED"),
-    elementId: z.string(),
-    from: CardSchema,
-    to: CardSchema,
-    direction: z.enum(["TIGHTENED", "RELAXED", "MIXED"]),
-  }),
-  z.strictObject({ type: z.enum(["ELEMENT_ADDED", "ELEMENT_REMOVED"]), elementId: z.string() }),
-  z.strictObject({
-    type: z.enum(["INVARIANT_ADDED", "INVARIANT_REMOVED", "INVARIANT_CHANGED"]),
-    key: z.string(),
-    elementId: z.string(),
-    supported: z.boolean(),
-  }),
-  z.strictObject({ type: z.literal("CONDITION_CHANGED"), elementId: z.string(), from: z.array(z.string()), to: z.array(z.string()) }),
-  z.strictObject({ type: z.literal("UNSUPPORTED_FIELD_CHANGED"), elementId: z.string() }),
-]);
-
-const VersionsSchema = z.strictObject({
-  engine: z.string(),
-  evaluator: z.string(),
-  normalization: z.string(),
-  registry: z.string(),
-});
-
-
-const SpecProvenanceSchema = z.strictObject({ sourceUrl: z.string(), accessedAt: z.string().optional() });
-
-const RevisionSchema = z.int().positive();
-
-const AssessmentSchema: z.ZodType<Assessment> = z.strictObject({
-  id: z.string(),
-  name: z.string(),
-  origin: z.enum(["BUNDLED", "CUSTOM"]),
-  createdAt: z.string(),
-  createdBy: z.string(),
-  versions: VersionsSchema,
-  specPairs: z.array(
-    z.strictObject({
-      profileCanonical: z.string(),
-      sourceHash: z.string(),
-      targetHash: z.string(),
-      label: z.enum(["PUBLISHED", "SYNTHETIC", "CUSTOM"]),
-      sourceProvenance: SpecProvenanceSchema,
-      targetProvenance: SpecProvenanceSchema,
-    }),
-  ),
-  changes: z.array(z.strictObject({ profileCanonical: z.string(), changes: z.array(ChangeSchema) })),
-  mappings: z.array(
-    z.strictObject({
-      artifactName: z.string(),
-      artifactHash: z.string(),
-      profileCanonical: z.string(),
-      elementId: z.string(),
-      applicability: z.enum(["APPLICABLE", "UNRESOLVED"]),
-      findingId: z.string(),
-    }),
-  ),
-  revision: RevisionSchema,
-});
-
-const RecordedSchema = z.strictObject({
-  verdict: z.enum(VERDICTS),
-  reasonCode: z.enum(REASON_CODES),
-  basis: z.enum(["SERVER_CHECK", "ADMIN_ATTESTED", "SIMULATED"]).nullable(),
-  evidenceIds: z.array(z.string()),
-  artifactHash: z.string(),
-  targetSpecHash: z.string(),
-  constraintHash: z.string(),
-});
-
-const FindingSchema: z.ZodType<Finding> = z.strictObject({
-  id: z.string(),
-  assessmentId: z.string(),
-  artifactName: z.string(),
-  profileCanonical: z.string(),
-  elementId: z.string(),
-  recorded: RecordedSchema,
-  remediation: z
-    .discriminatedUnion("state", [
-      z.strictObject({
-        state: z.literal("PENDING_CREATE"),
-        correlationKey: z.string(),
-        startedAt: z.string(),
-        forArtifactHash: z.string(),
-      }),
-      z.strictObject({
-        state: z.literal("UNCERTAIN"),
-        correlationKey: z.string(),
-        since: z.string(),
-        retryNotBefore: z.string(),
-        forArtifactHash: z.string(),
-      }),
-      z.strictObject({
-        state: z.literal("CREATED"),
-        correlationKey: z.string(),
-        issueId: z.string(),
-        issueKey: z.string(),
-        createdAt: z.string(),
-        forArtifactHash: z.string(),
-      }),
-    ])
-    .optional(),
-  history: z.array(
-    RecordedSchema.extend({
-      at: z.string(),
-      actor: z.string(),
-      versions: VersionsSchema,
-      from: z.enum(VERDICTS).optional(),
-      trigger: z.enum(["IMPORT", "CHECK", "REASSESS"]),
-    }),
-  ),
-  revision: RevisionSchema,
-});
-
-
-const CheckRunSchema: z.ZodType<CheckRun> = z.strictObject({
-  at: z.string(),
-  actor: z.string(),
-  evidenceId: z.string(),
-  artifactHash: z.string(),
-  specHash: z.string(),
-  constraintHash: z.string(),
-  evaluatorVersion: z.string(),
-  result: z.enum(["ENTAILS", "DISJOINT", "OVERLAPS", "INVALID_SHAPE", "UNDETERMINED_INTENT"]),
-});
-
+// before the app uses it. The schemas of the records are in src/app/types.ts,
+// because both repositories must check with them what they are given to store.
 const LoggedIdSchema = z.string();
 const HeadSchema = z.int().positive();
-const GenerationSchema = z.string();
 
 function parseStored<T>(key: string, stored: unknown, schema: z.ZodType<T>): T {
   const parsed = schema.safeParse(stored);
@@ -241,6 +63,11 @@ function assertFitsInOneValue(value: unknown): void {
 
 // A project whose generation key was never written is in this generation.
 const INITIAL_GENERATION = "initial";
+// A reset writes 128 random bits, which are 32 hexadecimal digits, in lower case as
+// randomBytes(16).toString("hex") gives them. Nothing else is a
+// generation, so a key that holds anything else was not written by a reset.
+const RESET_GENERATION = /^[0-9a-f]{32}$/;
+const GenerationSchema = z.union([z.literal(INITIAL_GENERATION), z.string().regex(RESET_GENERATION)]);
 // This many slots of one log are read at the same time.
 const SLOT_READS_AT_ONCE = 10;
 // appendToLog: after a slot that another writer took, the next one is tried, this
@@ -258,166 +85,216 @@ function prefixOf(projectId: string, generation: string): string {
   return `v1:p:${projectId}:g${generation}:`;
 }
 
-// A log of the ids of the records in one list. The limit counts the ids that have a record, and
-// recordName gives the key that is there when an id has one.
-type IdLog = { name: string; maxRecords: number; recordName: (id: string) => string };
+// A record, the name of the key it is stored under, and what makes a stored value the record of
+// that key. A value that passes its schema can still be the record
+// of another key, and an update that took its revision number from such a record would write
+// past a gap that no reader crosses.
+type RecordKey<T> = { name: string; schema: z.ZodType<T>; isRecordOfKey: (stored: T) => boolean };
 
-const ASSESSMENT_LOG: IdLog = {
-  name: "log:assessments",
-  maxRecords: LIMITS.maxAssessments,
-  recordName: (id) => `assessment:${id}:r:1`,
+function specAt(hash: string): RecordKey<SpecSnapshot> {
+  return { name: `spec:${hash}`, schema: SpecSnapshotSchema, isRecordOfKey: (spec) => spec.hash === hash };
+}
+
+function artifactAt(hash: string): RecordKey<ArtifactRevision> {
+  return { name: `artifact:${hash}`, schema: ArtifactRevisionSchema, isRecordOfKey: (artifact) => artifact.hash === hash };
+}
+
+function evidenceAt(id: string): RecordKey<EvidenceRecord> {
+  return { name: `evidence:${id}`, schema: EvidenceRecordSchema, isRecordOfKey: (record) => record.id === id };
+}
+
+function assessmentAt(id: string, revision: number): RecordKey<Assessment> {
+  return {
+    name: `assessment:${id}:r:${String(revision)}`,
+    schema: AssessmentSchema,
+    isRecordOfKey: (assessment) => assessment.id === id && assessment.revision === revision,
+  };
+}
+
+function findingAt(id: string, revision: number): RecordKey<Finding> {
+  return {
+    name: `finding:${id}:r:${String(revision)}`,
+    schema: FindingSchema,
+    isRecordOfKey: (finding) => finding.id === id && finding.revision === revision,
+  };
+}
+
+// A log of the ids of the records in one list, and the records that the ids stand for. An id is
+// logged before its record is written, so an id can be there without a record.
+// An id can also be there with a record of another list, when two
+// requests created one id for two lists at the same time and this list's request lost. belongs
+// tells such a record apart, and it is left out like an id without a record: of the list, and of
+// the count subject to the limit.
+type IdLog<T> = {
+  name: string;
+  maxRecords: number;
+  // The record as it was first written. It is there as soon as the id has a record at all.
+  firstOf: (id: string) => Promise<T | undefined>;
+  latestOf: (id: string) => Promise<T | undefined>;
+  belongs: (record: T) => boolean;
 };
 
-// The import writes one finding for each mapping, so an assessment has at most as
-// many findings as a bundle has mappings.
-function findingLogOf(assessmentId: string): IdLog {
-  return {
-    name: `log:findings:${assessmentId}`,
-    maxRecords: LIMITS.maxMappingsPerBundle,
-    recordName: (id) => `finding:${id}:r:1`,
-  };
-}
+// The records of one generation of a project. Plan refinement 40: records, revisions and log slots
+// are written once, each under a key of its own, and nothing is written over or deleted. Only a
+// head is written again, and a head is a hint.
+// The prefix never changes. An operation that has begun therefore writes every key into the
+// generation it began in, also when the repository is reset before the operation has finished.
 
-function evidenceLogOf(assessmentId: string, artifactName: string): IdLog {
-  return {
-    name: `log:evidence:${assessmentId}:${artifactName}`,
-    maxRecords: LIMITS.maxEvidencePerArtifact,
-    recordName: (id) => `evidence:${id}`,
-  };
-}
-
-// Plan refinement 40: records, revisions and log slots are written once, each under a key of its
-// own, and nothing is written over or deleted. Only a head is written again, and a head is a hint.
-export class KvsRepository implements Repository {
+class GenerationRecords implements Omit<Repository, "reset"> {
   private readonly kv: KvLike;
-  private readonly projectId: string;
-  private readonly newGeneration: () => string;
-  // Plan refinement 39: every key of this request is under the generation that was active when
-  // the request began, also when another request resets in the meantime (R04).
-  private prefix: string;
-  // What this request has read or written, by key. A key that was absent is not kept,
-  // because another request can write it. A head that is kept can be behind, as a head can be
-  // anyway.
+  private readonly prefix: string;
+  // What this request has read or written in this generation, by key. A key that was absent
+  // is not kept, because another request can write it. A head that is kept can be behind, as a
+  // head can be anyway.
   private readonly seen = new Map<string, unknown>();
+  // The reads of a key that KVS has not answered yet. A second
+  // reader of the key waits for the same answer.
+  private readonly readsUnderWay = new Map<string, Promise<unknown>>();
 
-  constructor(kv: KvLike, projectId: string, generation: string, newGeneration: () => string) {
+  constructor(kv: KvLike, prefix: string) {
     this.kv = kv;
-    this.projectId = projectId;
-    this.newGeneration = newGeneration;
-    this.prefix = prefixOf(projectId, generation);
+    this.prefix = prefix;
   }
 
   getSpec(hash: string): Promise<SpecSnapshot | undefined> {
-    return this.read(`spec:${hash}`, SpecSnapshotSchema);
+    return this.readRecord(specAt(hash));
   }
 
   putSpec(spec: SpecSnapshot): Promise<void> {
-    return this.putUnderHash(`spec:${spec.hash}`, spec, SpecSnapshotSchema);
+    return this.putUnderHash(specAt(spec.hash), spec);
   }
 
   getArtifact(hash: string): Promise<ArtifactRevision | undefined> {
-    return this.read(`artifact:${hash}`, ArtifactRevisionSchema);
+    return this.readRecord(artifactAt(hash));
   }
 
   putArtifact(artifact: ArtifactRevision): Promise<void> {
-    return this.putUnderHash(`artifact:${artifact.hash}`, artifact, ArtifactRevisionSchema);
+    return this.putUnderHash(artifactAt(artifact.hash), artifact);
   }
 
   async putEvidence(record: EvidenceRecord): Promise<EvidenceRecord> {
-    const name = `evidence:${record.id}`;
-    const stored = await this.read(name, EvidenceRecordSchema);
+    const at = evidenceAt(record.id);
+    const put = storedFormOf(at.name, record, at.schema);
+    const stored = await this.readRecord(at);
     if (stored !== undefined) {
-      return firstWriteOf(stored, record);
+      return firstWriteOf(stored, put);
     }
-    assertFitsInOneValue(record);
-    await this.logOnce(evidenceLogOf(record.assessmentId, record.artifactName), record.id);
-    if (await this.writeOnce(name, record)) {
-      return structuredClone(record);
+    assertFitsInOneValue(put);
+    await this.logOnce(this.evidenceLogOf(put.assessmentId, put.artifactName), put.id);
+    if (await this.writeOnce(at.name, put)) {
+      return put;
     }
     // Another request wrote this id after the read above.
-    return firstWriteOf(await this.readExisting(name, EvidenceRecordSchema), record);
+    return firstWriteOf(await this.readExistingRecord(at), put);
   }
 
   listEvidence(assessmentId: string, artifactName: string): Promise<EvidenceRecord[]> {
-    return this.recordsLoggedIn(evidenceLogOf(assessmentId, artifactName), (id) => this.read(`evidence:${id}`, EvidenceRecordSchema));
+    return this.recordsListedIn(this.evidenceLogOf(assessmentId, artifactName));
   }
 
   getAssessment(id: string): Promise<Assessment | undefined> {
-    return this.latestRevision(`assessment:${id}`, AssessmentSchema);
+    return this.latestRevision(`assessment:${id}`, (revision) => assessmentAt(id, revision));
   }
 
   listAssessments(): Promise<Assessment[]> {
-    return this.recordsLoggedIn(ASSESSMENT_LOG, (id) => this.getAssessment(id));
+    return this.recordsListedIn(this.assessmentLog());
   }
 
   async putAssessment(assessment: Assessment, expectedRevision: number | null): Promise<Assessment> {
     const name = `assessment:${assessment.id}`;
-    const revision = nextRevision(name, await this.latestRevision(name, AssessmentSchema), expectedRevision);
-    const next = { ...structuredClone(assessment), revision };
-    return this.appendRevision(name, next, expectedRevision === null ? ASSESSMENT_LOG : undefined);
+    const revision = nextRevision(name, await this.getAssessment(assessment.id), expectedRevision);
+    const at = assessmentAt(assessment.id, revision);
+    const next = storedFormOf(at.name, { ...assessment, revision }, at.schema);
+    return this.appendRevision(name, next, expectedRevision === null ? this.assessmentLog() : undefined);
   }
 
   getFinding(id: string): Promise<Finding | undefined> {
-    return this.latestRevision(`finding:${id}`, FindingSchema);
+    return this.latestRevision(`finding:${id}`, (revision) => findingAt(id, revision));
   }
 
   listFindings(assessmentId: string): Promise<Finding[]> {
-    return this.recordsLoggedIn(findingLogOf(assessmentId), (id) => this.getFinding(id));
+    return this.recordsListedIn(this.findingLogOf(assessmentId));
   }
 
   async putFinding(finding: Finding, expectedRevision: number | null): Promise<Finding> {
     assertHistoryFits(finding);
     const name = `finding:${finding.id}`;
-    const revision = nextRevision(name, await this.latestRevision(name, FindingSchema), expectedRevision);
-    const next = { ...structuredClone(finding), revision };
-    return this.appendRevision(name, next, expectedRevision === null ? findingLogOf(finding.assessmentId) : undefined);
+    const revision = nextRevision(name, await this.getFinding(finding.id), expectedRevision);
+    const at = findingAt(finding.id, revision);
+    const next = storedFormOf(at.name, { ...finding, revision }, at.schema);
+    return this.appendRevision(name, next, expectedRevision === null ? this.findingLogOf(finding.assessmentId) : undefined);
   }
 
   // The run itself is in the slot, and a finding has at most 200 of them. A run has no id,
-  // so nothing can show that it is in the log already: every append takes a slot.
+  // so nothing can show that it is in the log already: every append takes a slot, also when the
+  // slot that it lost holds an equal run.
   async appendCheckRun(findingId: string, run: CheckRun): Promise<void> {
     const log = `checkruns:${findingId}`;
-    await this.appendAt(log, (await this.endOf(log)) + 1, run, LIMITS.maxCheckRunsPerFinding);
+    const put = storedFormOf(log, run, CheckRunSchema);
+    await this.appendAt(log, (await this.endOf(log)) + 1, LIMITS.maxCheckRunsPerFinding, put, () => Promise.resolve(false));
   }
 
   listCheckRuns(findingId: string): Promise<CheckRun[]> {
     return this.readLog(`checkruns:${findingId}`, CheckRunSchema);
   }
 
-  // The id comes from the caller, which draws 128 random bits. The old records stay where
-  // they are, under a prefix that no later request reads.
-  async reset(): Promise<void> {
-    const generation = this.newGeneration();
-    await this.set(generationKeyOf(this.projectId), generation);
-    this.prefix = prefixOf(this.projectId, generation);
+  private assessmentLog(): IdLog<Assessment> {
+    return {
+      name: "log:assessments",
+      maxRecords: LIMITS.maxAssessments,
+      firstOf: (id) => this.readRecord(assessmentAt(id, 1)),
+      latestOf: (id) => this.getAssessment(id),
+      belongs: () => true,
+    };
+  }
+
+  // The import writes one finding for each mapping, so an assessment has at most as
+  // many findings as a bundle has mappings.
+  private findingLogOf(assessmentId: string): IdLog<Finding> {
+    return {
+      name: `log:findings:${assessmentId}`,
+      maxRecords: LIMITS.maxMappingsPerBundle,
+      firstOf: (id) => this.readRecord(findingAt(id, 1)),
+      latestOf: (id) => this.getFinding(id),
+      belongs: (finding) => finding.assessmentId === assessmentId,
+    };
+  }
+
+  private evidenceLogOf(assessmentId: string, artifactName: string): IdLog<EvidenceRecord> {
+    const recordOf = (id: string): Promise<EvidenceRecord | undefined> => this.readRecord(evidenceAt(id));
+    return {
+      name: `log:evidence:${assessmentId}:${artifactName}`,
+      maxRecords: LIMITS.maxEvidencePerArtifact,
+      firstOf: recordOf,
+      latestOf: recordOf,
+      belongs: (record) => record.assessmentId === assessmentId && record.artifactName === artifactName,
+    };
   }
 
   // key table: the first write under a hash stays. A later put of the same content
   // changes nothing, and other content under the same hash is refused (the content that was
   // stored first is the one in use).
-  private async putUnderHash<T>(name: string, record: T, schema: z.ZodType<T>): Promise<void> {
-    if (!(await this.writeOnce(name, record))) {
-      assertSameContent(name, await this.readExisting(name, schema), record);
+  private async putUnderHash<T>(at: RecordKey<T>, record: T): Promise<void> {
+    const put = storedFormOf(at.name, record, at.schema);
+    if (!(await this.writeOnce(at.name, put))) {
+      assertSameContent(at.name, await this.readExistingRecord(at), put);
     }
   }
 
   // latest(): a slow writer can set the head back (R01) and a crash can leave it
   // unwritten (R02), so the search goes forward from it. Nothing is written here (V12-13).
-  private async latestRevision<T>(name: string, schema: z.ZodType<T>): Promise<T | undefined> {
-    let revision = (await this.read(`${name}:head`, HeadSchema)) ?? 1;
+  private async latestRevision<T>(record: string, at: (revision: number) => RecordKey<T>): Promise<T | undefined> {
+    let revision = (await this.read(`${record}:head`, HeadSchema)) ?? 1;
     // For a record whose head is up to date, which is the usual case, asking for the next
     // revision at the same time saves a round trip.
-    let [latest, next] = await Promise.all([
-      this.read(`${name}:r:${String(revision)}`, schema),
-      this.read(`${name}:r:${String(revision + 1)}`, schema),
-    ]);
+    let [latest, next] = await Promise.all([this.readRecord(at(revision)), this.readRecord(at(revision + 1))]);
     if (latest === undefined) {
       return undefined;
     }
     while (next !== undefined) {
       revision += 1;
       latest = next;
-      next = await this.read(`${name}:r:${String(revision + 1)}`, schema);
+      next = await this.readRecord(at(revision + 1));
     }
     return latest;
   }
@@ -425,7 +302,7 @@ export class KvsRepository implements Repository {
   // write order: a new record is logged before it is written, so that a record that
   // exists is always in its list. The size is checked first, so that a record that cannot be
   // stored leaves no log entry.
-  private async appendRevision<T extends { id: string; revision: number }>(name: string, next: T, logOfNewRecord: IdLog | undefined): Promise<T> {
+  private async appendRevision<T extends { id: string; revision: number }>(name: string, next: T, logOfNewRecord: IdLog<T> | undefined): Promise<T> {
     assertFitsInOneValue(next);
     if (logOfNewRecord !== undefined) {
       await this.logOnce(logOfNewRecord, next.id);
@@ -438,24 +315,25 @@ export class KvsRepository implements Repository {
   }
 
   // An id that is in the log already takes no second slot, so an import that fails after
-  // this step can be repeated. The limit counts the other ids that have a record, also when this
-  // id is in the log, because a slot that a failed import left is no place in the list.
-  private async logOnce(log: IdLog, id: string): Promise<void> {
+  // this step can be repeated. The limit counts the other ids whose record is in the list, also
+  // when this id is in the log, because a slot that a failed import left is no place in the list.
+  private async logOnce<T>(log: IdLog<T>, id: string): Promise<void> {
     const logged = await this.readLog(log.name, LoggedIdSchema);
     const otherIds = [...new Set(logged)].filter((loggedId) => loggedId !== id);
-    const haveRecord = await Promise.all(otherIds.map((otherId) => this.exists(log.recordName(otherId))));
-    assertBelowLimit(haveRecord.filter((hasRecord) => hasRecord).length, log.maxRecords);
+    const firstRecords = await Promise.all(otherIds.map((otherId) => log.firstOf(otherId)));
+    assertBelowLimit(firstRecords.filter((record) => record !== undefined).filter((record) => log.belongs(record)).length, log.maxRecords);
     if (!logged.includes(id)) {
-      await this.appendAt(log.name, logged.length + 1, id, SLOTS_FOR_EACH_RECORD * log.maxRecords);
+      const holdsTheId = async (slotName: string): Promise<boolean> => (await this.readExisting(slotName, LoggedIdSchema)) === id;
+      await this.appendAt(log.name, logged.length + 1, SLOTS_FOR_EACH_RECORD * log.maxRecords, id, holdsTheId);
     }
   }
 
-  // A list gives an id once, also when two requests logged it at the same
-  // time (R07b), and leaves out an id whose record was never written.
-  private async recordsLoggedIn<T>(log: IdLog, recordOf: (id: string) => Promise<T | undefined>): Promise<T[]> {
+  // A list gives an id once, also when the id is in two slots (R07b), and
+  // leaves out an id whose record was never written or belongs to another list.
+  private async recordsListedIn<T>(log: IdLog<T>): Promise<T[]> {
     const ids = [...new Set(await this.readLog(log.name, LoggedIdSchema))];
-    const records = await Promise.all(ids.map(recordOf));
-    return records.filter((record) => record !== undefined);
+    const latestRecords = await Promise.all(ids.map((id) => log.latestOf(id)));
+    return latestRecords.filter((record) => record !== undefined).filter((record) => log.belongs(record));
   }
 
   // The head of a log says how long the log was when its last writer finished. Reading one slot
@@ -482,22 +360,44 @@ export class KvsRepository implements Repository {
     }
   }
 
-  // For an append that needs the end of a log and not its entries.
+  // For an append that needs the end of a log and not its entries. One slot after the head shows
+  // that the head is right, which is the usual case. When that slot is taken the head was behind,
+  // and the search goes on ten slots at a time, as readLog reads.
+
   private async endOf(log: string): Promise<number> {
     let end = (await this.read(`${log}:head`, HeadSchema)) ?? 0;
-    while (await this.exists(`${log}:${String(end + 1)}`)) {
-      end += 1;
+    let slotCount = 1;
+    for (;;) {
+      const firstSlot = end + 1;
+      const taken = await Promise.all(Array.from({ length: slotCount }, (_, offset) => this.exists(`${log}:${String(firstSlot + offset)}`)));
+      const freeAt = taken.indexOf(false);
+      if (freeAt >= 0) {
+        return end + freeAt;
+      }
+      end += slotCount;
+      slotCount = SLOT_READS_AT_ONCE;
     }
-    return end;
   }
 
   // appendToLog: two writers that reach for the same slot both keep their entry,
-  // because the one that comes second goes to the next slot.
-  private async appendAt(log: string, firstSlot: number, entry: unknown, maxSlots: number): Promise<void> {
+  // because the one that comes second goes to the next slot. When
+  // the slot that was lost holds the entry already, another request is logging the same id. The
+  // id is in the log then, and no other slot is taken, also when none is left.
+  private async appendAt(
+    log: string,
+    firstSlot: number,
+    maxSlots: number,
+    entry: unknown,
+    holdsTheEntry: (slotName: string) => Promise<boolean>,
+  ): Promise<void> {
     for (let slot = firstSlot; slot <= firstSlot + TRIES_AFTER_A_TAKEN_SLOT; slot += 1) {
       assertBelowLimit(slot - 1, maxSlots);
-      if (await this.writeOnce(`${log}:${String(slot)}`, entry)) {
+      const slotName = `${log}:${String(slot)}`;
+      if (await this.writeOnce(slotName, entry)) {
         await this.set(`${this.prefix}${log}:head`, slot);
+        return;
+      }
+      if (await holdsTheEntry(slotName)) {
         return;
       }
     }
@@ -508,6 +408,19 @@ export class KvsRepository implements Repository {
     return (await this.stored(this.prefix + name)) !== undefined;
   }
 
+  private async readRecord<T>(at: RecordKey<T>): Promise<T | undefined> {
+    return (await this.exists(at.name)) ? this.readExistingRecord(at) : undefined;
+  }
+
+  private async readExistingRecord<T>(at: RecordKey<T>): Promise<T> {
+    const stored = await this.readExisting(at.name, at.schema);
+    if (!at.isRecordOfKey(stored)) {
+      throw new StoredValueError(this.prefix + at.name);
+    }
+    return stored;
+  }
+
+  // For a head and for a log slot, whose value says nothing about its key.
   private async read<T>(name: string, schema: z.ZodType<T>): Promise<T | undefined> {
     return (await this.exists(name)) ? this.readExisting(name, schema) : undefined;
   }
@@ -519,12 +432,25 @@ export class KvsRepository implements Repository {
     return parseStored(key, structuredClone(await this.stored(key)), schema);
   }
 
-  private async stored(key: string): Promise<unknown> {
-    if (!this.seen.has(key)) {
-      const value = await this.kv.get(key);
-      if (value === undefined) {
-        return undefined;
-      }
+  private stored(key: string): Promise<unknown> {
+    if (this.seen.has(key)) {
+      return Promise.resolve(this.seen.get(key));
+    }
+    const underWay = this.readsUnderWay.get(key);
+    if (underWay !== undefined) {
+      return underWay;
+    }
+    const read = this.readFromKvs(key).finally(() => {
+      this.readsUnderWay.delete(key);
+    });
+    this.readsUnderWay.set(key, read);
+    return read;
+  }
+
+  // What this request wrote while KVS was answering is the later value, so it is not replaced.
+  private async readFromKvs(key: string): Promise<unknown> {
+    const value = await this.kv.get(key);
+    if (value !== undefined && !this.seen.has(key)) {
       this.seen.set(key, value);
     }
     return this.seen.get(key);
@@ -549,6 +475,93 @@ export class KvsRepository implements Repository {
     assertFitsInOneValue(value);
     await this.kv.set(key, value, opts);
     this.seen.set(key, structuredClone(value));
+  }
+}
+
+// Plan refinement 39: a request works in the generation that was active when it began, also when
+// another request resets in the meantime (R04). After its own reset it works in the new one.
+export class KvsRepository implements Repository {
+  private readonly kv: KvLike;
+  private readonly projectId: string;
+  private readonly newGeneration: () => string;
+  private records: GenerationRecords;
+
+  constructor(kv: KvLike, projectId: string, generation: string, newGeneration: () => string) {
+    this.kv = kv;
+    this.projectId = projectId;
+    this.newGeneration = newGeneration;
+    this.records = new GenerationRecords(kv, prefixOf(projectId, generation));
+  }
+
+  getSpec(hash: string): Promise<SpecSnapshot | undefined> {
+    return this.records.getSpec(hash);
+  }
+
+  putSpec(spec: SpecSnapshot): Promise<void> {
+    return this.records.putSpec(spec);
+  }
+
+  getArtifact(hash: string): Promise<ArtifactRevision | undefined> {
+    return this.records.getArtifact(hash);
+  }
+
+  putArtifact(artifact: ArtifactRevision): Promise<void> {
+    return this.records.putArtifact(artifact);
+  }
+
+  putEvidence(record: EvidenceRecord): Promise<EvidenceRecord> {
+    return this.records.putEvidence(record);
+  }
+
+  listEvidence(assessmentId: string, artifactName: string): Promise<EvidenceRecord[]> {
+    return this.records.listEvidence(assessmentId, artifactName);
+  }
+
+  getAssessment(id: string): Promise<Assessment | undefined> {
+    return this.records.getAssessment(id);
+  }
+
+  listAssessments(): Promise<Assessment[]> {
+    return this.records.listAssessments();
+  }
+
+  putAssessment(assessment: Assessment, expectedRevision: number | null): Promise<Assessment> {
+    return this.records.putAssessment(assessment, expectedRevision);
+  }
+
+  getFinding(id: string): Promise<Finding | undefined> {
+    return this.records.getFinding(id);
+  }
+
+  listFindings(assessmentId: string): Promise<Finding[]> {
+    return this.records.listFindings(assessmentId);
+  }
+
+  putFinding(finding: Finding, expectedRevision: number | null): Promise<Finding> {
+    return this.records.putFinding(finding, expectedRevision);
+  }
+
+  appendCheckRun(findingId: string, run: CheckRun): Promise<void> {
+    return this.records.appendCheckRun(findingId, run);
+  }
+
+  listCheckRuns(findingId: string): Promise<CheckRun[]> {
+    return this.records.listCheckRuns(findingId);
+  }
+
+  // The id comes from the caller, which draws 128 random bits. The old records stay where
+  // they are, under a prefix that no later request reads. An operation that is under way stays
+  // with the records of the old generation, and the next one starts in the new generation.
+  // An id that openKvsRepository would not
+  // read back would lock the project out of its data, and out of the next reset as well. An id
+  // that passes is 32 characters, which is within the size limit of a value.
+  async reset(): Promise<void> {
+    const generation = this.newGeneration();
+    if (!RESET_GENERATION.test(generation)) {
+      throw new UnstorableValueError("the id of the new generation is not 32 hexadecimal digits in lower case");
+    }
+    await this.kv.set(generationKeyOf(this.projectId), generation);
+    this.records = new GenerationRecords(this.kv, prefixOf(this.projectId, generation));
   }
 }
 
