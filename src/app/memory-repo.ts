@@ -1,8 +1,10 @@
 import type { SpecSnapshot } from "../engine/types";
 import {
+  KEYS,
   LIMITS,
   assertBelowLimit,
   assertHistoryFits,
+  assertSameAssessment,
   assertSameContent,
   firstWriteOf,
   nextRevision,
@@ -32,19 +34,20 @@ function asPromise<T>(work: () => T): Promise<T> {
   });
 }
 
-function putUnderHash<T>(records: Map<string, T>, hash: string, put: T, name: string): void {
-  const stored = records.get(hash);
+function putUnderHash<T>(records: Map<string, T>, key: string, put: T): void {
+  const stored = records.get(key);
   if (stored === undefined) {
-    records.set(hash, put);
+    records.set(key, put);
   } else {
-    assertSameContent(name, stored, put);
+    assertSameContent(key, stored, put);
   }
 }
 
 // The same count limits as the KVS repository, and no caller holds an object of the
 // repository. What is kept is the JSON form of a record, which storedFormOf builds
 // as a new object, and structuredClone copies it on the way out. A Map keeps the order in which
-// its keys were first set, which is the order the lists are given in.
+// its keys were first set, which is the order the lists are given in. A record is
+// kept under the name that the KVS repository gives it, so both name it the same way in an error.
 export class MemoryRepository implements Repository {
   private readonly specs = new Map<string, SpecSnapshot>();
   private readonly artifacts = new Map<string, ArtifactRevision>();
@@ -54,36 +57,41 @@ export class MemoryRepository implements Repository {
   private readonly checkRuns = new Map<string, CheckRun[]>();
 
   getSpec(hash: string): Promise<SpecSnapshot | undefined> {
-    return asPromise(() => structuredClone(this.specs.get(hash)));
+    return asPromise(() => structuredClone(this.specs.get(KEYS.spec(hash))));
   }
 
   putSpec(spec: SpecSnapshot): Promise<void> {
     return asPromise(() => {
-      const name = `spec ${spec.hash}`;
-      putUnderHash(this.specs, spec.hash, storedFormOf(name, spec, SpecSnapshotSchema), name);
+      const key = KEYS.spec(spec.hash);
+      putUnderHash(this.specs, key, storedFormOf(key, spec, SpecSnapshotSchema));
     });
   }
 
   getArtifact(hash: string): Promise<ArtifactRevision | undefined> {
-    return asPromise(() => structuredClone(this.artifacts.get(hash)));
+    return asPromise(() => structuredClone(this.artifacts.get(KEYS.artifact(hash))));
   }
 
   putArtifact(artifact: ArtifactRevision): Promise<void> {
     return asPromise(() => {
-      const name = `artifact ${artifact.hash}`;
-      putUnderHash(this.artifacts, artifact.hash, storedFormOf(name, artifact, ArtifactRevisionSchema), name);
+      const key = KEYS.artifact(artifact.hash);
+      putUnderHash(this.artifacts, key, storedFormOf(key, artifact, ArtifactRevisionSchema));
     });
   }
 
   putEvidence(record: EvidenceRecord): Promise<EvidenceRecord> {
     return asPromise(() => {
-      const put = storedFormOf(`evidence ${record.id}`, record, EvidenceRecordSchema);
-      const stored = this.evidence.get(put.id);
+      const key = KEYS.evidence(record.id);
+      const put = storedFormOf(key, record, EvidenceRecordSchema);
+      const stored = this.evidence.get(key);
       if (stored !== undefined) {
         return structuredClone(firstWriteOf(stored, put));
       }
-      assertBelowLimit(this.evidenceOf(put.assessmentId, put.artifactName).length, LIMITS.maxEvidencePerArtifact);
-      this.evidence.set(put.id, put);
+      assertBelowLimit(
+        KEYS.evidenceLog(put.assessmentId, put.artifactName),
+        this.evidenceOf(put.assessmentId, put.artifactName).length,
+        LIMITS.maxEvidencePerArtifact,
+      );
+      this.evidence.set(key, put);
       return structuredClone(put);
     });
   }
@@ -93,7 +101,7 @@ export class MemoryRepository implements Repository {
   }
 
   getAssessment(id: string): Promise<Assessment | undefined> {
-    return asPromise(() => structuredClone(this.assessments.get(id)));
+    return asPromise(() => structuredClone(this.assessments.get(KEYS.assessment(id))));
   }
 
   listAssessments(): Promise<Assessment[]> {
@@ -102,19 +110,19 @@ export class MemoryRepository implements Repository {
 
   putAssessment(assessment: Assessment, expectedRevision: number | null): Promise<Assessment> {
     return asPromise(() => {
-      const name = `assessment ${assessment.id}`;
-      const revision = nextRevision(name, this.assessments.get(assessment.id), expectedRevision);
-      const next = storedFormOf(name, { ...assessment, revision }, AssessmentSchema);
+      const key = KEYS.assessment(assessment.id);
+      const revision = nextRevision(key, this.assessments.get(key), expectedRevision);
+      const next = storedFormOf(key, { ...assessment, revision }, AssessmentSchema);
       if (expectedRevision === null) {
-        assertBelowLimit(this.assessments.size, LIMITS.maxAssessments);
+        assertBelowLimit(KEYS.assessmentLog, this.assessments.size, LIMITS.maxAssessments);
       }
-      this.assessments.set(next.id, next);
+      this.assessments.set(key, next);
       return structuredClone(next);
     });
   }
 
   getFinding(id: string): Promise<Finding | undefined> {
-    return asPromise(() => structuredClone(this.findings.get(id)));
+    return asPromise(() => structuredClone(this.findings.get(KEYS.finding(id))));
   }
 
   listFindings(assessmentId: string): Promise<Finding[]> {
@@ -124,28 +132,31 @@ export class MemoryRepository implements Repository {
   putFinding(finding: Finding, expectedRevision: number | null): Promise<Finding> {
     return asPromise(() => {
       assertHistoryFits(finding);
-      const name = `finding ${finding.id}`;
-      const revision = nextRevision(name, this.findings.get(finding.id), expectedRevision);
-      const next = storedFormOf(name, { ...finding, revision }, FindingSchema);
+      const key = KEYS.finding(finding.id);
+      const latest = this.findings.get(key);
+      const revision = nextRevision(key, latest, expectedRevision);
+      assertSameAssessment(latest, finding);
+      const next = storedFormOf(key, { ...finding, revision }, FindingSchema);
       if (expectedRevision === null) {
-        assertBelowLimit(this.findingsOf(next.assessmentId).length, LIMITS.maxMappingsPerBundle);
+        assertBelowLimit(KEYS.findingLog(next.assessmentId), this.findingsOf(next.assessmentId).length, LIMITS.maxMappingsPerBundle);
       }
-      this.findings.set(next.id, next);
+      this.findings.set(key, next);
       return structuredClone(next);
     });
   }
 
   appendCheckRun(findingId: string, run: CheckRun): Promise<void> {
     return asPromise(() => {
-      const put = storedFormOf(`a check run of finding ${findingId}`, run, CheckRunSchema);
-      const runs = this.checkRuns.get(findingId) ?? [];
-      assertBelowLimit(runs.length, LIMITS.maxCheckRunsPerFinding);
-      this.checkRuns.set(findingId, [...runs, put]);
+      const key = KEYS.checkRunLog(findingId);
+      const put = storedFormOf(key, run, CheckRunSchema);
+      const runs = this.checkRuns.get(key) ?? [];
+      assertBelowLimit(key, runs.length, LIMITS.maxCheckRunsPerFinding);
+      this.checkRuns.set(key, [...runs, put]);
     });
   }
 
   listCheckRuns(findingId: string): Promise<CheckRun[]> {
-    return asPromise(() => structuredClone(this.checkRuns.get(findingId) ?? []));
+    return asPromise(() => structuredClone(this.checkRuns.get(KEYS.checkRunLog(findingId)) ?? []));
   }
 
   reset(): Promise<void> {

@@ -1,6 +1,13 @@
 import { describe, expect, test } from "vitest";
 
-import { ConcurrencyError, ImmutableRecordError, LimitError, UnstorableValueError, type Repository } from "../../src/app/repository";
+import {
+  ConcurrencyError,
+  ImmutableRecordError,
+  LimitError,
+  RepositoryError,
+  UnstorableValueError,
+  type Repository,
+} from "../../src/app/repository";
 import type { CheckRun, EvidenceProvenance, EvidenceRecord, Remediation } from "../../src/app/types";
 import type { Change, EvidenceOrigin, Proven } from "../../src/engine/types";
 import {
@@ -147,6 +154,173 @@ const NOT_STORABLE: { name: string; put: (repo: Repository) => Promise<unknown> 
   {
     name: "a check run with a field that a check run does not have",
     put: (repo) => repo.appendCheckRun("f_1", CHECK_RUN_WITH_A_FIELD_TOO_MANY),
+  },
+];
+
+// An error of a repository names the record or the list that it is about in key, by
+// the name that the KVS repository stores it under within a generation. Each row leads a
+// repository to one error.
+type RepositoryErrorClass = abstract new (...args: never[]) => RepositoryError;
+
+const ERRORS_WITH_THEIR_KEY: { name: string; error: RepositoryErrorClass; key: string; refused: (repo: Repository) => Promise<unknown> }[] = [
+  {
+    name: "a writer of a finding that is behind",
+    error: ConcurrencyError,
+    key: "finding:f_1",
+    refused: async (repo) => {
+      await repo.putFinding(finding("f_1"), null);
+      return repo.putFinding(finding("f_1"), 3);
+    },
+  },
+  {
+    name: "an assessment that is created twice",
+    error: ConcurrencyError,
+    key: "assessment:a_1",
+    refused: async (repo) => {
+      await repo.putAssessment(assessment("a_1"), null);
+      return repo.putAssessment(assessment("a_1"), null);
+    },
+  },
+  {
+    name: "a spec hash with other content",
+    error: ImmutableRecordError,
+    key: "spec:spec-1",
+    refused: async (repo) => {
+      await repo.putSpec(specSnapshot("spec-1"));
+      return repo.putSpec(specSnapshot("spec-1", { version: "2.0.0" }));
+    },
+  },
+  {
+    name: "an artifact hash with other content",
+    error: ImmutableRecordError,
+    key: "artifact:artifact-1",
+    refused: async (repo) => {
+      await repo.putArtifact(artifactRevision("artifact-1"));
+      return repo.putArtifact(artifactRevision("artifact-1", "Synthetic: twice daily"));
+    },
+  },
+  {
+    name: "an evidence id with another observation",
+    error: ImmutableRecordError,
+    key: "evidence:e_1",
+    refused: async (repo) => {
+      await repo.putEvidence(evidenceRecord("e_1"));
+      return repo.putEvidence(evidenceRecord("e_1", { proven: { kind: "EXACT", count: 0, intent: "order" } }));
+    },
+  },
+  {
+    name: "a finding that is moved to another assessment",
+    error: ImmutableRecordError,
+    key: "finding:f_1",
+    refused: async (repo) => {
+      const created = await repo.putFinding(finding("f_1"), null);
+      return repo.putFinding({ ...created, assessmentId: "a_2" }, 1);
+    },
+  },
+  {
+    name: "the eleventh assessment",
+    error: LimitError,
+    key: "log:assessments",
+    refused: async (repo) => {
+      for (let count = 1; count <= 10; count += 1) {
+        await repo.putAssessment(assessment(`a_${String(count)}`), null);
+      }
+      return repo.putAssessment(assessment("a_11"), null);
+    },
+  },
+  {
+    name: "the twenty-sixth evidence record of an artifact",
+    error: LimitError,
+    key: "log:evidence:a_1:order-d",
+    refused: async (repo) => {
+      for (let count = 1; count <= 25; count += 1) {
+        await repo.putEvidence(evidenceRecord(`e_${String(count)}`));
+      }
+      return repo.putEvidence(evidenceRecord("e_26"));
+    },
+  },
+  {
+    name: "the fifty-first finding of an assessment",
+    error: LimitError,
+    key: "log:findings:a_1",
+    refused: async (repo) => {
+      for (let count = 1; count <= 50; count += 1) {
+        await repo.putFinding(finding(`f_${String(count)}`), null);
+      }
+      return repo.putFinding(finding("f_51"), null);
+    },
+  },
+  {
+    name: "a finding with 201 history entries",
+    error: LimitError,
+    key: "finding:f_1",
+    refused: (repo) =>
+      repo.putFinding(
+        finding("f_1", {
+          history: Array.from({ length: 201 }, (_, index) => historyEntry(`2026-12-10T01:00:00.${String(index).padStart(3, "0")}Z`)),
+        }),
+        null,
+      ),
+  },
+  {
+    name: "the 301st revision of a finding",
+    error: LimitError,
+    key: "finding:f_1",
+    refused: async (repo) => {
+      let latest = await repo.putFinding(finding("f_1"), null);
+      for (let revision = 1; revision < 300; revision += 1) {
+        latest = await repo.putFinding(latest, revision);
+      }
+      return repo.putFinding(latest, 300);
+    },
+  },
+  {
+    name: "the 201st check run of a finding",
+    error: LimitError,
+    key: "checkruns:f_1",
+    refused: async (repo) => {
+      for (let count = 1; count <= 200; count += 1) {
+        await repo.appendCheckRun("f_1", checkRun("2026-12-10T01:00:00.000Z"));
+      }
+      return repo.appendCheckRun("f_1", checkRun("2026-12-10T02:00:00.000Z"));
+    },
+  },
+  {
+    name: "a spec that cannot be stored",
+    error: UnstorableValueError,
+    key: "spec:spec-1",
+    refused: (repo) =>
+      repo.putSpec(specSnapshot("spec-1", { elements: [{ id: ELEMENT, min: 2, max: 1, types: [], condition: [], sliced: false, otherHash: "other" }] })),
+  },
+  {
+    name: "an artifact that cannot be stored",
+    error: UnstorableValueError,
+    key: "artifact:artifact-1",
+    refused: (repo) => repo.putArtifact({ hash: "artifact-1", resource: undefined }),
+  },
+  {
+    name: "evidence that cannot be stored",
+    error: UnstorableValueError,
+    key: "evidence:e_1",
+    refused: (repo) => repo.putEvidence(EVIDENCE_WITH_A_FIELD_TOO_MANY),
+  },
+  {
+    name: "an assessment that cannot be stored",
+    error: UnstorableValueError,
+    key: "assessment:a_1",
+    refused: (repo) => repo.putAssessment(ASSESSMENT_WITH_A_FIELD_TOO_MANY, null),
+  },
+  {
+    name: "a finding that cannot be stored",
+    error: UnstorableValueError,
+    key: "finding:f_1",
+    refused: (repo) => repo.putFinding(FINDING_WITH_A_FIELD_TOO_MANY, null),
+  },
+  {
+    name: "a check run that cannot be stored",
+    error: UnstorableValueError,
+    key: "checkruns:f_1",
+    refused: (repo) => repo.appendCheckRun("f_1", CHECK_RUN_WITH_A_FIELD_TOO_MANY),
   },
 ];
 
@@ -587,6 +761,23 @@ export function repositoryContract(name: string, makeRepository: () => Promise<R
       const created = await repo.putFinding({ ...finding("f_1"), remediation: undefined }, null);
       expect(created).toStrictEqual({ ...finding("f_1"), revision: 1 });
       expect(await repo.getFinding("f_1")).toStrictEqual({ ...finding("f_1"), revision: 1 });
+    });
+    // The assessment of a finding is part of what the finding is. An update that
+    // changed it would take the finding out of its list, and it would be in no other.
+    test("an update that moves a finding to another assessment is refused, and the finding stays where it was", async () => {
+      const repo = await makeRepository();
+      const created = await repo.putFinding(finding("f_1"), null);
+      await expect(repo.putFinding({ ...created, assessmentId: "a_2" }, 1)).rejects.toBeInstanceOf(ImmutableRecordError);
+      expect(await repo.getFinding("f_1")).toEqual(created);
+      expect(await repo.listFindings("a_1")).toEqual([created]);
+      expect(await repo.listFindings("a_2")).toEqual([]);
+    });
+
+    test.each(ERRORS_WITH_THEIR_KEY)("the error for $name has the key $key", async ({ refused, error, key }) => {
+      const rejection = await rejectionOf(refused(await makeRepository()));
+      expect(rejection).toHaveProperty("key", key);
+      expect(rejection).toBeInstanceOf(error);
+      expect(rejection).toBeInstanceOf(RepositoryError);
     });
   });
 }

@@ -2,12 +2,15 @@ import { z } from "zod";
 
 import {
   ConcurrencyError,
+  KEYS,
   LIMITS,
   LimitError,
+  RepositoryError,
   TOO_LARGE_TO_STORE,
   UnstorableValueError,
   assertBelowLimit,
   assertHistoryFits,
+  assertSameAssessment,
   assertSameContent,
   firstWriteOf,
   nextRevision,
@@ -30,11 +33,12 @@ import {
 import type { SpecSnapshot } from "../engine/types";
 import { KeyExistsError, type KvLike } from "./kv-types";
 
-// The key says where to look. The value can be anything, so it stays out of the message, and with
-// that out of the error log.
-export class StoredValueError extends Error {
+// The key is the whole KVS key, prefix included, because that is where the value has to be looked
+// at. The value can be anything, so it stays out of the message and out of the error log.
+
+export class StoredValueError extends RepositoryError {
   constructor(key: string) {
-    super(`The value stored under ${key} is not one that this version of the app writes.`);
+    super(key, `The value stored under ${key} is not one that this version of the app writes.`);
     this.name = "StoredValueError";
   }
 }
@@ -55,9 +59,9 @@ function parseStored<T>(key: string, stored: unknown, schema: z.ZodType<T>): T {
 
 // The limit is in UTF-8 bytes of the JSON text. KVS took 245,760 characters in one
 // value in the spike, and the limit is below that.
-function assertFitsInOneValue(value: unknown): void {
+function assertFitsInOneValue(key: string, value: unknown): void {
   if (Buffer.byteLength(JSON.stringify(value), "utf8") > LIMITS.maxValueBytes) {
-    throw new LimitError(TOO_LARGE_TO_STORE);
+    throw new LimitError(key, TOO_LARGE_TO_STORE);
   }
 }
 
@@ -92,20 +96,20 @@ function prefixOf(projectId: string, generation: string): string {
 type RecordKey<T> = { name: string; schema: z.ZodType<T>; isRecordOfKey: (stored: T) => boolean };
 
 function specAt(hash: string): RecordKey<SpecSnapshot> {
-  return { name: `spec:${hash}`, schema: SpecSnapshotSchema, isRecordOfKey: (spec) => spec.hash === hash };
+  return { name: KEYS.spec(hash), schema: SpecSnapshotSchema, isRecordOfKey: (spec) => spec.hash === hash };
 }
 
 function artifactAt(hash: string): RecordKey<ArtifactRevision> {
-  return { name: `artifact:${hash}`, schema: ArtifactRevisionSchema, isRecordOfKey: (artifact) => artifact.hash === hash };
+  return { name: KEYS.artifact(hash), schema: ArtifactRevisionSchema, isRecordOfKey: (artifact) => artifact.hash === hash };
 }
 
 function evidenceAt(id: string): RecordKey<EvidenceRecord> {
-  return { name: `evidence:${id}`, schema: EvidenceRecordSchema, isRecordOfKey: (record) => record.id === id };
+  return { name: KEYS.evidence(id), schema: EvidenceRecordSchema, isRecordOfKey: (record) => record.id === id };
 }
 
 function assessmentAt(id: string, revision: number): RecordKey<Assessment> {
   return {
-    name: `assessment:${id}:r:${String(revision)}`,
+    name: `${KEYS.assessment(id)}:r:${String(revision)}`,
     schema: AssessmentSchema,
     isRecordOfKey: (assessment) => assessment.id === id && assessment.revision === revision,
   };
@@ -113,7 +117,7 @@ function assessmentAt(id: string, revision: number): RecordKey<Assessment> {
 
 function findingAt(id: string, revision: number): RecordKey<Finding> {
   return {
-    name: `finding:${id}:r:${String(revision)}`,
+    name: `${KEYS.finding(id)}:r:${String(revision)}`,
     schema: FindingSchema,
     isRecordOfKey: (finding) => finding.id === id && finding.revision === revision,
   };
@@ -179,7 +183,7 @@ class GenerationRecords implements Omit<Repository, "reset"> {
     if (stored !== undefined) {
       return firstWriteOf(stored, put);
     }
-    assertFitsInOneValue(put);
+    assertFitsInOneValue(at.name, put);
     await this.logOnce(this.evidenceLogOf(put.assessmentId, put.artifactName), put.id);
     if (await this.writeOnce(at.name, put)) {
       return put;
@@ -193,7 +197,7 @@ class GenerationRecords implements Omit<Repository, "reset"> {
   }
 
   getAssessment(id: string): Promise<Assessment | undefined> {
-    return this.latestRevision(`assessment:${id}`, (revision) => assessmentAt(id, revision));
+    return this.latestRevision(KEYS.assessment(id), (revision) => assessmentAt(id, revision));
   }
 
   listAssessments(): Promise<Assessment[]> {
@@ -201,15 +205,14 @@ class GenerationRecords implements Omit<Repository, "reset"> {
   }
 
   async putAssessment(assessment: Assessment, expectedRevision: number | null): Promise<Assessment> {
-    const name = `assessment:${assessment.id}`;
+    const name = KEYS.assessment(assessment.id);
     const revision = nextRevision(name, await this.getAssessment(assessment.id), expectedRevision);
-    const at = assessmentAt(assessment.id, revision);
-    const next = storedFormOf(at.name, { ...assessment, revision }, at.schema);
+    const next = storedFormOf(name, { ...assessment, revision }, AssessmentSchema);
     return this.appendRevision(name, next, expectedRevision === null ? this.assessmentLog() : undefined);
   }
 
   getFinding(id: string): Promise<Finding | undefined> {
-    return this.latestRevision(`finding:${id}`, (revision) => findingAt(id, revision));
+    return this.latestRevision(KEYS.finding(id), (revision) => findingAt(id, revision));
   }
 
   listFindings(assessmentId: string): Promise<Finding[]> {
@@ -218,10 +221,11 @@ class GenerationRecords implements Omit<Repository, "reset"> {
 
   async putFinding(finding: Finding, expectedRevision: number | null): Promise<Finding> {
     assertHistoryFits(finding);
-    const name = `finding:${finding.id}`;
-    const revision = nextRevision(name, await this.getFinding(finding.id), expectedRevision);
-    const at = findingAt(finding.id, revision);
-    const next = storedFormOf(at.name, { ...finding, revision }, at.schema);
+    const name = KEYS.finding(finding.id);
+    const latest = await this.getFinding(finding.id);
+    const revision = nextRevision(name, latest, expectedRevision);
+    assertSameAssessment(latest, finding);
+    const next = storedFormOf(name, { ...finding, revision }, FindingSchema);
     return this.appendRevision(name, next, expectedRevision === null ? this.findingLogOf(finding.assessmentId) : undefined);
   }
 
@@ -229,18 +233,19 @@ class GenerationRecords implements Omit<Repository, "reset"> {
   // so nothing can show that it is in the log already: every append takes a slot, also when the
   // slot that it lost holds an equal run.
   async appendCheckRun(findingId: string, run: CheckRun): Promise<void> {
-    const log = `checkruns:${findingId}`;
+    const log = KEYS.checkRunLog(findingId);
     const put = storedFormOf(log, run, CheckRunSchema);
+    assertFitsInOneValue(log, put);
     await this.appendAt(log, (await this.endOf(log)) + 1, LIMITS.maxCheckRunsPerFinding, put, () => Promise.resolve(false));
   }
 
   listCheckRuns(findingId: string): Promise<CheckRun[]> {
-    return this.readLog(`checkruns:${findingId}`, CheckRunSchema);
+    return this.readLog(KEYS.checkRunLog(findingId), CheckRunSchema);
   }
 
   private assessmentLog(): IdLog<Assessment> {
     return {
-      name: "log:assessments",
+      name: KEYS.assessmentLog,
       maxRecords: LIMITS.maxAssessments,
       firstOf: (id) => this.readRecord(assessmentAt(id, 1)),
       latestOf: (id) => this.getAssessment(id),
@@ -252,7 +257,7 @@ class GenerationRecords implements Omit<Repository, "reset"> {
   // many findings as a bundle has mappings.
   private findingLogOf(assessmentId: string): IdLog<Finding> {
     return {
-      name: `log:findings:${assessmentId}`,
+      name: KEYS.findingLog(assessmentId),
       maxRecords: LIMITS.maxMappingsPerBundle,
       firstOf: (id) => this.readRecord(findingAt(id, 1)),
       latestOf: (id) => this.getFinding(id),
@@ -263,7 +268,7 @@ class GenerationRecords implements Omit<Repository, "reset"> {
   private evidenceLogOf(assessmentId: string, artifactName: string): IdLog<EvidenceRecord> {
     const recordOf = (id: string): Promise<EvidenceRecord | undefined> => this.readRecord(evidenceAt(id));
     return {
-      name: `log:evidence:${assessmentId}:${artifactName}`,
+      name: KEYS.evidenceLog(assessmentId, artifactName),
       maxRecords: LIMITS.maxEvidencePerArtifact,
       firstOf: recordOf,
       latestOf: recordOf,
@@ -303,14 +308,14 @@ class GenerationRecords implements Omit<Repository, "reset"> {
   // exists is always in its list. The size is checked first, so that a record that cannot be
   // stored leaves no log entry.
   private async appendRevision<T extends { id: string; revision: number }>(name: string, next: T, logOfNewRecord: IdLog<T> | undefined): Promise<T> {
-    assertFitsInOneValue(next);
+    assertFitsInOneValue(name, next);
     if (logOfNewRecord !== undefined) {
       await this.logOnce(logOfNewRecord, next.id);
     }
     if (!(await this.writeOnce(`${name}:r:${String(next.revision)}`, next))) {
-      throw new ConcurrencyError(`${name} got revision ${String(next.revision)} from another writer`);
+      throw new ConcurrencyError(name, `${name} got revision ${String(next.revision)} from another writer`);
     }
-    await this.set(`${this.prefix}${name}:head`, next.revision);
+    await this.set(`${name}:head`, next.revision);
     return next;
   }
 
@@ -321,7 +326,8 @@ class GenerationRecords implements Omit<Repository, "reset"> {
     const logged = await this.readLog(log.name, LoggedIdSchema);
     const otherIds = [...new Set(logged)].filter((loggedId) => loggedId !== id);
     const firstRecords = await Promise.all(otherIds.map((otherId) => log.firstOf(otherId)));
-    assertBelowLimit(firstRecords.filter((record) => record !== undefined).filter((record) => log.belongs(record)).length, log.maxRecords);
+    const listed = firstRecords.filter((record) => record !== undefined).filter((record) => log.belongs(record));
+    assertBelowLimit(log.name, listed.length, log.maxRecords);
     if (!logged.includes(id)) {
       const holdsTheId = async (slotName: string): Promise<boolean> => (await this.readExisting(slotName, LoggedIdSchema)) === id;
       await this.appendAt(log.name, logged.length + 1, SLOTS_FOR_EACH_RECORD * log.maxRecords, id, holdsTheId);
@@ -391,17 +397,17 @@ class GenerationRecords implements Omit<Repository, "reset"> {
     holdsTheEntry: (slotName: string) => Promise<boolean>,
   ): Promise<void> {
     for (let slot = firstSlot; slot <= firstSlot + TRIES_AFTER_A_TAKEN_SLOT; slot += 1) {
-      assertBelowLimit(slot - 1, maxSlots);
+      assertBelowLimit(log, slot - 1, maxSlots);
       const slotName = `${log}:${String(slot)}`;
       if (await this.writeOnce(slotName, entry)) {
-        await this.set(`${this.prefix}${log}:head`, slot);
+        await this.set(`${log}:head`, slot);
         return;
       }
       if (await holdsTheEntry(slotName)) {
         return;
       }
     }
-    throw new ConcurrencyError(`${log} was appended to by other writers at every try`);
+    throw new ConcurrencyError(log, `${log} was appended to by other writers at every try`);
   }
 
   private async exists(name: string): Promise<boolean> {
@@ -460,7 +466,7 @@ class GenerationRecords implements Omit<Repository, "reset"> {
   // caller to say.
   private async writeOnce(name: string, value: unknown): Promise<boolean> {
     try {
-      await this.set(this.prefix + name, value, { failIfExists: true });
+      await this.set(name, value, { failIfExists: true });
       return true;
     } catch (error) {
       if (error instanceof KeyExistsError) {
@@ -471,11 +477,33 @@ class GenerationRecords implements Omit<Repository, "reset"> {
   }
 
   // The size is checked before every write.
-  private async set(key: string, value: unknown, opts?: { failIfExists: boolean }): Promise<void> {
-    assertFitsInOneValue(value);
+  private async set(name: string, value: unknown, opts?: { failIfExists: boolean }): Promise<void> {
+    assertFitsInOneValue(name, value);
+    const key = this.prefix + name;
     await this.kv.set(key, value, opts);
     this.seen.set(key, structuredClone(value));
   }
+}
+
+// The id of a new generation comes from the caller, which draws 128 random bits.
+// An id that openKvsRepository would not read
+// back would lock the project out of its data. An id that passes is 32 characters, which is
+// within the size limit of a value.
+async function writeNewGeneration(kv: KvLike, projectId: string, newGeneration: () => string): Promise<string> {
+  const key = generationKeyOf(projectId);
+  const generation = newGeneration();
+  if (!RESET_GENERATION.test(generation)) {
+    throw new UnstorableValueError(key, `${key} would get an id that is not 32 hexadecimal digits in lower case`);
+  }
+  await kv.set(key, generation);
+  return generation;
+}
+
+// A reset that reads nothing. It works when the generation key holds a value that
+// openKvsRepository refuses, which a reset through an open repository could never reach. The old
+// records stay where they are, under a prefix that no later request reads.
+export async function resetKvsRepository(kv: KvLike, projectId: string, newGeneration: () => string): Promise<void> {
+  await writeNewGeneration(kv, projectId, newGeneration);
 }
 
 // Plan refinement 39: a request works in the generation that was active when it began, also when
@@ -549,18 +577,10 @@ export class KvsRepository implements Repository {
     return this.records.listCheckRuns(findingId);
   }
 
-  // The id comes from the caller, which draws 128 random bits. The old records stay where
-  // they are, under a prefix that no later request reads. An operation that is under way stays
-  // with the records of the old generation, and the next one starts in the new generation.
-  // An id that openKvsRepository would not
-  // read back would lock the project out of its data, and out of the next reset as well. An id
-  // that passes is 32 characters, which is within the size limit of a value.
+  // An operation that is under way stays with the records of the old generation, and the next one
+  // starts in the new generation.
   async reset(): Promise<void> {
-    const generation = this.newGeneration();
-    if (!RESET_GENERATION.test(generation)) {
-      throw new UnstorableValueError("the id of the new generation is not 32 hexadecimal digits in lower case");
-    }
-    await this.kv.set(generationKeyOf(this.projectId), generation);
+    const generation = await writeNewGeneration(this.kv, this.projectId, this.newGeneration);
     this.records = new GenerationRecords(this.kv, prefixOf(this.projectId, generation));
   }
 }

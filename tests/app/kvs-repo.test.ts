@@ -1,8 +1,15 @@
 import { expect, test } from "vitest";
 
 import type { KvLike } from "../../src/adapters/kv-types";
-import { StoredValueError, openKvsRepository } from "../../src/adapters/kvs-repo";
-import { ConcurrencyError, ImmutableRecordError, LimitError, UnstorableValueError, type Repository } from "../../src/app/repository";
+import { StoredValueError, openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-repo";
+import {
+  ConcurrencyError,
+  ImmutableRecordError,
+  LimitError,
+  RepositoryError,
+  UnstorableValueError,
+  type Repository,
+} from "../../src/app/repository";
 import type { EvidenceRecord } from "../../src/app/types";
 import { ELEMENT, artifactRevision, assessment, checkRun, evidenceRecord, finding, recorded, specSnapshot } from "../helpers/app-records";
 import { fakeKv } from "../helpers/fake-kv";
@@ -911,4 +918,157 @@ test("the end of a log whose head is right costs one slot read", async () => {
   await (await openRequest(observed.kv)).appendCheckRun("f_1", checkRun("2026-12-10T02:00:00.000Z"));
 
   expect(observed.gets.filter(isCheckRunSlot)).toEqual([`${CHECK_RUN_LOG}:4`]);
+});
+
+// A reset writes the new generation id and reads nothing, so it does not depend on
+// what the generation key holds. openKvsRepository cannot do that: it reads the key first.
+test("resetKvsRepository reads nothing, so it works when the generation key cannot be read", async () => {
+  const store = fakeKv();
+  await (await openRequest(store)).putSpec(specSnapshot("spec-1"));
+  await store.set(GENERATION_KEY, 7);
+  await expect(openRequest(store)).rejects.toBeInstanceOf(StoredValueError);
+
+  const observed = observedKv(store);
+  await resetKvsRepository(observed.kv, "10000", seqGen());
+
+  expect(observed.gets).toEqual([]);
+  expect(observed.sets).toEqual([GENERATION_KEY]);
+  expect(await store.get(GENERATION_KEY)).toBe("00000000000000000000000000000001");
+  const later = await openRequest(store);
+  expect(await later.getSpec("spec-1")).toBeUndefined();
+  await later.putSpec(specSnapshot("spec-2"));
+  expect(await store.get(`${FIRST_RESET}spec:spec-2`)).toEqual(specSnapshot("spec-2"));
+});
+
+test("resetKvsRepository leaves another project as it was", async () => {
+  const kv = fakeKv();
+  await (await openRequest(kv, "20000")).putSpec(specSnapshot("spec-1"));
+
+  await resetKvsRepository(kv, "10000", seqGen());
+
+  expect(await kv.get("v1:p:20000:generation")).toBeUndefined();
+  expect(await (await openRequest(kv, "20000")).getSpec("spec-1")).toEqual(specSnapshot("spec-1"));
+});
+
+// As for a reset through the repository.
+test("resetKvsRepository does not write a generation id that could not be read back", async () => {
+  const kv = fakeKv();
+  await expect(resetKvsRepository(kv, "10000", () => "0000abcd")).rejects.toBeInstanceOf(UnstorableValueError);
+  expect(await kv.get(GENERATION_KEY)).toBeUndefined();
+});
+
+// For the errors that only the KVS repository gives. The key of a value that cannot
+// be read is the whole KVS key, because that is where the value has to be looked at. The other
+// keys are the names of the contract.
+async function storeWithLogSlotsTaken(slots: number): Promise<KvLike> {
+  const kv = fakeKv();
+  for (let slot = 1; slot <= slots; slot += 1) {
+    await kv.set(`${INITIAL}log:assessments:${String(slot)}`, `a_crashed-${String(slot)}`);
+  }
+  return kv;
+}
+
+const KVS_ERRORS_WITH_THEIR_KEY: { name: string; error: abstract new (...args: never[]) => RepositoryError; key: string; refused: () => Promise<unknown> }[] = [
+  {
+    name: "a stored value that is no finding",
+    error: StoredValueError,
+    key: `${INITIAL}finding:f_1:r:1`,
+    refused: async () => {
+      const kv = fakeKv();
+      await kv.set(`${INITIAL}finding:f_1:r:1`, { id: "f_1", revision: 1 });
+      return (await openRequest(kv)).getFinding("f_1");
+    },
+  },
+  {
+    name: "a finding under the key of another finding",
+    error: StoredValueError,
+    key: `${INITIAL}finding:f_1:r:1`,
+    refused: async () => {
+      const kv = fakeKv();
+      await kv.set(`${INITIAL}finding:f_1:r:1`, { ...finding("f_2"), revision: 1 });
+      return (await openRequest(kv)).getFinding("f_1");
+    },
+  },
+  {
+    name: "a generation key that holds no generation",
+    error: StoredValueError,
+    key: GENERATION_KEY,
+    refused: async () => {
+      const kv = fakeKv();
+      await kv.set(GENERATION_KEY, 7);
+      return openRequest(kv);
+    },
+  },
+  {
+    name: "an artifact that is too large",
+    error: LimitError,
+    key: "artifact:artifact-1",
+    refused: async () => (await openRequest(fakeKv())).putArtifact({ hash: "artifact-1", resource: "x".repeat(230_001) }),
+  },
+  {
+    name: "a finding that is too large",
+    error: LimitError,
+    key: "finding:f_1",
+    refused: async () => (await openRequest(fakeKv())).putFinding(finding("f_1", { artifactName: "x".repeat(230_000) }), null),
+  },
+  {
+    name: "evidence that is too large",
+    error: LimitError,
+    key: "evidence:e_1",
+    refused: async () => (await openRequest(fakeKv())).putEvidence(evidenceRecord("e_1", { elementId: "x".repeat(230_000) })),
+  },
+  {
+    name: "a check run that is too large",
+    error: LimitError,
+    key: "checkruns:f_1",
+    refused: async () =>
+      (await openRequest(fakeKv())).appendCheckRun("f_1", checkRun("2026-12-10T01:00:00.000Z", { evidenceId: "x".repeat(230_000) })),
+  },
+  {
+    name: "a log whose slots are used up",
+    error: LimitError,
+    key: "log:assessments",
+    refused: async () => (await openRequest(await storeWithLogSlotsTaken(20))).putAssessment(assessment("a_1"), null),
+  },
+  {
+    name: "a log that other writers take six slots of in a row",
+    error: ConcurrencyError,
+    key: "log:assessments",
+    refused: async () => (await openRequest(kvWhereRivalsTakeLogSlots(fakeKv(), 6))).putAssessment(assessment("a_1"), null),
+  },
+  {
+    name: "a revision that another request wrote first",
+    error: ConcurrencyError,
+    key: "finding:f_1",
+    refused: async () => {
+      const kv = fakeKv();
+      const created = await (await openRequest(kv)).putFinding(finding("f_1"), null);
+      const [first, second] = await Promise.all([openRequest(kv), openRequest(kv)]);
+      return Promise.all([first.putFinding(created, 1), second.putFinding(created, 1)]);
+    },
+  },
+  {
+    name: "a reset with an id that is no generation",
+    error: UnstorableValueError,
+    key: GENERATION_KEY,
+    refused: async () => (await openKvsRepository(fakeKv(), "10000", () => "0000abcd")).reset(),
+  },
+  {
+    name: "resetKvsRepository with an id that is no generation",
+    error: UnstorableValueError,
+    key: GENERATION_KEY,
+    refused: () => resetKvsRepository(fakeKv(), "10000", () => "0000abcd"),
+  },
+];
+
+test.each(KVS_ERRORS_WITH_THEIR_KEY)("the error for $name has the key $key", async ({ refused, error, key }) => {
+  const rejection: unknown = await refused().then(
+    () => {
+      throw new Error("the call was not refused");
+    },
+    (reason: unknown) => reason,
+  );
+  expect(rejection).toHaveProperty("key", key);
+  expect(rejection).toBeInstanceOf(error);
+  expect(rejection).toBeInstanceOf(RepositoryError);
 });
