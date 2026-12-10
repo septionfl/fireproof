@@ -191,9 +191,10 @@ test.each(ROOTS)("%s reaches no file that imports a Node built-in", (root) => {
   expect(walkFrom(REPOSITORY_ROOT, root).builtinImports).toEqual([]);
 });
 
-// The frontend takes the verdict labels, the groups and their labels from these two modules,
-// before any frontend file imports them.
-test.each(["src/engine/explain.ts", "src/engine/group.ts"])("%s reaches no file that imports a Node built-in", (file) => {
+// The frontend takes the verdict labels, the groups and their labels from the two modules,
+// and the views take the types of the app from types.ts.
+// They are checked here before any file of the frontend or of the views imports them.
+test.each(["src/engine/explain.ts", "src/engine/group.ts", "src/app/types.ts"])("%s reaches no file that imports a Node built-in", (file) => {
   expect(walkFrom(REPOSITORY_ROOT, file).builtinImports).toEqual([]);
 });
 

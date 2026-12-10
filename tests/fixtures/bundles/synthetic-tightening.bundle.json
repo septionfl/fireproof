@@ -1,0 +1,204 @@
+{
+  "name": "Synthetic tightening",
+  "specPairs": [
+    {
+      "synthetic": true,
+      "source": {
+        "structureDefinition": {
+          "resourceType": "StructureDefinition",
+          "url": "https://example.org/fhir/StructureDefinition/meridian-synthetic-medicationrequest",
+          "version": "1.0.0",
+          "fhirVersion": "4.0.1",
+          "kind": "resource",
+          "type": "MedicationRequest",
+          "derivation": "constraint",
+          "snapshot": {
+            "element": [
+              {
+                "id": "MedicationRequest",
+                "path": "MedicationRequest",
+                "min": 0,
+                "max": "*"
+              },
+              {
+                "id": "MedicationRequest.intent",
+                "path": "MedicationRequest.intent",
+                "min": 1,
+                "max": "1",
+                "type": [
+                  {
+                    "code": "code"
+                  }
+                ]
+              },
+              {
+                "id": "MedicationRequest.dosageInstruction",
+                "path": "MedicationRequest.dosageInstruction",
+                "min": 0,
+                "max": "*",
+                "type": [
+                  {
+                    "code": "Dosage"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "sourceUrl": "synthetic"
+      },
+      "target": {
+        "structureDefinition": {
+          "resourceType": "StructureDefinition",
+          "url": "https://example.org/fhir/StructureDefinition/meridian-synthetic-medicationrequest",
+          "version": "2.0.0",
+          "fhirVersion": "4.0.1",
+          "kind": "resource",
+          "type": "MedicationRequest",
+          "derivation": "constraint",
+          "snapshot": {
+            "element": [
+              {
+                "id": "MedicationRequest",
+                "path": "MedicationRequest",
+                "min": 0,
+                "max": "*"
+              },
+              {
+                "id": "MedicationRequest.intent",
+                "path": "MedicationRequest.intent",
+                "min": 1,
+                "max": "1",
+                "type": [
+                  {
+                    "code": "code"
+                  }
+                ]
+              },
+              {
+                "id": "MedicationRequest.dosageInstruction",
+                "path": "MedicationRequest.dosageInstruction",
+                "min": 1,
+                "max": "*",
+                "type": [
+                  {
+                    "code": "Dosage"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "sourceUrl": "synthetic"
+      }
+    }
+  ],
+  "artifacts": [
+    {
+      "name": "x",
+      "revisions": [
+        {
+          "resourceType": "MedicationRequest",
+          "status": "active",
+          "intent": "order",
+          "medicationCodeableConcept": {
+            "text": "Synthetic drug"
+          },
+          "subject": {
+            "reference": "Patient/synthetic-1"
+          },
+          "dosageInstruction": [
+            {
+              "text": "Synthetic: once daily"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "y",
+      "revisions": [
+        {
+          "resourceType": "MedicationRequest",
+          "status": "active",
+          "intent": "order",
+          "medicationCodeableConcept": {
+            "text": "Synthetic drug"
+          },
+          "subject": {
+            "reference": "Patient/synthetic-1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "z",
+      "revisions": [
+        {
+          "resourceType": "MedicationRequest",
+          "status": "active",
+          "intent": "order",
+          "medicationCodeableConcept": {
+            "text": "Synthetic drug"
+          },
+          "subject": {
+            "reference": "Patient/synthetic-1"
+          }
+        }
+      ]
+    }
+  ],
+  "evidence": [
+    {
+      "kind": "CHECK",
+      "artifactName": "x",
+      "revision": 0,
+      "against": "SOURCE",
+      "profileCanonical": "https://example.org/fhir/StructureDefinition/meridian-synthetic-medicationrequest",
+      "elementId": "MedicationRequest.dosageInstruction"
+    },
+    {
+      "kind": "IMPORT",
+      "artifactName": "y",
+      "revision": 0,
+      "profileCanonical": "https://example.org/fhir/StructureDefinition/meridian-synthetic-medicationrequest",
+      "elementId": "MedicationRequest.dosageInstruction",
+      "result": "PASS",
+      "evaluator": {
+        "name": "partner-test-harness",
+        "version": "2.3"
+      },
+      "executionRef": "sample:partner-run-0042",
+      "executedAt": "2025-11-03T00:00:00Z",
+      "approved": true
+    },
+    {
+      "kind": "CHECK",
+      "artifactName": "z",
+      "revision": 0,
+      "against": "TARGET",
+      "profileCanonical": "https://example.org/fhir/StructureDefinition/meridian-synthetic-medicationrequest",
+      "elementId": "MedicationRequest.dosageInstruction"
+    }
+  ],
+  "mappings": [
+    {
+      "artifactName": "x",
+      "profileCanonical": "https://example.org/fhir/StructureDefinition/meridian-synthetic-medicationrequest",
+      "elementId": "MedicationRequest.dosageInstruction",
+      "applicability": "APPLICABLE"
+    },
+    {
+      "artifactName": "y",
+      "profileCanonical": "https://example.org/fhir/StructureDefinition/meridian-synthetic-medicationrequest",
+      "elementId": "MedicationRequest.dosageInstruction",
+      "applicability": "APPLICABLE"
+    },
+    {
+      "artifactName": "z",
+      "profileCanonical": "https://example.org/fhir/StructureDefinition/meridian-synthetic-medicationrequest",
+      "elementId": "MedicationRequest.dosageInstruction",
+      "applicability": "APPLICABLE"
+    }
+  ]
+}

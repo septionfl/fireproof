@@ -1,11 +1,14 @@
 import { z } from "zod";
 
+import type { Summary } from "../engine/group";
 import type { Relation } from "../engine/relate";
 import {
   ProvenSchema,
   REASON_CODES,
   VERDICTS,
   type Change,
+  type ChangeClass,
+  type Constraint,
   type EvidenceOrigin,
   type MaxCard,
   type Proven,
@@ -130,6 +133,31 @@ export type CheckRun = {
   constraintHash: string;
   evaluatorVersion: string;
   result: Relation;
+};
+
+// The plan has the next three types in evaluate.ts and assessment.ts.
+// the views take them, and those two modules reach node:crypto through the hashes, so the types are
+// here, in a module that reaches no Node built-in.
+
+// The verdict as it is computed now, with what the user is told about it.
+export type LiveVerdict = Recorded & {
+  explanation: string;
+  scope: string;
+  limitations: string[];
+  sourceConstraint: Constraint;
+  targetConstraint: Constraint;
+};
+
+// stale says that the stored verdict is no longer the one that is computed now.
+export type FindingState = { finding: Finding; live: LiveVerdict; stale: boolean };
+
+// V12-17: every change of every spec pair is in exactly one of the four groups.
+export type AssessmentView = {
+  assessment: Assessment;
+  findings: FindingState[];
+  summary: Summary;
+  specs: { profileCanonical: string; sourceVersion: string; targetVersion: string; label: SpecLabel }[];
+  changeGroups: Record<ChangeClass, { profileCanonical: string; change: Change }[]>;
 };
 
 // The records as they are stored. The KVS repository reads every record through its schema,

@@ -1,0 +1,11 @@
+{
+  "resourceType": "MedicationRequest",
+  "status": "active",
+  "intent": "plan",
+  "medicationCodeableConcept": {
+    "text": "Synthetic drug"
+  },
+  "subject": {
+    "reference": "Patient/synthetic-1"
+  }
+}

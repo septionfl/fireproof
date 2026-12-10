@@ -1,0 +1,756 @@
+import { expect, test } from "vitest";
+
+import { openKvsRepository } from "../../src/adapters/kvs-repo";
+import { InputError, NotFoundError, getAssessmentView, importBundle, runAssessment, type Actor, type AppDeps } from "../../src/app/assessment";
+import { CURRENT_VERSIONS } from "../../src/app/evaluate";
+import { assessmentIdFor, evidenceIdFor } from "../../src/app/ids";
+import { MemoryRepository } from "../../src/app/memory-repo";
+import type { Repository } from "../../src/app/repository";
+import { KNOWN_EVALUATOR } from "../../src/app/trust";
+import type { AssessmentView, EvidenceRecord, FindingState } from "../../src/app/types";
+import { hashJson } from "../../src/engine/canonical";
+import { runTargetedCheck } from "../../src/engine/check";
+import { constraintHash } from "../../src/engine/constraint";
+import { normalizeSnapshot } from "../../src/engine/snapshot";
+import { CASE_T } from "../../src/sample/case-t";
+import { buildSampleBundle } from "../../src/sample/sample-bundle";
+import syntheticV1 from "../../src/sample/specs/synthetic/synthetic-v1.json";
+import syntheticV2 from "../../src/sample/specs/synthetic/synthetic-v2.json";
+import raw311 from "../../src/sample/specs/us-core/StructureDefinition-us-core-medicationrequest-3.1.1.json";
+import raw610 from "../../src/sample/specs/us-core/StructureDefinition-us-core-medicationrequest-6.1.0.json";
+import tighteningBundle from "../fixtures/bundles/synthetic-tightening.bundle.json";
+import {
+  DOSAGE,
+  PRACTITIONER,
+  REQUESTER,
+  SYNTHETIC,
+  US_CORE,
+  checkSeed,
+  importSeed,
+  mapping,
+  medicationRequest,
+  requesterBundle,
+  syntheticPair,
+  usCorePair,
+} from "../helpers/bundles";
+import { fakeKv } from "../helpers/fake-kv";
+import { seqGen } from "../helpers/generation-ids";
+import { kvWithSetHook, observedKv } from "../helpers/observed-kv";
+import { failingOnce, observedRepo } from "../helpers/observed-repo";
+import { R610 } from "../helpers/sample-constraints";
+
+const ACTOR: Actor = { accountId: "synthetic-account-1" };
+const NOW = "2026-12-10T03:00:00.000Z";
+
+function depsOver(repo: Repository): AppDeps {
+  return { repo, now: () => NOW };
+}
+
+async function viewOf(repo: Repository, assessmentId: string): Promise<AssessmentView> {
+  const view = await getAssessmentView(depsOver(repo), assessmentId);
+  if (view === undefined) {
+    throw new Error(`there is no assessment ${assessmentId}`);
+  }
+  return view;
+}
+
+function stateOf(view: AssessmentView, artifactName: string): FindingState {
+  const state = view.findings.find((candidate) => candidate.finding.artifactName === artifactName);
+  if (state === undefined) {
+    throw new Error(`there is no finding for ${artifactName}`);
+  }
+  return state;
+}
+
+function liveVerdictsOf(states: FindingState[]): { artifact: string; verdict: string; reasonCode: string; basis: string | null }[] {
+  return states.map(({ finding, live }) => ({ artifact: finding.artifactName, verdict: live.verdict, reasonCode: live.reasonCode, basis: live.basis }));
+}
+
+// sample bundle. Where the table names no basis, it follows from the plan's
+// reconcile algorithm: null for a verdict of steps 2 and 5, and a server check for
+// VERIFIED and CONFLICT.
+const SAMPLE_VERDICTS = [
+  { artifact: "plan-a", verdict: "RETAINED", reasonCode: "EVIDENCE_ENTAILS_TARGET", basis: "SERVER_CHECK" },
+  { artifact: "order-b", verdict: "RETAINED", reasonCode: "EVIDENCE_ENTAILS_TARGET", basis: "SERVER_CHECK" },
+  { artifact: "plan-c", verdict: "VERIFIED", reasonCode: "CURRENT_CHECK_PASSED", basis: "SERVER_CHECK" },
+  { artifact: "order-d", verdict: "CONFLICT", reasonCode: "CURRENT_CHECK_FAILED", basis: "SERVER_CHECK" },
+  { artifact: "order-e", verdict: "REVALIDATE", reasonCode: "ARTIFACT_REVISION_CHANGED", basis: null },
+  { artifact: "integration-f", verdict: "UNKNOWN", reasonCode: "APPLICABILITY_UNRESOLVED", basis: null },
+  { artifact: "case-t", verdict: "REVALIDATE", reasonCode: "EVIDENCE_INSUFFICIENT", basis: "SIMULATED" },
+];
+
+async function importedSample(repo: Repository): Promise<string> {
+  const { assessmentId } = await importBundle(depsOver(repo), buildSampleBundle(), ACTOR, "BUNDLED");
+  return assessmentId;
+}
+
+test("the sample bundle is the plan's: its name, seven artifacts, two spec pairs, eight seeds and seven mappings", () => {
+  const bundle = buildSampleBundle();
+  expect(bundle.name).toBe("Meridian sample migration");
+  expect(bundle.artifacts.map((artifact) => [artifact.name, artifact.revisions.length])).toEqual([
+    ["plan-a", 1],
+    ["order-b", 1],
+    ["plan-c", 1],
+    ["order-d", 2],
+    ["order-e", 2],
+    ["integration-f", 1],
+    ["case-t", 1],
+  ]);
+  expect(bundle.specPairs.map((pair) => [pair.synthetic, pair.source.sourceUrl, pair.target.sourceUrl])).toEqual([
+    [false, "https://packages.fhir.org/hl7.fhir.us.core/3.1.1", "https://packages.fhir.org/hl7.fhir.us.core/6.1.0"],
+    [true, "synthetic", "synthetic"],
+  ]);
+  expect(bundle.evidence).toEqual([
+    { kind: "CHECK", artifactName: "plan-a", revision: 0, against: "SOURCE", profileCanonical: US_CORE, elementId: REQUESTER },
+    { kind: "CHECK", artifactName: "order-b", revision: 0, against: "SOURCE", profileCanonical: US_CORE, elementId: REQUESTER },
+    { kind: "CHECK", artifactName: "plan-c", revision: 0, against: "TARGET", profileCanonical: US_CORE, elementId: REQUESTER },
+    { kind: "CHECK", artifactName: "order-d", revision: 0, against: "SOURCE", profileCanonical: US_CORE, elementId: REQUESTER },
+    { kind: "CHECK", artifactName: "order-d", revision: 1, against: "TARGET", profileCanonical: US_CORE, elementId: REQUESTER },
+    { kind: "CHECK", artifactName: "order-e", revision: 0, against: "SOURCE", profileCanonical: US_CORE, elementId: REQUESTER },
+    { kind: "CHECK", artifactName: "integration-f", revision: 0, against: "SOURCE", profileCanonical: US_CORE, elementId: REQUESTER },
+    {
+      kind: "IMPORT",
+      artifactName: "case-t",
+      revision: 0,
+      profileCanonical: SYNTHETIC,
+      elementId: CASE_T.elementId,
+      result: "PASS",
+      evaluator: { name: "partner-test-harness", version: "2.3" },
+      executionRef: "sample:partner-run-0042",
+      // A UTC timestamp, where the plan has the date only.
+      executedAt: "2025-11-03T00:00:00Z",
+      approved: true,
+    },
+  ]);
+  expect(bundle.mappings).toEqual([
+    { artifactName: "plan-a", profileCanonical: US_CORE, elementId: REQUESTER, applicability: "APPLICABLE" },
+    { artifactName: "order-b", profileCanonical: US_CORE, elementId: REQUESTER, applicability: "APPLICABLE" },
+    { artifactName: "plan-c", profileCanonical: US_CORE, elementId: REQUESTER, applicability: "APPLICABLE" },
+    { artifactName: "order-d", profileCanonical: US_CORE, elementId: REQUESTER, applicability: "APPLICABLE" },
+    { artifactName: "order-e", profileCanonical: US_CORE, elementId: REQUESTER, applicability: "APPLICABLE" },
+    { artifactName: "integration-f", profileCanonical: US_CORE, elementId: REQUESTER, applicability: "UNRESOLVED" },
+    { artifactName: "case-t", profileCanonical: SYNTHETIC, elementId: CASE_T.elementId, applicability: "APPLICABLE" },
+  ]);
+});
+
+// Every sample artifact is synthetic and has these fields, and the requester where
+// the table says that it is there.
+test("the sample artifacts are the plan's synthetic medication requests", () => {
+  const revisionsOf = (name: string): unknown[] => buildSampleBundle().artifacts.find((artifact) => artifact.name === name)?.revisions ?? [];
+  expect(revisionsOf("plan-a")).toEqual([medicationRequest({ intent: "plan", requester: PRACTITIONER })]);
+  expect(revisionsOf("order-b")).toEqual([medicationRequest({ intent: "order", requester: PRACTITIONER })]);
+  expect(revisionsOf("plan-c")).toEqual([medicationRequest({ intent: "plan" })]);
+  expect(revisionsOf("order-d")).toEqual([medicationRequest({ intent: "order", requester: PRACTITIONER }), medicationRequest({ intent: "order" })]);
+  expect(revisionsOf("order-e")).toEqual([
+    medicationRequest({ intent: "order", requester: PRACTITIONER }),
+    medicationRequest({ intent: "order", requester: PRACTITIONER, note: [{ text: "Synthetic: dose adjusted" }] }),
+  ]);
+  expect(revisionsOf("integration-f")).toEqual([medicationRequest({ intent: "order", requester: PRACTITIONER })]);
+  expect(revisionsOf("case-t")).toEqual([CASE_T.artifactMissing]);
+});
+
+test("sample bundle produces the expected verdicts", async () => {
+  const repo = new MemoryRepository();
+  const imported = await importBundle(depsOver(repo), buildSampleBundle(), ACTOR, "BUNDLED");
+  expect(imported.created).toBe(true);
+  // 128 bits behind a prefix (V12-07).
+  expect(imported.assessmentId).toMatch(/^a_[0-9a-f]{32}$/);
+
+  const view = await viewOf(repo, imported.assessmentId);
+  expect(liveVerdictsOf(view.findings)).toEqual(SAMPLE_VERDICTS);
+  expect(view.summary).toEqual({ STILL_VALID: 3, NEEDS_ACTION: 3, NEEDS_CONTEXT: 1, EXCLUDED: 0 });
+  expect(view.findings.every((state) => !state.stale)).toBe(true);
+  expect(view.findings.every((state) => /^f_[0-9a-f]{32}$/.test(state.finding.id))).toBe(true);
+  expect(view.specs).toEqual([
+    { profileCanonical: US_CORE, sourceVersion: "3.1.1", targetVersion: "6.1.0", label: "PUBLISHED" },
+    { profileCanonical: SYNTHETIC, sourceVersion: "1.0.0", targetVersion: "2.0.0", label: "SYNTHETIC" },
+  ]);
+});
+
+
+test("the import records each finding with one history entry, and the assessment with its versions and provenance", async () => {
+  const repo = new MemoryRepository();
+  const view = await viewOf(repo, await importedSample(repo));
+
+  expect(view.assessment).toMatchObject({
+    name: "Meridian sample migration",
+    origin: "BUNDLED",
+    createdAt: NOW,
+    createdBy: "synthetic-account-1",
+    versions: CURRENT_VERSIONS,
+    revision: 1,
+  });
+  expect(view.assessment.specPairs.map((pair) => [pair.label, pair.sourceProvenance, pair.targetProvenance])).toEqual([
+    [
+      "PUBLISHED",
+      { sourceUrl: "https://packages.fhir.org/hl7.fhir.us.core/3.1.1", accessedAt: "2026-12-09" },
+      { sourceUrl: "https://packages.fhir.org/hl7.fhir.us.core/6.1.0", accessedAt: "2026-12-09" },
+    ],
+    ["SYNTHETIC", { sourceUrl: "synthetic" }, { sourceUrl: "synthetic" }],
+  ]);
+
+  const orderD = stateOf(view, "order-d");
+  const [, fixedRevision] = buildSampleBundle().artifacts.find((artifact) => artifact.name === "order-d")?.revisions ?? [];
+  expect(orderD.finding.recorded).toMatchObject({
+    verdict: "CONFLICT",
+    reasonCode: "CURRENT_CHECK_FAILED",
+    basis: "SERVER_CHECK",
+    // The mapping points at the last revision of the artifact.
+    artifactHash: hashJson(fixedRevision),
+    targetSpecHash: normalizeSnapshot(raw610).hash,
+    constraintHash: constraintHash(R610),
+  });
+  expect(orderD.finding.history).toEqual([
+    { ...orderD.finding.recorded, at: NOW, actor: "synthetic-account-1", versions: CURRENT_VERSIONS, trigger: "IMPORT" },
+  ]);
+  expect(orderD.finding.revision).toBe(1);
+  expect(orderD.finding.remediation).toBeUndefined();
+});
+
+test("the evidence of a CHECK seed is a server check by the known evaluator, bound to the spec and the constraint it ran against", async () => {
+  const repo = new MemoryRepository();
+  const assessmentId = await importedSample(repo);
+  const evidence = await repo.listEvidence(assessmentId, "order-d");
+  const [firstRevision, secondRevision] = buildSampleBundle().artifacts.find((artifact) => artifact.name === "order-d")?.revisions ?? [];
+
+  expect(evidence.map((record) => [record.artifactHash, record.specHash, record.proven, record.provenance, record.evaluator])).toEqual([
+    [hashJson(firstRevision), normalizeSnapshot(raw311).hash, { kind: "EXACT", count: 1, intent: "order" }, { origin: "SERVER_CHECK" }, KNOWN_EVALUATOR],
+    [hashJson(secondRevision), normalizeSnapshot(raw610).hash, { kind: "EXACT", count: 0, intent: "order" }, { origin: "SERVER_CHECK" }, KNOWN_EVALUATOR],
+  ]);
+  expect(evidence[1]?.constraintHash).toBe(constraintHash(R610));
+  expect(evidence.every((record) => /^e_[0-9a-f]{32}$/.test(record.id))).toBe(true);
+  expect(evidence.every((record) => record.createdAt === NOW && record.createdBy === "synthetic-account-1")).toBe(true);
+});
+
+// The observation of an attested run is the whole range that the source rule
+// allows, and from the sample it is simulated evidence.
+test("the evidence of the sample's IMPORT seed is simulated and says what the source rule allows", async () => {
+  const repo = new MemoryRepository();
+  const assessmentId = await importedSample(repo);
+  const [attested] = await repo.listEvidence(assessmentId, "case-t");
+  expect(attested).toMatchObject({
+    proven: { kind: "INTERVAL", min: 0, max: "*" },
+    evaluator: { name: "partner-test-harness", version: "2.3" },
+    provenance: { origin: "SIMULATED", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00Z" },
+    specHash: normalizeSnapshot(syntheticV1).hash,
+    artifactHash: hashJson(CASE_T.artifactMissing),
+  });
+});
+
+test("importing an identical bundle is idempotent", async () => {
+  const repo = new MemoryRepository();
+  const first = await importBundle(depsOver(repo), buildSampleBundle(), ACTOR, "BUNDLED");
+  const evidenceBefore = await repo.listEvidence(first.assessmentId, "order-d");
+  const findingsBefore = await repo.listFindings(first.assessmentId);
+
+  const observed = observedRepo(repo);
+  const second = await importBundle(depsOver(observed.repo), buildSampleBundle(), ACTOR, "BUNDLED");
+
+  expect(second).toEqual({ assessmentId: first.assessmentId, created: false });
+  expect(observed.writes).toEqual([]);
+  expect(await repo.listAssessments()).toHaveLength(1);
+  expect(await repo.listEvidence(first.assessmentId, "order-d")).toEqual(evidenceBefore);
+  expect(await repo.listFindings(first.assessmentId)).toEqual(findingsBefore);
+  expect(findingsBefore.map((finding) => finding.history.length)).toEqual([1, 1, 1, 1, 1, 1, 1]);
+});
+
+// R05 (V12-07).
+test("same bundle as CUSTOM and BUNDLED stays separate", async () => {
+  const repo = new MemoryRepository();
+  const bundled = await importBundle(depsOver(repo), buildSampleBundle(), ACTOR, "BUNDLED");
+  const custom = await importBundle(depsOver(repo), buildSampleBundle(), ACTOR, "CUSTOM");
+
+  expect(custom.created).toBe(true);
+  expect(custom.assessmentId).not.toBe(bundled.assessmentId);
+  expect(await repo.listAssessments()).toHaveLength(2);
+  expect((await viewOf(repo, bundled.assessmentId)).specs.map((spec) => spec.label)).toEqual(["PUBLISHED", "SYNTHETIC"]);
+  expect((await viewOf(repo, custom.assessmentId)).specs.map((spec) => spec.label)).toEqual(["CUSTOM", "CUSTOM"]);
+  expect((await repo.listEvidence(bundled.assessmentId, "case-t")).map((record) => record.provenance.origin)).toEqual(["SIMULATED"]);
+  expect((await repo.listEvidence(custom.assessmentId, "case-t")).map((record) => record.provenance)).toEqual([
+    { origin: "ADMIN_ATTESTED", approvedBy: "synthetic-account-1", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00Z" },
+  ]);
+  // An attested run that an admin approved is trusted by policy, so the verdict is the same and
+  // its basis is not.
+  expect(liveVerdictsOf([stateOf(await viewOf(repo, custom.assessmentId), "case-t")])).toEqual([
+    { artifact: "case-t", verdict: "REVALIDATE", reasonCode: "EVIDENCE_INSUFFICIENT", basis: "ADMIN_ATTESTED" },
+  ]);
+});
+
+// AT07: the fixture is a bundle as a user would upload it, so it carries the two definitions.
+test("the synthetic tightening bundle carries the bundled synthetic definitions", () => {
+  expect(tighteningBundle.specPairs).toEqual([
+    {
+      synthetic: true,
+      source: { structureDefinition: syntheticV1, sourceUrl: "synthetic" },
+      target: { structureDefinition: syntheticV2, sourceUrl: "synthetic" },
+    },
+  ]);
+});
+
+test("synthetic tightening bundle yields a different mix without code changes", async () => {
+  const repo = new MemoryRepository();
+  const { assessmentId } = await importBundle(depsOver(repo), tighteningBundle, ACTOR, "CUSTOM");
+  const view = await viewOf(repo, assessmentId);
+  expect(liveVerdictsOf(view.findings)).toEqual([
+    { artifact: "x", verdict: "RETAINED", reasonCode: "EVIDENCE_ENTAILS_TARGET", basis: "SERVER_CHECK" },
+    { artifact: "y", verdict: "REVALIDATE", reasonCode: "EVIDENCE_INSUFFICIENT", basis: "ADMIN_ATTESTED" },
+    { artifact: "z", verdict: "CONFLICT", reasonCode: "CURRENT_CHECK_FAILED", basis: "SERVER_CHECK" },
+  ]);
+  expect(view.summary).toEqual({ STILL_VALID: 1, NEEDS_ACTION: 2, NEEDS_CONTEXT: 0, EXCLUDED: 0 });
+});
+
+function deeplyNested(levels: number): unknown {
+  let value: unknown = "synthetic";
+  for (let level = 0; level < levels; level += 1) {
+    value = { nested: value };
+  }
+  return value;
+}
+
+function tighteningWith(changed: Record<string, unknown>): Record<string, unknown> {
+  return { ...structuredClone(tighteningBundle), ...changed };
+}
+
+const X_REVISION = medicationRequest({ intent: "order", dosageInstruction: [{ text: "Synthetic: once daily" }] });
+
+// A valid bundle with the artifact x only, and what a row changes in it.
+function xOnly(changed: Record<string, unknown>): Record<string, unknown> {
+  return {
+    name: "Synthetic tightening (x)",
+    specPairs: [syntheticPair()],
+    artifacts: [{ name: "x", revisions: [X_REVISION] }],
+    evidence: [checkSeed("x", "SOURCE", SYNTHETIC, DOSAGE)],
+    mappings: [mapping("x", SYNTHETIC, DOSAGE)],
+    ...changed,
+  };
+}
+
+
+// Check both timestamps and the evidence limit per artifact. Each bundle differs from a valid one in the one thing that its name says.
+const INVALID_BUNDLES: { name: string; bundle: unknown; message?: RegExp }[] = [
+  { name: "a mapping to an artifact that is not in the bundle", bundle: tighteningWith({ mappings: [mapping("w", SYNTHETIC, DOSAGE)] }) },
+  { name: "a mapping to a profile that is not in the bundle", bundle: tighteningWith({ mappings: [mapping("x", US_CORE, DOSAGE)] }) },
+  { name: "a seed with a revision index that the artifact does not have", bundle: tighteningWith({ evidence: [checkSeed("x", "SOURCE", SYNTHETIC, DOSAGE, 1)] }) },
+  { name: "a seed with a revision index that is no whole number", bundle: tighteningWith({ evidence: [checkSeed("x", "SOURCE", SYNTHETIC, DOSAGE, 0.5)] }) },
+  { name: "a seed for an artifact that is not in the bundle", bundle: tighteningWith({ evidence: [checkSeed("w", "SOURCE", SYNTHETIC, DOSAGE)] }) },
+  { name: "two spec pairs with one canonical", bundle: tighteningWith({ specPairs: [syntheticPair(), syntheticPair()] }) },
+  { name: "no mapping", bundle: tighteningWith({ mappings: [] }) },
+  {
+    name: "a source and a target of different profiles",
+    bundle: tighteningWith({ specPairs: [{ synthetic: false, source: syntheticPair().source, target: usCorePair().target }] }),
+    message: /^Source and target profiles differ: https:\/\/example\.org\/fhir\/StructureDefinition\/meridian-synthetic-medicationrequest vs http:\/\/hl7\.org\/fhir\/us\/core\/StructureDefinition\/us-core-medicationrequest$/,
+  },
+  { name: "a seed with a property that a seed does not have", bundle: tighteningWith({ evidence: [{ ...checkSeed("x", "SOURCE", SYNTHETIC, DOSAGE), trusted: true }] }) },
+  { name: "an artifact name with a capital letter and a space", bundle: xOnly({ artifacts: [{ name: "Order D", revisions: [X_REVISION] }] }) },
+  { name: "two artifacts with one name", bundle: xOnly({ artifacts: [{ name: "x", revisions: [X_REVISION] }, { name: "x", revisions: [X_REVISION] }] }) },
+  { name: "two mappings of one artifact to one element", bundle: tighteningWith({ mappings: [mapping("x", SYNTHETIC, DOSAGE), mapping("x", SYNTHETIC, DOSAGE)] }) },
+  { name: "an attested run without an execution reference", bundle: tighteningWith({ evidence: [importSeed("y", SYNTHETIC, DOSAGE, { executionRef: undefined })] }) },
+  { name: "an attested run whose time is a date only", bundle: tighteningWith({ evidence: [importSeed("y", SYNTHETIC, DOSAGE, { executedAt: "2025-11-03" })] }) },
+  { name: "an attested run whose time has an offset", bundle: tighteningWith({ evidence: [importSeed("y", SYNTHETIC, DOSAGE, { executedAt: "2025-11-03T07:00:00+07:00" })] }) },
+  { name: "an attested run that did not pass", bundle: tighteningWith({ evidence: [importSeed("y", SYNTHETIC, DOSAGE, { result: "FAIL" })] }) },
+  {
+    name: "an attested run against a conditional source rule",
+    bundle: {
+      name: "Synthetic conditional bundle",
+      specPairs: [{ synthetic: false, source: { structureDefinition: raw610, sourceUrl: "synthetic" }, target: { structureDefinition: raw610, sourceUrl: "synthetic" } }],
+      artifacts: [{ name: "order-b", revisions: [medicationRequest({ intent: "order", requester: PRACTITIONER })] }],
+      evidence: [importSeed("order-b", US_CORE, REQUESTER)],
+      mappings: [mapping("order-b", US_CORE, REQUESTER)],
+    },
+    message: /^Attested evidence against a conditional rule is not supported\.$/,
+  },
+  { name: "a check seed for a rule that is not supported", bundle: tighteningWith({ evidence: [checkSeed("x", "SOURCE", SYNTHETIC, "MedicationRequest.intent")] }) },
+  { name: "a revision that is no object", bundle: xOnly({ artifacts: [{ name: "x", revisions: ["MedicationRequest"] }] }) },
+  { name: "a revision without a resource type", bundle: xOnly({ artifacts: [{ name: "x", revisions: [{ status: "active" }] }] }) },
+  {
+    name: "a revision of another resource type than the rule is about",
+    bundle: xOnly({ artifacts: [{ name: "x", revisions: [{ resourceType: "Patient" }] }] }),
+    message: /^Revision must be a MedicationRequest resource\.$/,
+  },
+  {
+    name: "a revision of more than 100,000 bytes",
+    bundle: xOnly({ artifacts: [{ name: "x", revisions: [medicationRequest({ intent: "order", note: [{ text: "x".repeat(100_000) }] })] }] }),
+  },
+  { name: "a bundle that is nested 30 levels deep", bundle: xOnly({ artifacts: [{ name: "x", revisions: [deeplyNested(30)] }] }), message: /nested too deeply/ },
+  { name: "a StructureDefinition without a snapshot", bundle: tighteningWith({ specPairs: [{ ...syntheticPair(), target: { structureDefinition: { ...syntheticV2, snapshot: undefined }, sourceUrl: "synthetic" } }] }), message: /has no snapshot/ },
+  {
+    name: "more evidence for one artifact than the repository keeps",
+    bundle: tighteningWith({
+      evidence: Array.from({ length: 26 }, (_, index) => importSeed("y", SYNTHETIC, DOSAGE, { executionRef: `sample:partner-run-${String(index)}` })),
+    }),
+  },
+  { name: "a value that is no bundle", bundle: "Meridian sample migration" },
+];
+
+test.each(INVALID_BUNDLES)("a bundle with $name is rejected before any write", async ({ bundle, message }) => {
+  const observed = observedRepo(new MemoryRepository());
+  const rejection: unknown = await importBundle(depsOver(observed.repo), bundle, ACTOR, "CUSTOM").then(
+    () => {
+      throw new Error("the import was not refused");
+    },
+    (reason: unknown) => reason,
+  );
+  expect(rejection).toBeInstanceOf(InputError);
+  if (message !== undefined) {
+    expect(rejection).toHaveProperty("message", expect.stringMatching(message));
+  }
+  expect(observed.writes).toEqual([]);
+});
+
+// The error of a bundle that fails its schema names the path of the first
+// field that is wrong, and nothing that the bundle holds.
+test.each([
+  { name: "a seed property that is not allowed", bundle: tighteningWith({ evidence: [{ ...checkSeed("x", "SOURCE", SYNTHETIC, DOSAGE), trusted: true }] }), path: "evidence.0" },
+  { name: "a wrong artifact name", bundle: xOnly({ artifacts: [{ name: "Order D", revisions: [X_REVISION] }] }), path: "artifacts.0.name" },
+  { name: "no mapping", bundle: tighteningWith({ mappings: [] }), path: "mappings" },
+  { name: "a mapping to an artifact that is not there", bundle: tighteningWith({ mappings: [mapping("x", SYNTHETIC, DOSAGE), mapping("w", SYNTHETIC, DOSAGE)] }), path: "mappings.1.artifactName" },
+  { name: "a revision index out of range", bundle: tighteningWith({ evidence: [checkSeed("x", "SOURCE", SYNTHETIC, DOSAGE, 1)] }), path: "evidence.0.revision" },
+])("the error for a bundle with $name names the path $path", async ({ bundle, path }) => {
+  await expect(importBundle(depsOver(new MemoryRepository()), bundle, ACTOR, "CUSTOM")).rejects.toThrow(`The bundle is not valid at ${path}.`);
+});
+
+// A revision has at most 100,000 bytes of JSON text.
+function revisionOfBytes(bytes: number): Record<string, unknown> {
+  const withEmptyText = medicationRequest({ intent: "order", dosageInstruction: [{ text: "" }] });
+  const padding = bytes - new TextEncoder().encode(JSON.stringify(withEmptyText)).length;
+  return medicationRequest({ intent: "order", dosageInstruction: [{ text: "x".repeat(padding) }] });
+}
+
+test("a revision of exactly 100,000 bytes is imported, and one byte more is not", async () => {
+  const repo = new MemoryRepository();
+  const atTheLimit = xOnly({ artifacts: [{ name: "x", revisions: [revisionOfBytes(100_000)] }] });
+  const oneByteMore = xOnly({ artifacts: [{ name: "x", revisions: [revisionOfBytes(100_001)] }] });
+  expect((await importBundle(depsOver(repo), atTheLimit, ACTOR, "CUSTOM")).created).toBe(true);
+  await expect(importBundle(depsOver(repo), oneByteMore, ACTOR, "CUSTOM")).rejects.toThrow("The bundle is not valid at artifacts.0.revisions.0.");
+});
+
+test("unapproved custom import is untrusted", async () => {
+  const repo = new MemoryRepository();
+  const bundle = tighteningWith({
+    artifacts: [{ name: "y", revisions: [medicationRequest({ intent: "order" })] }],
+    evidence: [importSeed("y", SYNTHETIC, DOSAGE, { approved: false })],
+    mappings: [mapping("y", SYNTHETIC, DOSAGE)],
+  });
+  const { assessmentId } = await importBundle(depsOver(repo), bundle, ACTOR, "CUSTOM");
+
+  expect((await repo.listEvidence(assessmentId, "y")).map((record) => record.provenance)).toEqual([
+    { origin: "ADMIN_ATTESTED", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00Z" },
+  ]);
+  expect(liveVerdictsOf((await viewOf(repo, assessmentId)).findings)).toEqual([
+    { artifact: "y", verdict: "UNKNOWN", reasonCode: "PROVENANCE_UNTRUSTED", basis: null },
+  ]);
+});
+
+// V12-04: a value that the evaluator cannot read is stored as evidence and counts for nothing.
+test("artifact with an invalid shape is not counted", async () => {
+  const repo = new MemoryRepository();
+  const bundle = requesterBundle("order-b", medicationRequest({ intent: "order", requester: false }), checkSeed("order-b", "TARGET", US_CORE, REQUESTER));
+  const { assessmentId } = await importBundle(depsOver(repo), bundle, ACTOR, "CUSTOM");
+
+  expect((await repo.listEvidence(assessmentId, "order-b")).map((record) => record.proven.kind)).toEqual(["INVALID_SHAPE"]);
+  expect(liveVerdictsOf((await viewOf(repo, assessmentId)).findings)).toEqual([
+    { artifact: "order-b", verdict: "UNKNOWN", reasonCode: "INVALID_SHAPE", basis: null },
+  ]);
+});
+
+test("commit-last recovers a failed import", async () => {
+  const repo = new MemoryRepository();
+  const failing = observedRepo(repo, failingOnce("putAssessment"));
+
+  await expect(importBundle(depsOver(failing.repo), buildSampleBundle(), ACTOR, "BUNDLED")).rejects.toThrow("synthetic crash");
+  expect(await repo.listAssessments()).toEqual([]);
+  // The assessment is the last write (plan refinement 29), so everything else was written.
+  expect(failing.writes.at(-1)).toBe("putAssessment");
+  expect(failing.writes.filter((write) => write === "putFinding")).toHaveLength(7);
+
+  const second = await importBundle(depsOver(failing.repo), buildSampleBundle(), ACTOR, "BUNDLED");
+  expect(second.created).toBe(true);
+  expect(await repo.listAssessments()).toHaveLength(1);
+  expect(await repo.listFindings(second.assessmentId)).toHaveLength(7);
+  expect(liveVerdictsOf((await viewOf(repo, second.assessmentId)).findings)).toEqual(SAMPLE_VERDICTS);
+});
+
+// The write of the assessment fails five times after its
+// id is in the log, and the sixth import commits.
+test("R07: an import whose commit fails five times over KVS succeeds at the sixth try, and the assessment is listed once", async () => {
+  const store = fakeKv();
+  let crashesLeft = 5;
+  const crashing = kvWithSetHook(store, (key) => {
+    if (/:assessment:a_[0-9a-f]{32}:r:1$/.test(key) && crashesLeft > 0) {
+      crashesLeft -= 1;
+      return Promise.reject(new Error("synthetic crash"));
+    }
+    return Promise.resolve();
+  });
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    const request = await openKvsRepository(crashing, "10000", seqGen());
+    await expect(importBundle(depsOver(request), buildSampleBundle(), ACTOR, "BUNDLED")).rejects.toThrow("synthetic crash");
+  }
+  expect(await (await openKvsRepository(store, "10000", seqGen())).listAssessments()).toEqual([]);
+
+  const imported = await importBundle(depsOver(await openKvsRepository(crashing, "10000", seqGen())), buildSampleBundle(), ACTOR, "BUNDLED");
+  const later = await openKvsRepository(store, "10000", seqGen());
+  expect(imported.created).toBe(true);
+  expect(await later.listAssessments()).toHaveLength(1);
+  expect(await later.listFindings(imported.assessmentId)).toHaveLength(7);
+  expect(await store.get("v1:p:10000:ginitial:log:assessments:2")).toBeUndefined();
+});
+
+// An assessment that is there with a finding missing gets the finding back.
+test("an import of a bundle whose assessment exists writes the findings that are missing", async () => {
+  const inner = new MemoryRepository();
+  const assessmentId = await importedSample(inner);
+  const lost = (await inner.listFindings(assessmentId)).at(0);
+  const observed = observedRepo(inner);
+  const putFindings: { id: string; expectedRevision: number | null }[] = [];
+  // The repository cannot lose a finding, so this one says that it has not got the first.
+  const withoutOne: Repository = {
+    ...observed.repo,
+    getFinding: (id) => (id === lost?.id ? Promise.resolve(undefined) : inner.getFinding(id)),
+    putFinding: (finding, expectedRevision) => {
+      putFindings.push({ id: finding.id, expectedRevision });
+      return Promise.resolve({ ...finding, revision: 1 });
+    },
+  };
+
+  expect(await importBundle(depsOver(withoutOne), buildSampleBundle(), ACTOR, "BUNDLED")).toEqual({ assessmentId, created: false });
+  expect(putFindings).toEqual([{ id: lost?.id, expectedRevision: null }]);
+  expect(observed.writes).toEqual([]);
+});
+
+function requesterCheckOnTarget(assessmentId: string, artifactName: string, revision: unknown): EvidenceRecord {
+  const content = {
+    assessmentId,
+    artifactName,
+    profileCanonical: US_CORE,
+    elementId: REQUESTER,
+    artifactHash: hashJson(revision),
+    specHash: normalizeSnapshot(raw610).hash,
+    constraintHash: constraintHash(R610),
+    proven: runTargetedCheck(revision, R610),
+    evaluator: KNOWN_EVALUATOR,
+    provenance: { origin: "SERVER_CHECK" as const },
+  };
+  return { ...content, id: evidenceIdFor(content), createdAt: NOW, createdBy: ACTOR.accountId };
+}
+
+test("view is read-only and flags stale history", async () => {
+  const repo = new MemoryRepository();
+  const assessmentId = await importedSample(repo);
+  const currentRevision = buildSampleBundle().artifacts.find((artifact) => artifact.name === "order-e")?.revisions.at(-1);
+  const passed = await repo.putEvidence(requesterCheckOnTarget(assessmentId, "order-e", currentRevision));
+
+  const observed = observedRepo(repo);
+  const view = await viewOf(observed.repo, assessmentId);
+  expect(observed.writes).toEqual([]);
+  const stale = stateOf(view, "order-e");
+  expect(liveVerdictsOf([stale])).toEqual([{ artifact: "order-e", verdict: "VERIFIED", reasonCode: "CURRENT_CHECK_PASSED", basis: "SERVER_CHECK" }]);
+  expect(stale.stale).toBe(true);
+  expect(stale.finding.recorded).toMatchObject({ verdict: "REVALIDATE", reasonCode: "ARTIFACT_REVISION_CHANGED" });
+  expect(view.summary).toEqual({ STILL_VALID: 4, NEEDS_ACTION: 2, NEEDS_CONTEXT: 1, EXCLUDED: 0 });
+  expect(view.findings.filter((state) => state.stale).map((state) => state.finding.artifactName)).toEqual(["order-e"]);
+
+  const states = await runAssessment(depsOver(repo), assessmentId, ACTOR);
+  expect(states).toHaveLength(7);
+  expect(states.every((state) => !state.stale)).toBe(true);
+  const reassessed = stateOf(await viewOf(repo, assessmentId), "order-e");
+  expect(reassessed.stale).toBe(false);
+  expect(reassessed.finding.revision).toBe(2);
+  expect(reassessed.finding.history).toHaveLength(2);
+  expect(reassessed.finding.history.at(-1)).toEqual({
+    verdict: "VERIFIED",
+    reasonCode: "CURRENT_CHECK_PASSED",
+    basis: "SERVER_CHECK",
+    evidenceIds: [passed.id],
+    artifactHash: hashJson(currentRevision),
+    targetSpecHash: normalizeSnapshot(raw610).hash,
+    constraintHash: constraintHash(R610),
+    at: NOW,
+    actor: "synthetic-account-1",
+    versions: CURRENT_VERSIONS,
+    from: "REVALIDATE",
+
+    trigger: "REASSESS",
+  });
+});
+
+test("a reassessment leaves a finding whose verdict did not change as it was", async () => {
+  const repo = new MemoryRepository();
+  const assessmentId = await importedSample(repo);
+  const observed = observedRepo(repo);
+  const states = await runAssessment(depsOver(observed.repo), assessmentId, ACTOR);
+  expect(observed.writes).toEqual([]);
+  expect(liveVerdictsOf(states)).toEqual(SAMPLE_VERDICTS);
+  expect(states.map((state) => state.finding.revision)).toEqual([1, 1, 1, 1, 1, 1, 1]);
+});
+
+test("a reassessment of one artifact reads and writes the findings of that artifact only, and keeps the remediation", async () => {
+  const repo = new MemoryRepository();
+  const assessmentId = await importedSample(repo);
+  const before = stateOf(await viewOf(repo, assessmentId), "order-e").finding;
+  const remediation = { state: "PENDING_CREATE" as const, correlationKey: "000000000000", startedAt: NOW, forArtifactHash: before.recorded.artifactHash };
+  await repo.putFinding({ ...before, remediation }, before.revision);
+  const currentRevision = buildSampleBundle().artifacts.find((artifact) => artifact.name === "order-e")?.revisions.at(-1);
+  await repo.putEvidence(requesterCheckOnTarget(assessmentId, "order-e", currentRevision));
+  await repo.putEvidence(requesterCheckOnTarget(assessmentId, "plan-a", medicationRequest({ intent: "plan", requester: PRACTITIONER })));
+
+  const observed = observedRepo(repo);
+  const states = await runAssessment(depsOver(observed.repo), assessmentId, ACTOR, "order-e");
+
+  expect(states.map((state) => state.finding.artifactName)).toEqual(["order-e"]);
+  expect(observed.writes).toEqual(["putFinding"]);
+  expect(states[0]?.finding.remediation).toEqual(remediation);
+  expect(states[0]?.finding.recorded.verdict).toBe("VERIFIED");
+  // plan-a was not asked for, so its stored verdict is still the one of the import.
+  expect(stateOf(await viewOf(repo, assessmentId), "plan-a")).toMatchObject({ stale: true, finding: { revision: 1 } });
+});
+
+test("a reassessment of an assessment that is not there is a NotFoundError, and its view is undefined", async () => {
+  const repo = new MemoryRepository();
+  await expect(runAssessment(depsOver(repo), "a_00000000000000000000000000000000", ACTOR)).rejects.toBeInstanceOf(NotFoundError);
+  expect(await getAssessmentView(depsOver(repo), "a_00000000000000000000000000000000")).toBeUndefined();
+});
+
+test("every change event lands in exactly one group", async () => {
+  const repo = new MemoryRepository();
+  const view = await viewOf(repo, await importedSample(repo));
+  const eventCount = view.assessment.changes.reduce((sum, pair) => sum + pair.changes.length, 0);
+  const grouped = Object.values(view.changeGroups).flat();
+
+  expect(Object.keys(view.changeGroups).sort()).toEqual(["MAPPED_SUPPORTED", "MAPPED_UNRESOLVED", "NOT_EVALUATED", "SUPPORTED_UNMAPPED"]);
+  expect(grouped).toHaveLength(eventCount);
+  expect(eventCount).toBeGreaterThan(0);
+  expect(grouped.map((entry) => hashJson(entry)).sort()).toEqual(
+    view.assessment.changes.flatMap((pair) => pair.changes.map((change) => hashJson({ profileCanonical: pair.profileCanonical, change }))).sort(),
+  );
+});
+
+// The requester is mapped six times in the sample, five times as applicable. The tightening of
+// Case T and the two supported changes of the requester rule are on mapped claims.
+test("the supported changes of the sample are on mapped claims", async () => {
+  const repo = new MemoryRepository();
+  const view = await viewOf(repo, await importedSample(repo));
+  expect(view.changeGroups.MAPPED_SUPPORTED).toEqual([
+    { profileCanonical: US_CORE, change: { type: "INVARIANT_ADDED", key: "us-core-21", elementId: "MedicationRequest", supported: true } },
+    {
+      profileCanonical: US_CORE,
+      change: { type: "CARDINALITY_CHANGED", elementId: REQUESTER, from: { min: 1, max: 1 }, to: { min: 0, max: 1 }, direction: "RELAXED" },
+    },
+    { profileCanonical: US_CORE, change: { type: "CONDITION_CHANGED", elementId: REQUESTER, from: [], to: ["us-core-21"] } },
+    {
+      profileCanonical: SYNTHETIC,
+      change: { type: "CARDINALITY_CHANGED", elementId: DOSAGE, from: { min: 0, max: "*" }, to: { min: 1, max: "*" }, direction: "TIGHTENED" },
+    },
+  ]);
+  expect(view.changeGroups.MAPPED_UNRESOLVED).toEqual([]);
+  expect(view.changeGroups.SUPPORTED_UNMAPPED).toEqual([]);
+});
+
+test("a supported change whose only mapping is unresolved is on a claim that needs context", async () => {
+  const repo = new MemoryRepository();
+  const bundle = {
+    ...requesterBundle("integration-f", medicationRequest({ intent: "order", requester: PRACTITIONER }), checkSeed("integration-f", "SOURCE", US_CORE, REQUESTER)),
+    mappings: [mapping("integration-f", US_CORE, REQUESTER, "UNRESOLVED")],
+  };
+  const { assessmentId } = await importBundle(depsOver(repo), bundle, ACTOR, "CUSTOM");
+  const view = await viewOf(repo, assessmentId);
+  expect(view.changeGroups.MAPPED_SUPPORTED).toEqual([]);
+  expect(view.changeGroups.MAPPED_UNRESOLVED.map((entry) => entry.change.type)).toEqual(["INVARIANT_ADDED", "CARDINALITY_CHANGED", "CONDITION_CHANGED"]);
+});
+
+// The identity of an assessment includes the versions of the rules that decide what a
+// definition means, so a re-import under new rules is a new assessment.
+test("the same bundle under registry 0.9.0 and under the current rules gives two assessments, and only the new one is evaluated", async () => {
+  const repo = new MemoryRepository();
+  const earlierRules = { ...CURRENT_VERSIONS, registry: "0.9.0" };
+  const earlier = await importBundle({ ...depsOver(repo), versions: earlierRules }, buildSampleBundle(), ACTOR, "BUNDLED");
+  const current = await importBundle(depsOver(repo), buildSampleBundle(), ACTOR, "BUNDLED");
+
+  expect(earlier.created).toBe(true);
+  expect(current.created).toBe(true);
+  expect(current.assessmentId).not.toBe(earlier.assessmentId);
+  expect(await repo.listAssessments()).toHaveLength(2);
+  expect(liveVerdictsOf((await viewOf(repo, current.assessmentId)).findings)).toEqual(SAMPLE_VERDICTS);
+  expect(liveVerdictsOf((await viewOf(repo, earlier.assessmentId)).findings)).toEqual(
+    SAMPLE_VERDICTS.map(({ artifact }) => ({ artifact, verdict: "UNKNOWN", reasonCode: "VERSION_INCOMPATIBLE", basis: null })),
+  );
+});
+
+test("the id of an assessment depends on the origin and on the normalization and registry versions, and on no other version", () => {
+  const bundle = buildSampleBundle();
+  const id = assessmentIdFor(bundle, "BUNDLED", CURRENT_VERSIONS);
+  expect(assessmentIdFor(buildSampleBundle(), "BUNDLED", CURRENT_VERSIONS)).toBe(id);
+  expect(assessmentIdFor(bundle, "BUNDLED", { ...CURRENT_VERSIONS, engine: "0.0.9", evaluator: "0.9.0" })).toBe(id);
+  expect(assessmentIdFor(bundle, "CUSTOM", CURRENT_VERSIONS)).not.toBe(id);
+  expect(assessmentIdFor(bundle, "BUNDLED", { ...CURRENT_VERSIONS, registry: "0.9.0" })).not.toBe(id);
+  expect(assessmentIdFor(bundle, "BUNDLED", { ...CURRENT_VERSIONS, normalization: "0.9.0" })).not.toBe(id);
+  expect(assessmentIdFor({ ...bundle, name: "Meridian sample migration 2" }, "BUNDLED", CURRENT_VERSIONS)).not.toBe(id);
+});
+
+// An assessment whose registry version is 0.9.0 was made under other rules
+// than the ones that run now, so none of its findings is evaluated: each is UNKNOWN /
+// VERSION_INCOMPATIBLE with the basis null, before reconcile, and so with no evidence chosen.
+// UNKNOWN is in the group "Needs context", and the message is the version warning.
+test("F48: every finding of an assessment whose registry version is 0.9.0 is UNKNOWN / VERSION_INCOMPATIBLE", async () => {
+  const repo = new MemoryRepository();
+  const { assessmentId } = await importBundle({ ...depsOver(repo), versions: { ...CURRENT_VERSIONS, registry: "0.9.0" } }, buildSampleBundle(), ACTOR, "BUNDLED");
+  const view = await viewOf(repo, assessmentId);
+
+  expect(view.assessment.versions).toEqual({ ...CURRENT_VERSIONS, registry: "0.9.0" });
+  expect(view.findings.map(({ finding, live }) => [finding.artifactName, live.verdict, live.reasonCode, live.basis, live.evidenceIds])).toEqual([
+    ["plan-a", "UNKNOWN", "VERSION_INCOMPATIBLE", null, []],
+    ["order-b", "UNKNOWN", "VERSION_INCOMPATIBLE", null, []],
+    ["plan-c", "UNKNOWN", "VERSION_INCOMPATIBLE", null, []],
+    ["order-d", "UNKNOWN", "VERSION_INCOMPATIBLE", null, []],
+    ["order-e", "UNKNOWN", "VERSION_INCOMPATIBLE", null, []],
+    ["integration-f", "UNKNOWN", "VERSION_INCOMPATIBLE", null, []],
+    ["case-t", "UNKNOWN", "VERSION_INCOMPATIBLE", null, []],
+  ]);
+  expect(new Set(view.findings.map((state) => state.live.explanation))).toEqual(
+    new Set(["This assessment was created with an earlier version of ContextGuard's rules. Re-import it to evaluate."]),
+  );
+  expect(view.summary).toEqual({ STILL_VALID: 0, NEEDS_ACTION: 0, NEEDS_CONTEXT: 7, EXCLUDED: 0 });
+});
+
+// A definition is stored once, under the hash of its content, and each import keeps
+// where its own copy came from.
+test("R12: one StructureDefinition in two bundles with two source URLs is stored once, and each assessment shows its own URL", async () => {
+  const observed = observedRepo(new MemoryRepository());
+  const mirrored = tighteningWith({
+    name: "Synthetic tightening (mirror)",
+    specPairs: [
+      {
+        synthetic: true,
+        source: { structureDefinition: syntheticV1, sourceUrl: "https://mirror.example.org/synthetic-v1.json" },
+        target: { structureDefinition: syntheticV2, sourceUrl: "https://mirror.example.org/synthetic-v2.json" },
+      },
+    ],
+  });
+  const first = await importBundle(depsOver(observed.repo), tighteningBundle, ACTOR, "CUSTOM");
+  const second = await importBundle(depsOver(observed.repo), mirrored, ACTOR, "CUSTOM");
+
+  expect(second.created).toBe(true);
+  expect(second.assessmentId).not.toBe(first.assessmentId);
+  const sourceHash = normalizeSnapshot(syntheticV1).hash;
+  expect((await viewOf(observed.repo, first.assessmentId)).assessment.specPairs.map((pair) => [pair.sourceHash, pair.sourceProvenance.sourceUrl])).toEqual([
+    [sourceHash, "synthetic"],
+  ]);
+  expect((await viewOf(observed.repo, second.assessmentId)).assessment.specPairs.map((pair) => [pair.sourceHash, pair.sourceProvenance.sourceUrl])).toEqual([
+    [sourceHash, "https://mirror.example.org/synthetic-v1.json"],
+  ]);
+  expect(await observed.repo.getSpec(sourceHash)).toEqual(normalizeSnapshot(syntheticV1));
+});
+
+// The limit is a guard against a regression, counted through the fake KVS. It is no claim
+// about speed.
+test("D-11: the view of the sample assessment costs at most 150 reads of KVS, and no write", async () => {
+  const store = fakeKv();
+  const assessmentId = await importedSample(await openKvsRepository(store, "10000", seqGen()));
+
+  const observed = observedKv(store);
+  const view = await viewOf(await openKvsRepository(observed.kv, "10000", seqGen()), assessmentId);
+
+  expect(liveVerdictsOf(view.findings)).toEqual(SAMPLE_VERDICTS);
+  expect(observed.gets.length).toBeLessThanOrEqual(150);
+  expect(observed.sets).toEqual([]);
+});
