@@ -169,6 +169,17 @@ test("pickIssueTypeId reads five pages of issue types", async () => {
   ]);
 });
 
+// Decision of 12 Dec: Task is given where it is found. "After every page" holds
+// for the type that is taken when no Task exists, so pages that were not read cannot fail a call
+// that found its Task.
+test("pickIssueTypeId gives the Task of the first page without reading on, also when types are left after five pages", async () => {
+  const firstPage = [...fiftyIssueTypes(1000).slice(0, 49), { id: "10005", name: "Task", subtask: false }];
+  const jira = jiraAnswering(issueTypesPage(0, 251, firstPage), ...[1, 2, 3, 4].map((page) => issueTypesPage(page * 50, 251, fiftyIssueTypes(1000 + page * 50))));
+
+  expect(await createJiraClient(jira.request).pickIssueTypeId("10000")).toBe("10005");
+  expect(jira.calls).toHaveLength(1);
+});
+
 test("pickIssueTypeId is a JiraError when issue types are left after five pages", async () => {
   const jira = jiraAnswering(...[0, 1, 2, 3, 4].map((page) => issueTypesPage(page * 50, 251, fiftyIssueTypes(1000 + page * 50))));
 

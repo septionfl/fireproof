@@ -174,26 +174,6 @@ function isSameBinding(left: IssueBinding | undefined, right: IssueBinding): boo
   return left?.findingId === right.findingId && left.correlationKey === right.correlationKey && left.artifactHash === right.artifactHash;
 }
 
-type IssueType = z.infer<typeof IssueTypesSchema>["issueTypes"][number];
-
-// Createmeta gives a page of issue types (REST API
-// v3: fifty unless asked otherwise, from startAt). The first request is the plan's, with no query.
-async function issueTypesOf(request: RequestJira, projectId: string): Promise<IssueType[]> {
-  const path = `/rest/api/3/issue/createmeta/${projectId}/issuetypes`;
-  const issueTypes: IssueType[] = [];
-  for (let pageNumber = 1; ; pageNumber += 1) {
-    const response = await request(pageNumber === 1 ? path : `${path}?startAt=${String(issueTypes.length)}`);
-    const page = await readWhenOk(response, IssueTypesSchema, "issue types");
-    issueTypes.push(...page.issueTypes);
-    if (issueTypes.length >= page.total) {
-      return issueTypes;
-    }
-    if (pageNumber === MAX_PAGES) {
-      throw morePagesThanRead(response, "issue types");
-    }
-  }
-}
-
 export function createJiraClient(request: RequestJira): JiraClient {
   return {
     async myPermissions(projectId) {
@@ -203,17 +183,36 @@ export function createJiraClient(request: RequestJira): JiraClient {
       return new Set(PERMISSIONS.filter((permission) => answered.get(permission)?.havePermission === true));
     },
 
-    // The type named Task that is no subtask, of all pages, or else
-    // the first that is no subtask.
+    // The type
+    // named Task that is no subtask is given where it is found. The first type that is no subtask
+    // is taken only after every page was read and none named a Task. createmeta gives a page of
+    // issue types (REST API v3: fifty unless asked otherwise, from startAt), and the first
+    // request is the plan's, with no query.
     async pickIssueTypeId(projectId) {
       assertProjectId(projectId);
-      const ofWorkItems = (await issueTypesOf(request, projectId)).filter((issueType) => !issueType.subtask);
-      const picked = ofWorkItems.find((issueType) => issueType.name === "Task") ?? ofWorkItems.at(0);
-      if (picked === undefined) {
-        // Every page was answered with 200.
-        throw new JiraError(200, "Jira named no issue type that is not a subtask.");
+      const path = `/rest/api/3/issue/createmeta/${projectId}/issuetypes`;
+      let received = 0;
+      let firstOfWorkItems: string | undefined;
+      for (let pageNumber = 1; ; pageNumber += 1) {
+        const response = await request(pageNumber === 1 ? path : `${path}?startAt=${String(received)}`);
+        const page = await readWhenOk(response, IssueTypesSchema, "issue types");
+        const ofWorkItems = page.issueTypes.filter((issueType) => !issueType.subtask);
+        const task = ofWorkItems.find((issueType) => issueType.name === "Task");
+        if (task !== undefined) {
+          return task.id;
+        }
+        firstOfWorkItems ??= ofWorkItems.at(0)?.id;
+        received += page.issueTypes.length;
+        if (received >= page.total) {
+          if (firstOfWorkItems === undefined) {
+            throw new JiraError(response.status, "Jira named no issue type that is not a subtask.");
+          }
+          return firstOfWorkItems;
+        }
+        if (pageNumber === MAX_PAGES) {
+          throw morePagesThanRead(response, "issue types");
+        }
       }
-      return picked.id;
     },
 
     // The property is set in the body of the create (accepted there).
