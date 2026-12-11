@@ -193,8 +193,10 @@ test.each(ROOTS)("%s reaches no file that imports a Node built-in", (root) => {
 
 // The frontend takes the verdict labels, the groups and their labels from the two modules,
 // and the views take the types of the app from types.ts.
-// They are checked here before any file of the frontend or of the views imports them.
-test.each(["src/engine/explain.ts", "src/engine/group.ts", "src/app/types.ts"])("%s reaches no file that imports a Node built-in", (file) => {
+// They are checked here before any file of the frontend or of the views imports them. The views
+// take the label of a work item from remediation-label.ts, which is apart from
+// remediation.ts because that module reaches node:crypto through InputError.
+test.each(["src/engine/explain.ts", "src/engine/group.ts", "src/app/types.ts", "src/app/remediation-label.ts"])("%s reaches no file that imports a Node built-in", (file) => {
   expect(walkFrom(REPOSITORY_ROOT, file).builtinImports).toEqual([]);
 });
 

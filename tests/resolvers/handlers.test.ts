@@ -746,8 +746,9 @@ test.each<{ name: string; error: Error; code: string; message: string; log: Reco
 
 test("a failure of Jira is UPSTREAM, and nothing is read or written", async () => {
   const at = site();
-  const jira: JiraClient = { myPermissions: () => Promise.reject(new JiraError(503, "Jira answered with status 503.")) };
-  const deps = { ...at.as(ADMIN, jira), repoFor: failingRepository(new SyntheticFault("the repository was opened")) };
+  const jira = fakeJira({ permissions: ADMIN });
+  jira.failNext("myPermissions", new JiraError(503, "Jira answered with status 503."));
+  const deps = { ...at.as(ADMIN, jira.client), repoFor: failingRepository(new SyntheticFault("the repository was opened")) };
 
   expect(await HANDLERS.loadSample(deps, request({}))).toEqual(failure("UPSTREAM", COULD_NOT_COMPLETE));
   expect(logged).toEqual([[JSON.stringify({ handler: "loadSample", code: "UPSTREAM", error: "JiraError" })]]);

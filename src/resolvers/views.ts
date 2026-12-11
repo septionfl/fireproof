@@ -1,4 +1,5 @@
 import type { IssueRef, IssueStatus } from "../adapters/jira";
+import { remediationLabel } from "../app/remediation-label";
 import type { ArtifactRevision, AssessmentView, EvidenceRecord, FindingState, HistoryEntry, LiveVerdict, Remediation, SpecLabel } from "../app/types";
 import type { EvidenceOrigin, ReasonCode, Verdict } from "../engine/types";
 
@@ -59,10 +60,6 @@ export type FindingView = {
 // A create that began this long ago is no longer taken to be under way.
 const PENDING_TIMEOUT_MS = 60_000;
 
-function labelOf(correlationKey: string): string {
-  return `cg-${correlationKey}`;
-}
-
 function workItemOf(state: FindingState, jira: JiraLookup): WorkItemView {
   const { remediation } = state.finding;
   if (remediation === undefined) {
@@ -74,7 +71,7 @@ function workItemOf(state: FindingState, jira: JiraLookup): WorkItemView {
     case "UNCERTAIN":
       return "UNCERTAIN";
     case "CREATED": {
-      const issue = jira === undefined || jira === "UNAVAILABLE" ? undefined : jira.get(labelOf(remediation.correlationKey));
+      const issue = jira === undefined || jira === "UNAVAILABLE" ? undefined : jira.get(remediationLabel(remediation.correlationKey));
       return issue === undefined
         ? "UNAVAILABLE"
         : { key: issue.key, status: issue.status, forCurrentRevision: remediation.forArtifactHash === state.live.artifactHash };
@@ -104,11 +101,11 @@ export function recoveryOf(remediation: Remediation | undefined): Recovery | und
     case "PENDING_CREATE":
       return {
         state: "PENDING_CREATE",
-        label: labelOf(remediation.correlationKey),
+        label: remediationLabel(remediation.correlationKey),
         retryNotBefore: new Date(Date.parse(remediation.startedAt) + PENDING_TIMEOUT_MS).toISOString(),
       };
     case "UNCERTAIN":
-      return { state: "UNCERTAIN", label: labelOf(remediation.correlationKey), retryNotBefore: remediation.retryNotBefore };
+      return { state: "UNCERTAIN", label: remediationLabel(remediation.correlationKey), retryNotBefore: remediation.retryNotBefore };
     case "CREATED":
     case undefined:
       return undefined;
