@@ -28,6 +28,8 @@ export function observedRepo(inner: Repository, beforeWrite: (write: RepositoryW
       getFinding: (id) => inner.getFinding(id),
       listFindings: (assessmentId) => inner.listFindings(assessmentId),
       listCheckRuns: (findingId) => inner.listCheckRuns(findingId),
+      assertRoomForAssessment: (id) => inner.assertRoomForAssessment(id),
+      assertRoomForEvidence: (assessmentId, artifactName, ids) => inner.assertRoomForEvidence(assessmentId, artifactName, ids),
       async putSpec(spec) {
         note("putSpec");
         return inner.putSpec(spec);

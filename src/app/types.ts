@@ -16,6 +16,7 @@ import {
   type SpecSnapshot,
   type Verdict,
 } from "../engine/types";
+import { isCanonicalInstant } from "./instant";
 
 // IMP-07: an artifact revision is addressed by the hash of its content and holds nothing else.
 export type ArtifactRevision = { hash: string; resource: unknown };
@@ -165,6 +166,12 @@ export type AssessmentView = {
 // is given to store, so the schemas are here and not in the adapter. The compiler checks each one
 // against its type in one direction only: what the schema gives fits the type. A value of the type
 // that the schema refuses shows up in a round trip (tests/app/repository.contract.ts).
+// A time is stored in the one form that toISOString writes, so that two stored times are
+// the same instant exactly when they are the same text, and a later instant is a greater text.
+// accessedAt of a spec is not among them: it is recorded as a note on where a definition came from,
+// and the sample gives the day of the download.
+const InstantSchema = z.string().refine(isCanonicalInstant);
+
 const CountSchema = z.int().nonnegative();
 const MaxCardSchema = z.union([CountSchema, z.literal("*")]);
 const CardSchema = z.strictObject({ min: CountSchema, max: MaxCardSchema });
@@ -232,11 +239,11 @@ export const EvidenceRecordSchema: z.ZodType<EvidenceRecord> = z.strictObject({
       origin: z.literal("ADMIN_ATTESTED"),
       approvedBy: z.string().optional(),
       executionRef: z.string(),
-      executedAt: z.string(),
+      executedAt: InstantSchema,
     }),
-    z.strictObject({ origin: z.literal("SIMULATED"), executionRef: z.string(), executedAt: z.string() }),
+    z.strictObject({ origin: z.literal("SIMULATED"), executionRef: z.string(), executedAt: InstantSchema }),
   ]),
-  createdAt: z.string(),
+  createdAt: InstantSchema,
   createdBy: z.string(),
 });
 
@@ -275,7 +282,7 @@ export const AssessmentSchema: z.ZodType<Assessment> = z.strictObject({
   id: z.string(),
   name: z.string(),
   origin: z.enum(["BUNDLED", "CUSTOM"]),
-  createdAt: z.string(),
+  createdAt: InstantSchema,
   createdBy: z.string(),
   versions: VersionsSchema,
   specPairs: z.array(
@@ -324,14 +331,14 @@ export const FindingSchema: z.ZodType<Finding> = z.strictObject({
       z.strictObject({
         state: z.literal("PENDING_CREATE"),
         correlationKey: z.string(),
-        startedAt: z.string(),
+        startedAt: InstantSchema,
         forArtifactHash: z.string(),
       }),
       z.strictObject({
         state: z.literal("UNCERTAIN"),
         correlationKey: z.string(),
-        since: z.string(),
-        retryNotBefore: z.string(),
+        since: InstantSchema,
+        retryNotBefore: InstantSchema,
         forArtifactHash: z.string(),
       }),
       z.strictObject({
@@ -339,14 +346,14 @@ export const FindingSchema: z.ZodType<Finding> = z.strictObject({
         correlationKey: z.string(),
         issueId: z.string(),
         issueKey: z.string(),
-        createdAt: z.string(),
+        createdAt: InstantSchema,
         forArtifactHash: z.string(),
       }),
     ])
     .optional(),
   history: z.array(
     RecordedSchema.extend({
-      at: z.string(),
+      at: InstantSchema,
       actor: z.string(),
       versions: VersionsSchema,
       from: z.enum(VERDICTS).optional(),
@@ -358,7 +365,7 @@ export const FindingSchema: z.ZodType<Finding> = z.strictObject({
 
 
 export const CheckRunSchema: z.ZodType<CheckRun> = z.strictObject({
-  at: z.string(),
+  at: InstantSchema,
   actor: z.string(),
   evidenceId: z.string(),
   artifactHash: z.string(),

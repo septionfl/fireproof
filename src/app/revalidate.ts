@@ -10,18 +10,22 @@ import { EVALUATOR_VERSION } from "../engine/versions";
 import { InputError, MAX_REVISION_BYTES, NotFoundError, ownCopyOf, type Actor, type AppDeps } from "./assessment";
 import { CURRENT_VERSIONS, evaluateFinding, isStale, wasMadeUnderTheCurrentRules, withVerdictRecorded } from "./evaluate";
 import { evidenceIdFor } from "./ids";
-import { KEYS, LIMITS, assertBelowLimit, assertFitsInOneValue, assertHistoryFits, type Repository } from "./repository";
+import { KEYS, LIMITS, assertBelowLimit, assertHistoryFits, assertStorable, type Repository } from "./repository";
 import { KNOWN_EVALUATOR } from "./trust";
-import type {
-  ArtifactRevision,
-  Assessment,
-  AssessmentMapping,
-  CheckRun,
-  EvidenceRecord,
-  Finding,
-  FindingState,
-  HistoryEntry,
-  LiveVerdict,
+import {
+  ArtifactRevisionSchema,
+  AssessmentSchema,
+  CheckRunSchema,
+  EvidenceRecordSchema,
+  FindingSchema,
+  type ArtifactRevision,
+  type Assessment,
+  type AssessmentMapping,
+  type CheckRun,
+  type EvidenceRecord,
+  type Finding,
+  type FindingState,
+  type HistoryEntry,
 } from "./types";
 
 type Claim = { finding: Finding; assessment: Assessment; mapping: AssessmentMapping };
@@ -138,22 +142,22 @@ function checkOf(claim: Claim, target: SpecSnapshot, constraint: ElementConstrai
   };
 }
 
-type Outcome = { finding: Finding; live: LiveVerdict; recorded: Finding | undefined };
+type ChangedFinding = { before: Finding; recorded: Finding };
 
-// The findings of the artifact as they are after the check: each with the verdict that is computed
-// from the new revision and the evidence that will be stored, and, where that verdict is not the
-// recorded one, the finding with it recorded, at the revision that the repository will give it.
-// A mapping whose finding is not stored is left out, as it is in the view.
-function outcomesOf(
+// The findings of the artifact whose verdict the check changes: the verdict is computed from the
+// new revision and the evidence that will be stored, and where it is not the recorded one, the
+// finding gets it recorded, at the revision that the repository will give it. A mapping whose
+// finding is not stored is left out, as it is in the view.
+function changedFindingsOf(
   assessment: Assessment,
   findings: (Finding | undefined)[],
   pairs: Map<string, SpecPair>,
   evidence: EvidenceRecord[],
   entry: Pick<HistoryEntry, "at" | "actor" | "versions" | "trigger">,
-): Outcome[] {
-  return assessment.mappings.flatMap((mapping): Outcome[] => {
-    const finding = findings.find((candidate) => candidate?.id === mapping.findingId);
-    if (finding === undefined) {
+): ChangedFinding[] {
+  return assessment.mappings.flatMap((mapping): ChangedFinding[] => {
+    const before = findings.find((candidate) => candidate?.id === mapping.findingId);
+    if (before === undefined) {
       return [];
     }
     const pair = pairs.get(mapping.profileCanonical);
@@ -161,18 +165,21 @@ function outcomesOf(
       throw new NotFoundError(`A specification of assessment ${assessment.id} is not stored.`);
     }
     const live = evaluateFinding({ mapping, source: pair.source, target: pair.target, evidence, versions: assessment.versions });
-    const recorded = isStale(finding.recorded, live) ? { ...withVerdictRecorded(finding, live, entry), revision: finding.revision + 1 } : undefined;
-    return [{ finding, live, recorded }];
+    return isStale(before.recorded, live) ? [{ before, recorded: { ...withVerdictRecorded(before, live, entry), revision: before.revision + 1 } }] : [];
   });
 }
 
 // The order of the writes keeps what is shown consistent: the verdict that
-// is shown is computed from the committed assessment and the stored evidence, so the artifact and
-// the evidence are written before the assessment points at the new revision, and the history comes
-// last. When the write of a finding fails, the view is still right and marks the finding as stale.
+// is shown is computed from the committed assessment and the stored evidence, so the artifact, the
+// run and the evidence are written before the assessment points at the new revision, and the
+// history comes last. When the write of a finding fails, the view is still right and marks the
+// finding as stale.
 // Everything is read and computed before the first write, and every limit that this
 // shows is checked there. That is why the findings are computed here and not by runAssessment
 // after the writes, as the plan has it; what is written is the same.
+// What is returned is read again after the last write. Another request may have
+// written between the reads of this one and its end, and the answer says what is stored, not what
+// this request had planned.
 export async function runCheck(deps: AppDeps, findingId: string, actor: Actor, newRevision?: unknown): Promise<FindingState> {
   const { repo } = deps;
   const copy = newRevision === undefined ? undefined : ownCopyOfRevision(newRevision);
@@ -204,8 +211,13 @@ export async function runCheck(deps: AppDeps, findingId: string, actor: Actor, n
     throw new NotFoundError(`A specification or the artifact revision of finding ${findingId} is not stored.`);
   }
 
-  // A check runs when the target rule is one that the engine evaluates.
+  // A check runs when the target rule is one that the engine evaluates. For
+  // a rule that it does not evaluate, a new revision still becomes the revision of the artifact;
+  // without one there is nothing to do, and the text is the original.
   const constraint = resolveConstraint(target, mapping.elementId);
+  if (constraint.kind !== "ELEMENT" && newRevision === undefined) {
+    throw new InputError("This rule is not supported, so ContextGuard cannot check it.");
+  }
   const checked = constraint.kind === "ELEMENT" ? checkOf(claim, target, constraint, revision, stamp) : undefined;
   // Evidence whose id is stored is used as it is.
   const newEvidence = checked === undefined || storedEvidence.some((record) => record.id === checked.evidence.id) ? undefined : checked.evidence;
@@ -218,8 +230,8 @@ export async function runCheck(deps: AppDeps, findingId: string, actor: Actor, n
     revision: assessment.revision + 1,
   };
   // The check made the history entry, also for a claim of the artifact that was not the one
-  // checked. Only the findings of this artifact were read, so only they have an outcome.
-  const outcomes = outcomesOf(movedAssessment, findings, pairOf, newEvidence === undefined ? storedEvidence : [...storedEvidence, newEvidence], {
+  // checked. Only the findings of this artifact were read, so only they can be among the changed.
+  const changed = changedFindingsOf(movedAssessment, findings, pairOf, newEvidence === undefined ? storedEvidence : [...storedEvidence, newEvidence], {
     at: stamp.at,
     actor: actor.accountId,
     versions: deps.versions ?? CURRENT_VERSIONS,
@@ -227,68 +239,66 @@ export async function runCheck(deps: AppDeps, findingId: string, actor: Actor, n
   });
 
   if (newRevision !== undefined) {
-    assertFitsInOneValue(KEYS.artifact(revision.hash), revision);
+    assertStorable(KEYS.artifact(revision.hash), revision, ArtifactRevisionSchema);
   }
   if (newEvidence !== undefined) {
-    assertBelowLimit(KEYS.evidenceLog(assessment.id, artifactName), storedEvidence.length, LIMITS.maxEvidencePerArtifact);
-    assertFitsInOneValue(KEYS.evidence(newEvidence.id), newEvidence);
+    // the repository knows the slots that the log of this artifact has left.
+    await repo.assertRoomForEvidence(assessment.id, artifactName, [newEvidence.id]);
+    assertStorable(KEYS.evidence(newEvidence.id), newEvidence, EvidenceRecordSchema);
   }
   if (checked !== undefined) {
     assertBelowLimit(KEYS.checkRunLog(findingId), checkRuns.length, LIMITS.maxCheckRunsPerFinding);
-    assertFitsInOneValue(KEYS.checkRunLog(findingId), checked.run);
+    assertStorable(KEYS.checkRunLog(findingId), checked.run, CheckRunSchema);
   }
   if (hashChanged) {
     assertBelowLimit(KEYS.assessment(assessment.id), assessment.revision, LIMITS.maxRevisionsPerRecord);
-    assertFitsInOneValue(KEYS.assessment(assessment.id), movedAssessment);
+    assertStorable(KEYS.assessment(assessment.id), movedAssessment, AssessmentSchema);
   }
-  for (const { finding: before, recorded } of outcomes) {
-    if (recorded !== undefined) {
-      assertHistoryFits(recorded);
-      assertBelowLimit(KEYS.finding(before.id), before.revision, LIMITS.maxRevisionsPerRecord);
-      assertFitsInOneValue(KEYS.finding(before.id), recorded);
-    }
+  for (const { before, recorded } of changed) {
+    assertHistoryFits(recorded);
+    assertBelowLimit(KEYS.finding(before.id), before.revision, LIMITS.maxRevisionsPerRecord);
+    assertStorable(KEYS.finding(before.id), recorded, FindingSchema);
   }
 
   if (newRevision !== undefined) {
     await repo.putArtifact(revision);
   }
-  if (newEvidence !== undefined) {
-    await repo.putEvidence(newEvidence);
-  }
-  // Every execution is recorded, also one whose evidence was stored already.
+  // Every execution is recorded, also one whose evidence was stored already. The
+  // run is written before its evidence. A check that stops between the two leaves a run without
+  // evidence, which changes no verdict; the other order would leave evidence that can make a
+  // finding VERIFIED or CONFLICT with no run to show for it.
   if (checked !== undefined) {
     await repo.appendCheckRun(findingId, checked.run);
+  }
+  if (newEvidence !== undefined) {
+    await repo.putEvidence(newEvidence);
   }
   if (hashChanged) {
     await repo.putAssessment(movedAssessment, assessment.revision);
   }
-  const states = await Promise.all(
-    outcomes.map(async ({ finding: before, live, recorded }): Promise<FindingState> => {
-      return { finding: recorded === undefined ? before : await repo.putFinding(recorded, before.revision), live, stale: false };
-    }),
-  );
-  const state = states.find((candidate) => candidate.finding.id === findingId);
-  if (state === undefined) {
+  await Promise.all(changed.map(({ before, recorded }) => repo.putFinding(recorded, before.revision)));
+
+  const stored = await getFindingState(deps, findingId);
+  if (stored === undefined) {
     throw new NotFoundError(`Finding ${findingId} is not stored.`);
   }
-  return state;
+  return stored.state;
 }
 
 // A work item is closed by a check, and not by its status in Jira, when a run that is later
 // than the work item passed for the artifact revision, the target spec and the target constraint
 // that the finding has now, with this version of the evaluator, and the finding is in the group
-// "Evidence still valid". The two times are compared as instants, so the same instant in two
-// spellings is not later.
+// "Evidence still valid". Both times are stored in the canonical form, where a later instant
+// is a greater text and the same instant is the same text.
 export function closedByCheckAfterWorkItem(state: FindingState, checkRuns: CheckRun[]): boolean {
   const { remediation } = state.finding;
   const { live } = state;
   if (remediation?.state !== "CREATED" || verdictGroup(live.verdict) !== "STILL_VALID") {
     return false;
   }
-  const createdAt = Date.parse(remediation.createdAt);
   return checkRuns.some(
     (run) =>
-      Date.parse(run.at) > createdAt &&
+      run.at > remediation.createdAt &&
       run.result === "ENTAILS" &&
       run.artifactHash === live.artifactHash &&
       run.specHash === live.targetSpecHash &&

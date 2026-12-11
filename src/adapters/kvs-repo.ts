@@ -4,6 +4,8 @@ import {
   ConcurrencyError,
   KEYS,
   LIMITS,
+  LIMIT_REACHED,
+  LimitError,
   RepositoryError,
   UnstorableValueError,
   assertBelowLimit,
@@ -266,6 +268,14 @@ class GenerationRecords implements Omit<Repository, "reset"> {
     return this.readLog(KEYS.checkRunLog(findingId), CheckRunSchema);
   }
 
+  assertRoomForAssessment(id: string): Promise<void> {
+    return this.assertRoomFor(this.assessmentLog(), [id]);
+  }
+
+  assertRoomForEvidence(assessmentId: string, artifactName: string, ids: string[]): Promise<void> {
+    return this.assertRoomFor(this.evidenceLogOf(assessmentId, artifactName), ids);
+  }
+
   private assessmentLog(): IdLog<Assessment> {
     return {
       name: KEYS.assessmentLog,
@@ -354,6 +364,20 @@ class GenerationRecords implements Omit<Repository, "reset"> {
     if (!logged.includes(id)) {
       const holdsTheId = async (slotName: string): Promise<boolean> => (await this.readExisting(slotName, LoggedIdSchema)) === id;
       await this.appendAt(log.name, logged.length + 1, SLOTS_FOR_EACH_RECORD * log.maxRecords, id, holdsTheId);
+    }
+  }
+
+  // what logOnce and appendAt would refuse, asked before anything is written. A record
+  // that the list has needs neither a place nor a slot, and an id that a failed write left in the
+  // log needs a place and no slot. The slots are counted as they are, taken by whatever id.
+  private async assertRoomFor<T>(log: IdLog<T>, ids: string[]): Promise<void> {
+    const slots = await this.readLog(log.name, LoggedIdSchema);
+    const logged = await Promise.all([...new Set(slots)].map(async (id) => ({ id, first: await log.firstOf(id) })));
+    const listed = new Set(logged.filter(({ first }) => first !== undefined && log.belongs(first)).map(({ id }) => id));
+    const created = [...new Set(ids)].filter((id) => !listed.has(id));
+    const slotsNeeded = created.filter((id) => !slots.includes(id)).length;
+    if (listed.size + created.length > log.maxRecords || slots.length + slotsNeeded > SLOTS_FOR_EACH_RECORD * log.maxRecords) {
+      throw new LimitError(log.name, LIMIT_REACHED);
     }
   }
 
@@ -598,6 +622,14 @@ export class KvsRepository implements Repository {
 
   listCheckRuns(findingId: string): Promise<CheckRun[]> {
     return this.records.listCheckRuns(findingId);
+  }
+
+  assertRoomForAssessment(id: string): Promise<void> {
+    return this.records.assertRoomForAssessment(id);
+  }
+
+  assertRoomForEvidence(assessmentId: string, artifactName: string, ids: string[]): Promise<void> {
+    return this.records.assertRoomForEvidence(assessmentId, artifactName, ids);
   }
 
   // An operation that is under way stays with the records of the old generation, and the next one

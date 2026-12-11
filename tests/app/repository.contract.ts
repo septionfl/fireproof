@@ -43,9 +43,9 @@ async function expectLimitReached(attempt: Promise<unknown>): Promise<void> {
 
 const PROVENANCES: EvidenceProvenance[] = [
   { origin: "SERVER_CHECK" },
-  { origin: "ADMIN_ATTESTED", approvedBy: "synthetic-account-2", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03" },
-  { origin: "ADMIN_ATTESTED", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03" },
-  { origin: "SIMULATED", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03" },
+  { origin: "ADMIN_ATTESTED", approvedBy: "synthetic-account-2", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00.000Z" },
+  { origin: "ADMIN_ATTESTED", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00.000Z" },
+  { origin: "SIMULATED", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00.000Z" },
 ];
 
 const OBSERVATIONS: Proven[] = [
@@ -155,6 +155,93 @@ const NOT_STORABLE: { name: string; put: (repo: Repository) => Promise<unknown> 
     name: "a check run with a field that a check run does not have",
     put: (repo) => repo.appendCheckRun("f_1", CHECK_RUN_WITH_A_FIELD_TOO_MANY),
   },
+  // A stored time has the form that toISOString writes: UTC, with exactly three digits of
+  // milliseconds. Each row has one time in another form.
+  {
+    name: "evidence whose createdAt has microseconds",
+    put: (repo) => repo.putEvidence(evidenceRecord("e_1", { createdAt: "2026-12-10T01:00:00.000001Z" })),
+  },
+  {
+    name: "evidence of a run whose time has no milliseconds",
+    put: (repo) =>
+      repo.putEvidence(
+        evidenceRecord("e_1", { provenance: { origin: "SIMULATED", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00Z" } }),
+      ),
+  },
+  {
+    name: "evidence of an attested run whose time has a zone",
+    put: (repo) =>
+      repo.putEvidence(
+        evidenceRecord("e_1", {
+          provenance: { origin: "ADMIN_ATTESTED", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T07:00:00.000+07:00" },
+        }),
+      ),
+  },
+  { name: "an assessment whose createdAt is a date", put: (repo) => repo.putAssessment(assessment("a_1", { createdAt: "2026-12-10" }), null) },
+  {
+    name: "a finding whose history has a time without milliseconds",
+    put: (repo) => repo.putFinding(finding("f_1", { history: [historyEntry("2026-12-10T01:00:00Z")] }), null),
+  },
+  {
+    name: "a finding whose work item was created at a time with microseconds",
+    put: (repo) =>
+      repo.putFinding(
+        finding("f_1", {
+          remediation: {
+            state: "CREATED",
+            correlationKey: "000000000000",
+            issueId: "10001",
+            issueKey: "SYN-1",
+            createdAt: "2026-12-10T01:05:00.000001Z",
+            forArtifactHash: "artifact-1",
+          },
+        }),
+        null,
+      ),
+  },
+  {
+    name: "a finding whose work item is being created since a time on a day that does not exist",
+    put: (repo) =>
+      repo.putFinding(
+        finding("f_1", {
+          remediation: { state: "PENDING_CREATE", correlationKey: "000000000000", startedAt: "2026-02-30T01:05:00.000Z", forArtifactHash: "artifact-1" },
+        }),
+        null,
+      ),
+  },
+  {
+    name: "a finding whose uncertain work item has a time with a zone",
+    put: (repo) =>
+      repo.putFinding(
+        finding("f_1", {
+          remediation: {
+            state: "UNCERTAIN",
+            correlationKey: "000000000000",
+            since: "2026-12-10T08:05:30.000+07:00",
+            retryNotBefore: "2026-12-10T01:06:30.000Z",
+            forArtifactHash: "artifact-1",
+          },
+        }),
+        null,
+      ),
+  },
+  {
+    name: "a finding whose uncertain work item may be tried again at a time without seconds",
+    put: (repo) =>
+      repo.putFinding(
+        finding("f_1", {
+          remediation: {
+            state: "UNCERTAIN",
+            correlationKey: "000000000000",
+            since: "2026-12-10T01:05:30.000Z",
+            retryNotBefore: "2026-12-10T01:06Z",
+            forArtifactHash: "artifact-1",
+          },
+        }),
+        null,
+      ),
+  },
+  { name: "a check run at a time with microseconds", put: (repo) => repo.appendCheckRun("f_1", checkRun("2026-12-10T01:00:00.000001Z")) },
 ];
 
 // An error of a repository names the record or the list that it is about in key, by
@@ -390,7 +477,7 @@ export function repositoryContract(name: string, makeRepository: () => Promise<R
       { field: "specHash", changed: { specHash: "spec-source" } },
       { field: "constraintHash", changed: { constraintHash: "constraint-2" } },
       { field: "evaluator", changed: { evaluator: { name: "contextguard-targeted-check", version: "0.9.0" } } },
-      { field: "provenance", changed: { provenance: { origin: "SIMULATED", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03" } } },
+      { field: "provenance", changed: { provenance: { origin: "SIMULATED", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00.000Z" } } },
       { field: "elementId", changed: { elementId: "MedicationRequest.dosageInstruction" } },
     ])("evidence with a stored id and another $field is refused", async ({ changed }) => {
       const repo = await makeRepository();
@@ -747,12 +834,12 @@ export function repositoryContract(name: string, makeRepository: () => Promise<R
       const returned = await repo.putEvidence(
         evidenceRecord("e_1", {
           proven: { kind: "EXACT", count: -0 },
-          provenance: { origin: "ADMIN_ATTESTED", approvedBy: undefined, executionRef: "sample:partner-run-0042", executedAt: "2025-11-03" },
+          provenance: { origin: "ADMIN_ATTESTED", approvedBy: undefined, executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00.000Z" },
         }),
       );
       const stored = evidenceRecord("e_1", {
         proven: { kind: "EXACT", count: 0 },
-        provenance: { origin: "ADMIN_ATTESTED", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03" },
+        provenance: { origin: "ADMIN_ATTESTED", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00.000Z" },
       });
       expect(returned).toStrictEqual(stored);
       expect(Object.is(returned.proven.kind === "EXACT" ? returned.proven.count : undefined, 0)).toBe(true);
@@ -778,6 +865,59 @@ export function repositoryContract(name: string, makeRepository: () => Promise<R
       expect(rejection).toHaveProperty("key", key);
       expect(rejection).toBeInstanceOf(error);
       expect(rejection).toBeInstanceOf(RepositoryError);
+    });
+
+    // Evidence is the same evidence when everything
+    // that its id is made of is the same. Who approved it is outside the id, like who wrote it,
+    // and stays what the stored record says.
+    test("evidence with a stored id and another approver, or none, gives the first record with its approver", async () => {
+      const repo = await makeRepository();
+      const run = { origin: "ADMIN_ATTESTED" as const, executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00.000Z" };
+      const first = evidenceRecord("e_1", { provenance: { ...run, approvedBy: "synthetic-account-2" }, createdBy: "synthetic-account-2" });
+      const byAnother = evidenceRecord("e_1", { provenance: { ...run, approvedBy: "synthetic-account-1" } });
+      const byNobody = evidenceRecord("e_1", { provenance: run });
+
+      expect(await repo.putEvidence(first)).toEqual(first);
+      expect(await repo.putEvidence(byAnother)).toEqual(first);
+      expect(await repo.putEvidence(byNobody)).toEqual(first);
+      expect(await repo.listEvidence("a_1", "order-d")).toEqual([first]);
+    });
+
+    // what a create would be refused for by the limit of its list can be asked before
+    // anything is written.
+    test("there is room for a tenth assessment and for one that is stored, and none for an eleventh", async () => {
+      const repo = await makeRepository();
+      for (let count = 1; count <= 9; count += 1) {
+        await repo.putAssessment(assessment(`a_${String(count)}`), null);
+      }
+      await expect(repo.assertRoomForAssessment("a_10")).resolves.toBeUndefined();
+      await repo.putAssessment(assessment("a_10"), null);
+      await expect(repo.assertRoomForAssessment("a_10")).resolves.toBeUndefined();
+
+      const rejection = await rejectionOf(repo.assertRoomForAssessment("a_11"));
+      expect(rejection).toBeInstanceOf(LimitError);
+      expect(rejection).toHaveProperty("message", "Limit reached. Reset demo data to continue.");
+      expect(rejection).toHaveProperty("key", "log:assessments");
+      expect(await repo.listAssessments()).toHaveLength(10);
+    });
+
+    test("there is room for the evidence that brings an artifact to 25 records, and none for one more", async () => {
+      const repo = await makeRepository();
+      for (let count = 1; count <= 23; count += 1) {
+        await repo.putEvidence(evidenceRecord(`e_${String(count)}`));
+      }
+      await expect(repo.assertRoomForEvidence("a_1", "order-d", ["e_24", "e_25"])).resolves.toBeUndefined();
+      // An id that is stored needs no room, and an id that is named twice needs it once.
+      await expect(repo.assertRoomForEvidence("a_1", "order-d", ["e_1", "e_24", "e_24", "e_25"])).resolves.toBeUndefined();
+
+      const rejection = await rejectionOf(repo.assertRoomForEvidence("a_1", "order-d", ["e_24", "e_25", "e_26"]));
+      expect(rejection).toBeInstanceOf(LimitError);
+      expect(rejection).toHaveProperty("message", "Limit reached. Reset demo data to continue.");
+      expect(rejection).toHaveProperty("key", "log:evidence:a_1:order-d");
+      // Another artifact has a list of its own, and asking wrote nothing.
+      await expect(repo.assertRoomForEvidence("a_1", "plan-a", ["e_24", "e_25", "e_26"])).resolves.toBeUndefined();
+      expect(await repo.listEvidence("a_1", "order-d")).toHaveLength(23);
+      expect(await repo.listEvidence("a_1", "plan-a")).toEqual([]);
     });
   });
 }

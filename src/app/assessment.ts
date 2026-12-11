@@ -12,21 +12,27 @@ import { SpecValidationError, assertJsonComplexity, normalizeSnapshot } from "..
 import type { ElementConstraint, Proven, SpecSnapshot } from "../engine/types";
 import { CURRENT_VERSIONS, evaluateFinding, isStale, recordedOf, withVerdictRecorded } from "./evaluate";
 import { assessmentIdFor, evidenceIdFor, findingIdFor } from "./ids";
-import { KEYS, LIMITS, LIMIT_REACHED, LimitError, assertBelowLimit, assertFitsInOneValue, type Repository } from "./repository";
+import { canonicalInstantOf } from "./instant";
+import { KEYS, LIMITS, assertStorable, type Repository } from "./repository";
 import { KNOWN_EVALUATOR } from "./trust";
-import type {
-  ArtifactRevision,
-  Assessment,
-  AssessmentMapping,
-  AssessmentView,
-  EvidenceProvenance,
-  EvidenceRecord,
-  Finding,
-  FindingState,
-  LiveVerdict,
-  SpecLabel,
-  SpecProvenance,
-  Versions,
+import {
+  ArtifactRevisionSchema,
+  AssessmentSchema,
+  EvidenceRecordSchema,
+  FindingSchema,
+  SpecSnapshotSchema,
+  type ArtifactRevision,
+  type Assessment,
+  type AssessmentMapping,
+  type AssessmentView,
+  type EvidenceProvenance,
+  type EvidenceRecord,
+  type Finding,
+  type FindingState,
+  type LiveVerdict,
+  type SpecLabel,
+  type SpecProvenance,
+  type Versions,
 } from "./types";
 
 // Versions is for a test that imports as an earlier version of the rules did. The resolver
@@ -96,7 +102,15 @@ const SpecSideSchema = z.strictObject({
 // each, so the bundle takes that many seeds, where the plan has 200.
 const MAX_SEEDS = LIMITS.maxArtifactsPerBundle * LIMITS.maxEvidencePerArtifact;
 
-// Zod 4, strict objects throughout. executedAt is a UTC timestamp that ends in Z.
+// The time of a run is a valid ISO instant, with Z or with a zone, that
+// is no finer than a millisecond. The parsed bundle has it in the canonical form, so the ids that
+// are made of the bundle and what is stored do not depend on how the instant was written.
+const ExecutedAtSchema = z
+  .string()
+  .refine((text) => canonicalInstantOf(text) !== undefined)
+  .transform((text) => canonicalInstantOf(text) ?? text);
+
+// Zod 4, strict objects throughout.
 export const AssessmentBundleSchema: z.ZodType<AssessmentBundle> = z.strictObject({
   name: z.string().regex(/^[A-Za-z0-9 ._()-]{1,80}$/),
   specPairs: z
@@ -127,7 +141,7 @@ export const AssessmentBundleSchema: z.ZodType<AssessmentBundle> = z.strictObjec
           result: z.literal("PASS"),
           evaluator: z.strictObject({ name: z.string().min(1).max(100), version: z.string().min(1).max(40) }),
           executionRef: z.string().regex(/^[A-Za-z0-9._:/#-]{1,200}$/),
-          executedAt: z.iso.datetime(),
+          executedAt: ExecutedAtSchema,
           approved: z.boolean(),
         }),
       ]),
@@ -411,25 +425,25 @@ type ImportPlan = {
   assessment: Assessment;
 };
 
-// The size of every record is known before anything is written. A record that would
-// be refused in the middle of the writes is refused here, under the key that the repository
-// would name.
-function assertEveryRecordFits(plan: ImportPlan): void {
+// Whether a record can be stored, by its schema and by its size, is
+// known before anything is written. A record that would be refused in the middle of the writes
+// is refused here, under the key that the repository would name.
+function assertEveryRecordIsStorable(plan: ImportPlan): void {
   plan.specs.forEach((spec) => {
-    assertFitsInOneValue(KEYS.spec(spec.hash), spec);
+    assertStorable(KEYS.spec(spec.hash), spec, SpecSnapshotSchema);
   });
   plan.artifacts.forEach((artifact) => {
-    assertFitsInOneValue(KEYS.artifact(artifact.hash), artifact);
+    assertStorable(KEYS.artifact(artifact.hash), artifact, ArtifactRevisionSchema);
   });
   plan.evidenceByArtifact.forEach(({ records }) => {
     records.forEach((record) => {
-      assertFitsInOneValue(KEYS.evidence(record.id), record);
+      assertStorable(KEYS.evidence(record.id), record, EvidenceRecordSchema);
     });
   });
   plan.findings.forEach((finding) => {
-    assertFitsInOneValue(KEYS.finding(finding.id), finding);
+    assertStorable(KEYS.finding(finding.id), finding, FindingSchema);
   });
-  assertFitsInOneValue(KEYS.assessment(plan.assessment.id), plan.assessment);
+  assertStorable(KEYS.assessment(plan.assessment.id), plan.assessment, AssessmentSchema);
 }
 
 function uniqueByHash<T extends { hash: string }>(records: T[]): T[] {
@@ -504,7 +518,7 @@ function planImport(input: unknown, origin: "BUNDLED" | "CUSTOM", stamp: ImportS
       revision: 1,
     },
   };
-  assertEveryRecordFits(plan);
+  assertEveryRecordIsStorable(plan);
   return plan;
 }
 
@@ -590,7 +604,7 @@ async function putMissingFindings(repo: Repository, assessment: Assessment, stam
   const { verdicts } = await liveVerdictsOf(repo, assessment, missing);
   const findings = verdicts.map(({ mapping, live }) => initialFindingOf(assessment.id, mapping, live, stamp));
   findings.forEach((finding) => {
-    assertFitsInOneValue(KEYS.finding(finding.id), finding);
+    assertStorable(KEYS.finding(finding.id), finding, FindingSchema);
   });
   await putFindingsInOrder(repo, findings);
 }
@@ -601,10 +615,10 @@ async function putMissingFindings(repo: Repository, assessment: Assessment, stam
 // written in order, and the artifacts beside one another.
 // Evidence whose id is stored is left as it is, so the first approver of a run stays
 // on its record when a second admin repeats the import.
-// Everything is read before the first write, and the limits that the reads show are
-// checked there: ten assessments, and 25 evidence records for an artifact with what is stored
-// already. The repository checks them again at each write, which is what holds when two imports
-// run at the same time.
+// Everything is read before the first write, and the repository is
+// asked there whether the assessment and the evidence of each artifact fit, by the records that
+// are stored and by the slots that their logs have left. The repository checks again at each
+// write, which is what holds when two imports run at the same time.
 export async function importBundle(deps: AppDeps, bundle: unknown, actor: Actor, origin: "BUNDLED" | "CUSTOM"): Promise<{ assessmentId: string; created: boolean }> {
   const { repo } = deps;
   const stamp = { actor, at: deps.now(), versions: deps.versions ?? CURRENT_VERSIONS };
@@ -615,19 +629,22 @@ export async function importBundle(deps: AppDeps, bundle: unknown, actor: Actor,
     await putMissingFindings(repo, committed, stamp);
     return { assessmentId, created: false };
   }
-  const [assessments, storedEvidence, storedFindings] = await Promise.all([
-    repo.listAssessments(),
+  const [storedEvidence, storedFindings] = await Promise.all([
     Promise.all(plan.evidenceByArtifact.map(({ artifactName }) => repo.listEvidence(assessmentId, artifactName))),
     Promise.all(plan.findings.map((finding) => repo.getFinding(finding.id))),
   ]);
-  assertBelowLimit(KEYS.assessmentLog, assessments.length, LIMITS.maxAssessments);
-  const evidenceToWrite = plan.evidenceByArtifact.map(({ artifactName, records }, index) => {
+  // One after another, so that the same limit is reported whenever more than one is reached.
+  await repo.assertRoomForAssessment(assessmentId);
+  for (const { artifactName, records } of plan.evidenceByArtifact) {
+    await repo.assertRoomForEvidence(
+      assessmentId,
+      artifactName,
+      records.map((record) => record.id),
+    );
+  }
+  const evidenceToWrite = plan.evidenceByArtifact.map(({ records }, index) => {
     const storedIds = new Set((storedEvidence[index] ?? []).map((record) => record.id));
-    const newIds = new Set(records.map((record) => record.id).filter((id) => !storedIds.has(id)));
-    if (storedIds.size + newIds.size > LIMITS.maxEvidencePerArtifact) {
-      throw new LimitError(KEYS.evidenceLog(assessmentId, artifactName), LIMIT_REACHED);
-    }
-    return records.filter((record) => newIds.has(record.id));
+    return records.filter((record) => !storedIds.has(record.id));
   });
   const findingsToWrite = plan.findings.filter((_, index) => storedFindings[index] === undefined);
 

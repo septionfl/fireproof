@@ -2,6 +2,8 @@ import type { SpecSnapshot } from "../engine/types";
 import {
   KEYS,
   LIMITS,
+  LIMIT_REACHED,
+  LimitError,
   assertBelowLimit,
   assertHistoryFits,
   assertSameAssessment,
@@ -157,6 +159,24 @@ export class MemoryRepository implements Repository {
 
   listCheckRuns(findingId: string): Promise<CheckRun[]> {
     return asPromise(() => structuredClone(this.checkRuns.get(KEYS.checkRunLog(findingId)) ?? []));
+  }
+
+  assertRoomForAssessment(id: string): Promise<void> {
+    return asPromise(() => {
+      if (!this.assessments.has(KEYS.assessment(id))) {
+        assertBelowLimit(KEYS.assessmentLog, this.assessments.size, LIMITS.maxAssessments);
+      }
+    });
+  }
+
+  assertRoomForEvidence(assessmentId: string, artifactName: string, ids: string[]): Promise<void> {
+    return asPromise(() => {
+      const stored = new Set(this.evidenceOf(assessmentId, artifactName).map((record) => record.id));
+      const created = new Set(ids.filter((id) => !stored.has(id)));
+      if (stored.size + created.size > LIMITS.maxEvidencePerArtifact) {
+        throw new LimitError(KEYS.evidenceLog(assessmentId, artifactName), LIMIT_REACHED);
+      }
+    });
   }
 
   reset(): Promise<void> {

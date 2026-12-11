@@ -755,11 +755,11 @@ test("an optional property that is undefined is in no copy of the record: not in
   await request.putArtifact({ hash: "artifact-1", resource: { resourceType: "MedicationRequest", status: "active", note: undefined } });
   const returned = await request.putEvidence(
     evidenceRecord("e_1", {
-      provenance: { origin: "ADMIN_ATTESTED", approvedBy: undefined, executionRef: "sample:partner-run-0042", executedAt: "2025-11-03" },
+      provenance: { origin: "ADMIN_ATTESTED", approvedBy: undefined, executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00.000Z" },
     }),
   );
   const stored = evidenceRecord("e_1", {
-    provenance: { origin: "ADMIN_ATTESTED", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03" },
+    provenance: { origin: "ADMIN_ATTESTED", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00.000Z" },
   });
   const later = await openRequest(kv);
 
@@ -1121,4 +1121,45 @@ test.each<{ name: string; call: "get" | "set"; key: string; attempt: (kv: KvLike
   expect(rejection).toHaveProperty("cause", OUTAGE);
   expect(rejection).toBeInstanceOf(StorageError);
   expect(rejection).toBeInstanceOf(RepositoryError);
+});
+
+// The storage model gives a log two slots for each record that it may
+// list, and a write that failed keeps its slot. Whether a create fits is therefore a question of
+// the slots too, and it is asked without a write.
+async function storeWithEvidenceSlotsTaken(slots: number): Promise<KvLike> {
+  const kv = fakeKv();
+  for (let slot = 1; slot <= slots; slot += 1) {
+    await kv.set(`${EVIDENCE_LOG}:${String(slot)}`, `e_crashed-${String(slot)}`);
+  }
+  return kv;
+}
+
+test("there is no room for an assessment when every slot of the log is taken, although no assessment is stored", async () => {
+  const observed = observedKv(await storeWithLogSlotsTaken(20));
+  const repo = await openRequest(observed.kv);
+  expect(await repo.listAssessments()).toEqual([]);
+
+  await expectLimitError(repo.assertRoomForAssessment("a_1"), LIMIT_REACHED);
+  await expect(repo.assertRoomForAssessment("a_1")).rejects.toHaveProperty("key", "log:assessments");
+  expect(observed.sets).toEqual([]);
+});
+
+test("an assessment whose id a failed write left in the log needs no slot, and one slot that is free is room for a new id", async () => {
+  const full = await openRequest(await storeWithLogSlotsTaken(20));
+  await expect(full.assertRoomForAssessment("a_crashed-7")).resolves.toBeUndefined();
+
+  const oneFree = await openRequest(await storeWithLogSlotsTaken(19));
+  await expect(oneFree.assertRoomForAssessment("a_1")).resolves.toBeUndefined();
+});
+
+test("there is room for as much evidence as the log has slots left, also when the records are far from their limit", async () => {
+  const observed = observedKv(await storeWithEvidenceSlotsTaken(49));
+  const repo = await openRequest(observed.kv);
+  expect(await repo.listEvidence("a_1", "order-d")).toEqual([]);
+
+  await expect(repo.assertRoomForEvidence("a_1", "order-d", ["e_1"])).resolves.toBeUndefined();
+  await expect(repo.assertRoomForEvidence("a_1", "order-d", ["e_1", "e_crashed-3"])).resolves.toBeUndefined();
+  await expectLimitError(repo.assertRoomForEvidence("a_1", "order-d", ["e_1", "e_2"]), LIMIT_REACHED);
+  await expect(repo.assertRoomForEvidence("a_1", "order-d", ["e_1", "e_2"])).rejects.toHaveProperty("key", "log:evidence:a_1:order-d");
+  expect(observed.sets).toEqual([]);
 });

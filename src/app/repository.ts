@@ -87,8 +87,9 @@ export interface Repository {
   getArtifact(hash: string): Promise<ArtifactRevision | undefined>;
   putArtifact(artifact: ArtifactRevision): Promise<void>;
 
-  // IMP-07: a put with an id that is stored gives the stored record, and fails with an
-  // ImmutableRecordError only when a field other than createdAt and createdBy differs.
+  // IMP-07: a put with an id that is stored gives the stored record, with what it
+  // says of who wrote and who approved it. It fails with an ImmutableRecordError only when
+  // something that the id is made of differs.
   putEvidence(record: EvidenceRecord): Promise<EvidenceRecord>;
   // In the order of the puts.
   listEvidence(assessmentId: string, artifactName: string): Promise<EvidenceRecord[]>;
@@ -106,6 +107,13 @@ export interface Repository {
   // Every run is kept, also one that equals an earlier run.
   appendCheckRun(findingId: string, run: CheckRun): Promise<void>;
   listCheckRuns(findingId: string): Promise<CheckRun[]>;
+
+  // the LimitError that a create of this assessment, or of evidence with these ids for
+  // this artifact, would end in is thrown here, and nothing is written. An id that has its record
+  // needs no room. The KVS repository counts the slots of its log too: a write that failed
+  // keeps its slot, so a log can be full while its list is not.
+  assertRoomForAssessment(id: string): Promise<void>;
+  assertRoomForEvidence(assessmentId: string, artifactName: string, ids: string[]): Promise<void>;
 
   // Nothing that was stored is visible afterwards. The KVS repository deletes nothing: it turns to
   // a new generation.
@@ -143,6 +151,13 @@ export function assertFitsInOneValue(key: string, value: unknown): void {
   }
 }
 
+// what a put would refuse this record for, by the schema that reads it back or by its
+// size, is refused here, so that the import and the check can ask for every record before their
+// first write. A time that is not in the canonical form is one such reason.
+export function assertStorable<T>(key: string, record: T, schema: z.ZodType<T>): void {
+  assertFitsInOneValue(key, storedFormOf(key, record, schema));
+}
+
 export function assertHistoryFits(finding: Finding): void {
   if (finding.history.length > LIMITS.maxHistory) {
     throw new LimitError(KEYS.finding(finding.id), LIMIT_REACHED);
@@ -156,14 +171,25 @@ export function assertSameContent(key: string, stored: unknown, put: unknown): v
   }
 }
 
-// IMP-07: the stored record is the answer to a put of the same evidence at another time or by
-// another actor. canonicalJson leaves out a property that is undefined.
+// IMP-07: what makes a piece of evidence the one it is. The id of evidence is the
+// hash of this (ids.ts), and the fields are named one by one so that a whole record can be given.
+// When and by whom a record was written is outside it, and so is who approved an attested run:
+// those are facts about an import, not about the run. executionRef and executedAt say which run
+// it was, so they are inside.
+export function evidenceIdentityOf(evidence: Omit<EvidenceRecord, "id" | "createdAt" | "createdBy">): unknown {
+  const { assessmentId, artifactName, profileCanonical, elementId, artifactHash, specHash, constraintHash, proven, evaluator, provenance } = evidence;
+  const run =
+    provenance.origin === "ADMIN_ATTESTED"
+      ? { origin: provenance.origin, executionRef: provenance.executionRef, executedAt: provenance.executedAt }
+      : provenance;
+  return { assessmentId, artifactName, profileCanonical, elementId, artifactHash, specHash, constraintHash, proven, evaluator, provenance: run };
+}
+
+// The stored record is the answer to a put of the same evidence at another time, by another actor
+// or with another approver, also when the put meets the record in the middle of its own write.
+// What differs outside the identity stays as it is stored.
 export function firstWriteOf(stored: EvidenceRecord, put: EvidenceRecord): EvidenceRecord {
-  assertSameContent(
-    KEYS.evidence(put.id),
-    { ...stored, createdAt: undefined, createdBy: undefined },
-    { ...put, createdAt: undefined, createdBy: undefined },
-  );
+  assertSameContent(KEYS.evidence(put.id), evidenceIdentityOf(stored), evidenceIdentityOf(put));
   return stored;
 }
 

@@ -1,9 +1,11 @@
 import { expect, test } from "vitest";
 
+import type { KvLike } from "../../src/adapters/kv-types";
+import { openKvsRepository } from "../../src/adapters/kvs-repo";
 import { InputError, NotFoundError, getAssessmentView, importBundle, runAssessment, type Actor, type AppDeps } from "../../src/app/assessment";
 import { CURRENT_VERSIONS } from "../../src/app/evaluate";
 import { MemoryRepository } from "../../src/app/memory-repo";
-import { LimitError, type Repository } from "../../src/app/repository";
+import { LimitError, UnstorableValueError, type Repository } from "../../src/app/repository";
 import { closedByCheckAfterWorkItem, getFindingState, runCheck } from "../../src/app/revalidate";
 import { KNOWN_EVALUATOR } from "../../src/app/trust";
 import type { CheckRun, Finding, FindingState, LiveVerdict, Remediation } from "../../src/app/types";
@@ -18,6 +20,9 @@ import syntheticV2 from "../../src/sample/specs/synthetic/synthetic-v2.json";
 import raw610 from "../../src/sample/specs/us-core/StructureDefinition-us-core-medicationrequest-6.1.0.json";
 import { checkRun, evidenceRecord, finding, historyEntry, recorded } from "../helpers/app-records";
 import { DOSAGE, PRACTITIONER, REQUESTER, SYNTHETIC, US_CORE, checkSeed, mapping, medicationRequest, syntheticPair, usCorePair } from "../helpers/bundles";
+import { fakeKv } from "../helpers/fake-kv";
+import { seqGen } from "../helpers/generation-ids";
+import { kvWithSetHook, observedKv } from "../helpers/observed-kv";
 import { failingOnce, observedRepo } from "../helpers/observed-repo";
 import { D2 } from "../helpers/sample-constraints";
 
@@ -310,8 +315,8 @@ test("crash after the assessment update keeps the view consistent", async () => 
 
   await expect(runCheck({ repo: crashing.repo, now: deps.now }, findingOf("case-t"), ACTOR, CASE_T.artifactFixed)).rejects.toThrow("synthetic crash");
 
-  // The order of the writes, with the check run beside its evidence.
-  expect(crashing.writes).toEqual(["putArtifact", "putEvidence", "appendCheckRun", "putAssessment", "putFinding"]);
+  // The order of the writes, with the check run ahead of its evidence.
+  expect(crashing.writes).toEqual(["putArtifact", "appendCheckRun", "putEvidence", "putAssessment", "putFinding"]);
   const stale = (await getAssessmentView(deps, assessmentId))?.findings.find((state) => state.finding.artifactName === "case-t");
   expect(stale?.live).toMatchObject({ verdict: "VERIFIED", reasonCode: "CURRENT_CHECK_PASSED", artifactHash: hashJson(CASE_T.artifactFixed) });
   expect(stale?.stale).toBe(true);
@@ -372,22 +377,29 @@ test("a new revision moves every mapping of the artifact, and the claim that was
   expect(view?.findings.map((state) => state.stale)).toEqual([false, false]);
 });
 
-// A check runs when the target rule is one that the engine evaluates.
-// MedicationRequest.intent is in the synthetic profile and not in the registry.
-test("a claim whose rule is not supported gets no check: no evidence, no check run, nothing written", async () => {
-  const bundle = {
+// MedicationRequest.intent is in the synthetic profile and not in the registry, so the rule of this
+// claim is one that the engine does not evaluate.
+function unsupportedClaim(): Record<string, unknown> {
+  return {
     name: "Synthetic unsupported claim",
     specPairs: [syntheticPair()],
     artifacts: [{ name: "x", revisions: [medicationRequest({ intent: "order" })] }],
     evidence: [],
     mappings: [mapping("x", SYNTHETIC, "MedicationRequest.intent")],
   };
-  const { repo, deps, assessmentId, findingOf } = await importedBundle(bundle, "CUSTOM");
+}
+
+// A check runs when the target rule is one that the engine evaluates.
+// the reviewer's decision on the review: without a new revision there is nothing that such
+// a check could do, so it is refused with this text, and nothing is written.
+test("a check without a new revision on a claim whose rule is not supported is refused, and writes nothing", async () => {
+  const { repo, deps, assessmentId, findingOf } = await importedBundle(unsupportedClaim(), "CUSTOM");
   const observed = observedRepo(repo);
 
-  const state = await runCheck({ repo: observed.repo, now: deps.now }, findingOf("x"), ACTOR);
+  const rejection = await rejectionOf(runCheck({ repo: observed.repo, now: deps.now }, findingOf("x"), ACTOR));
 
-  expect(verdictOf(state)).toEqual({ verdict: "UNKNOWN", reasonCode: "UNSUPPORTED_RULE", basis: null });
+  expect(rejection).toBeInstanceOf(InputError);
+  expect(rejection).toHaveProperty("message", "This rule is not supported, so ContextGuard cannot check it.");
   expect(observed.writes).toEqual([]);
   expect(await repo.listEvidence(assessmentId, "x")).toEqual([]);
   expect(await repo.listCheckRuns(findingOf("x"))).toEqual([]);
@@ -587,13 +599,6 @@ test.each<{ name: string; state: FindingState; runs: CheckRun[]; closed: boolean
   expect(closedByCheckAfterWorkItem(state, runs)).toBe(closed);
 });
 
-// The two times are instants: the same instant written with and without milliseconds is not later.
-test("closedByCheckAfterWorkItem compares instants, not the spelling of the timestamps", () => {
-  const created = { ...CREATED, createdAt: "2026-12-10T05:00:01.000Z" };
-  expect(closedByCheckAfterWorkItem(stateWith(created), [{ ...CLOSING_RUN, at: "2026-12-10T05:00:01Z" }])).toBe(false);
-  expect(closedByCheckAfterWorkItem(stateWith(created), [{ ...CLOSING_RUN, at: "2026-12-10T05:00:02Z" }])).toBe(true);
-});
-
 // F49. The values come from these sources:
 // - fixed gives VERIFIED and missing gives CONFLICT; the third run has the evidence id of
 //   the first and adds no evidence; there are three check runs; closedByCheckAfterWorkItem is true.
@@ -653,4 +658,181 @@ test("F49: fixed, missing, work item, fixed again: the third run uses the eviden
   expect(third.finding.remediation).toEqual(workItem);
   expect(third.finding.history.map((entry) => entry.verdict)).toEqual(["REVALIDATE", "VERIFIED", "CONFLICT", "VERIFIED"]);
   expect(closedByCheckAfterWorkItem(third, runs)).toBe(true);
+});
+
+type ImportedOverKvs = { store: KvLike; now: () => string; assessmentId: string; findingOf: (artifactName: string) => string };
+
+function openRequest(kv: KvLike): Promise<Repository> {
+  return openKvsRepository(kv, "10000", seqGen());
+}
+
+// The sample over the fake KVS. Every call of the app gets a request of its own, as in the resolver.
+async function importedSampleOverKvs(): Promise<ImportedOverKvs> {
+  const store = fakeKv();
+  const now = tickingClock();
+  const { assessmentId } = await importBundle({ repo: await openRequest(store), now }, buildSampleBundle(), ACTOR, "BUNDLED");
+  const mappings = (await (await openRequest(store)).getAssessment(assessmentId))?.mappings ?? [];
+  const findingOf = (artifactName: string): string => {
+    const found = mappings.find((candidate) => candidate.artifactName === artifactName);
+    if (found === undefined) {
+      throw new Error(`there is no mapping for ${artifactName}`);
+    }
+    return found.findingId;
+  };
+  return { store, now, assessmentId, findingOf };
+}
+
+function failingAt(store: KvLike, key: RegExp): KvLike {
+  return kvWithSetHook(store, (written) => (key.test(written) ? Promise.reject(new Error("synthetic crash")) : Promise.resolve()));
+}
+
+// Request A repeats a check, so it has nothing to write
+// but its run. Before that write, request B checks the fixed revision and finishes: the mapping
+// points at another revision, the verdict is another one and the finding has another revision.
+// What A answers is what is stored when A ends, and a third request reads the same.
+test("the answer of a check is the state that is stored when the check ends, also when another request changed the finding meanwhile", async () => {
+  const { store, now, findingOf } = await importedSampleOverKvs();
+  const caseT = findingOf("case-t");
+  await runCheck({ repo: await openRequest(store), now }, caseT, ACTOR);
+
+  let otherRequestRan = false;
+  const whileTheCheckWaits = kvWithSetHook(store, async () => {
+    if (!otherRequestRan) {
+      otherRequestRan = true;
+      await runCheck({ repo: await openRequest(store), now }, caseT, SECOND_ACTOR, CASE_T.artifactFixed);
+    }
+  });
+  const answer = await runCheck({ repo: await openRequest(whileTheCheckWaits), now }, caseT, ACTOR);
+
+  const stored = (await getFindingState({ repo: await openRequest(store), now }, caseT))?.state;
+  expect([stored?.live.artifactHash, stored?.live.verdict, stored?.finding.revision]).toEqual([hashJson(CASE_T.artifactFixed), "VERIFIED", 3]);
+  expect([answer.live.artifactHash, answer.live.verdict, answer.finding.revision]).toEqual([hashJson(CASE_T.artifactFixed), "VERIFIED", 3]);
+  expect(answer).toEqual(stored);
+  // Both executions are recorded, and the run of A says what A checked.
+  expect((await (await openRequest(store)).listCheckRuns(caseT)).map((run) => [run.actor, run.result])).toEqual([
+    ["synthetic-account-1", "DISJOINT"],
+    ["synthetic-account-2", "ENTAILS"],
+    ["synthetic-account-1", "DISJOINT"],
+  ]);
+});
+
+// The run is written before its evidence. A check that
+// stops between the two leaves a run without evidence, and that cannot make a finding VERIFIED.
+// order-e needs a check on its current revision, and that check would pass.
+test.each([
+  { name: "the write of the evidence fails after the run is stored", failing: /:evidence:e_[0-9a-f]{32}$/, runs: 1 },
+  { name: "the write of the run fails", failing: /:checkruns:f_[0-9a-f]{32}:1$/, runs: 0 },
+])("when $name, the finding is not VERIFIED without a check run, also after a reassessment", async ({ failing, runs }) => {
+  const { store, now, assessmentId, findingOf } = await importedSampleOverKvs();
+  const orderE = findingOf("order-e");
+
+  const failed = runCheck({ repo: await openRequest(failingAt(store, failing)), now }, orderE, ACTOR);
+  await expect(failed).rejects.toHaveProperty("cause.message", "synthetic crash");
+
+  const later = await openRequest(store);
+  expect(await later.listCheckRuns(orderE)).toHaveLength(runs);
+  expect(await later.listEvidence(assessmentId, "order-e")).toHaveLength(1);
+  expect((await getFindingState({ repo: later, now }, orderE))?.state.live).toMatchObject({ verdict: "REVALIDATE", reasonCode: "ARTIFACT_REVISION_CHANGED" });
+  const reassessed = (await runAssessment({ repo: later, now }, assessmentId, ACTOR, "order-e")).at(0);
+  expect(reassessed?.live.verdict).toBe("REVALIDATE");
+  expect(reassessed?.finding.recorded.verdict).toBe("REVALIDATE");
+});
+
+// The evidence log of an artifact has 50 slots for 25
+// records. The import took one, and each check whose evidence could not be written keeps
+// one more: after 49 of them the log has one record and no slot.
+test("a check is refused before its first write when every slot of the evidence log is taken by checks that failed", async () => {
+  const { store, now, assessmentId, findingOf } = await importedSampleOverKvs();
+  const caseT = findingOf("case-t");
+  const failingAtTheEvidence = failingAt(store, /:evidence:e_[0-9a-f]{32}$/);
+  const revisionOf = (attempt: number): Record<string, unknown> =>
+    medicationRequest({ intent: "order", dosageInstruction: [{ text: `Synthetic: attempt ${String(attempt)}` }] });
+  for (let attempt = 1; attempt <= 49; attempt += 1) {
+    const failed = runCheck({ repo: await openRequest(failingAtTheEvidence), now }, caseT, ACTOR, revisionOf(attempt));
+    await expect(failed).rejects.toHaveProperty("cause.message", "synthetic crash");
+  }
+  expect(await (await openRequest(store)).listEvidence(assessmentId, "case-t")).toHaveLength(1);
+
+  const observed = observedKv(store);
+  const rejection = await rejectionOf(runCheck({ repo: await openRequest(observed.kv), now }, caseT, ACTOR, revisionOf(50)));
+
+  expect(rejection).toBeInstanceOf(LimitError);
+  expect(rejection).toHaveProperty("message", "Limit reached. Reset demo data to continue.");
+  expect(rejection).toHaveProperty("key", `log:evidence:${assessmentId}:case-t`);
+  expect(observed.sets).toHaveLength(0);
+});
+
+// One instant, written in 25 ways: with and without a
+// fraction of a second, in UTC and in five other zones.
+const ONE_INSTANT_IN_25_SPELLINGS = [
+  ...[
+    ["2025-11-03T00:00:00", "Z"],
+    ["2025-11-03T00:00:00", "+00:00"],
+    ["2025-11-03T00:00:00", "-00:00"],
+    ["2025-11-03T07:00:00", "+07:00"],
+    ["2025-11-02T19:00:00", "-05:00"],
+    ["2025-11-03T05:30:00", "+05:30"],
+  ].flatMap(([time, zone]) => ["", ".0", ".00", ".000"].map((fraction) => `${time}${fraction}${zone}`)),
+  "2025-11-03T12:00:00+12:00",
+];
+
+test("25 seeds that give one run with its time in 25 spellings are one evidence record, and a check can follow", async () => {
+  expect(new Set(ONE_INSTANT_IN_25_SPELLINGS).size).toBe(25);
+  const bundle = {
+    name: "Synthetic one run in 25 spellings",
+    specPairs: [syntheticPair()],
+    artifacts: [{ name: "y", revisions: [medicationRequest({ intent: "order" })] }],
+    evidence: ONE_INSTANT_IN_25_SPELLINGS.map((executedAt) => ({
+      kind: "IMPORT",
+      artifactName: "y",
+      revision: 0,
+      profileCanonical: SYNTHETIC,
+      elementId: DOSAGE,
+      result: "PASS",
+      evaluator: { name: "partner-test-harness", version: "2.3" },
+      executionRef: "sample:partner-run-0042",
+      executedAt,
+      approved: true,
+    })),
+    mappings: [mapping("y", SYNTHETIC, DOSAGE)],
+  };
+  const { repo, deps, assessmentId, findingOf } = await importedBundle(bundle, "CUSTOM");
+
+  expect((await repo.listEvidence(assessmentId, "y")).map((record) => record.provenance)).toEqual([
+    { origin: "ADMIN_ATTESTED", approvedBy: "synthetic-account-1", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00.000Z" },
+  ]);
+  const state = await runCheck(deps, findingOf("y"), ACTOR);
+  expect(verdictOf(state)).toEqual({ verdict: "CONFLICT", reasonCode: "CURRENT_CHECK_FAILED", basis: "SERVER_CHECK" });
+  expect(await repo.listEvidence(assessmentId, "y")).toHaveLength(2);
+});
+
+// A time that is finer than a millisecond is no
+// stored time, so a check whose clock gives one is refused before anything is stored. With that,
+// the two times that closedByCheckAfterWorkItem compares are always in the canonical form, where
+// a later instant is a greater text and the same instant is the same text.
+test("a check whose clock is finer than a millisecond is refused before anything is stored", async () => {
+  const { repo, findingOf } = await importedSample();
+  const observed = observedRepo(repo);
+  const rejection = await rejectionOf(runCheck({ repo: observed.repo, now: () => "2026-12-10T05:00:01.000001Z" }, findingOf("case-t"), ACTOR, CASE_T.artifactFixed));
+  expect(rejection).toBeInstanceOf(UnstorableValueError);
+  expect(observed.writes).toEqual([]);
+  expect(await repo.listCheckRuns(findingOf("case-t"))).toEqual([]);
+});
+
+// Review, the original addition to appendix C5, point 2. Without a new revision
+// such a check has nothing to do, and says so. With a new revision the artifact moves, and no
+// check runs: no evidence, and no check run.
+test("a new revision for a claim whose rule is not supported moves the artifact, and gives no evidence and no check run", async () => {
+  const { repo, deps, assessmentId, findingOf } = await importedBundle(unsupportedClaim(), "CUSTOM");
+  const revision = medicationRequest({ intent: "plan" });
+  const observed = observedRepo(repo);
+
+  const state = await runCheck({ repo: observed.repo, now: deps.now }, findingOf("x"), ACTOR, revision);
+
+  expect(verdictOf(state)).toEqual({ verdict: "UNKNOWN", reasonCode: "UNSUPPORTED_RULE", basis: null });
+  expect(state.live.artifactHash).toBe(hashJson(revision));
+  expect(state.finding.recorded.artifactHash).toBe(hashJson(revision));
+  expect(observed.writes).toEqual(["putArtifact", "putAssessment", "putFinding"]);
+  expect(await repo.listEvidence(assessmentId, "x")).toEqual([]);
+  expect(await repo.listCheckRuns(findingOf("x"))).toEqual([]);
 });

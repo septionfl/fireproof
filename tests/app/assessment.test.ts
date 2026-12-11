@@ -15,7 +15,7 @@ import {
 import { CURRENT_VERSIONS } from "../../src/app/evaluate";
 import { assessmentIdFor, evidenceIdFor } from "../../src/app/ids";
 import { MemoryRepository } from "../../src/app/memory-repo";
-import { LimitError, type Repository } from "../../src/app/repository";
+import { LimitError, UnstorableValueError, type Repository } from "../../src/app/repository";
 import { KNOWN_EVALUATOR } from "../../src/app/trust";
 import type { AssessmentView, EvidenceRecord, FindingState } from "../../src/app/types";
 import { hashJson } from "../../src/engine/canonical";
@@ -244,7 +244,7 @@ test("the evidence of the sample's IMPORT seed is simulated and says what the so
   expect(attested).toMatchObject({
     proven: { kind: "INTERVAL", min: 0, max: "*" },
     evaluator: { name: "partner-test-harness", version: "2.3" },
-    provenance: { origin: "SIMULATED", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00Z" },
+    provenance: { origin: "SIMULATED", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00.000Z" },
     specHash: normalizeSnapshot(syntheticV1).hash,
     artifactHash: hashJson(CASE_T.artifactMissing),
   });
@@ -280,7 +280,7 @@ test("same bundle as CUSTOM and BUNDLED stays separate", async () => {
   expect((await viewOf(repo, custom.assessmentId)).specs.map((spec) => spec.label)).toEqual(["CUSTOM", "CUSTOM"]);
   expect((await repo.listEvidence(bundled.assessmentId, "case-t")).map((record) => record.provenance.origin)).toEqual(["SIMULATED"]);
   expect((await repo.listEvidence(custom.assessmentId, "case-t")).map((record) => record.provenance)).toEqual([
-    { origin: "ADMIN_ATTESTED", approvedBy: "synthetic-account-1", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00Z" },
+    { origin: "ADMIN_ATTESTED", approvedBy: "synthetic-account-1", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00.000Z" },
   ]);
   // An attested run that an admin approved is trusted by policy, so the verdict is the same and
   // its basis is not.
@@ -359,7 +359,17 @@ const INVALID_BUNDLES: { name: string; bundle: unknown; message?: RegExp }[] = [
   { name: "two mappings of one artifact to one element", bundle: tighteningWith({ mappings: [mapping("x", SYNTHETIC, DOSAGE), mapping("x", SYNTHETIC, DOSAGE)] }) },
   { name: "an attested run without an execution reference", bundle: tighteningWith({ evidence: [importSeed("y", SYNTHETIC, DOSAGE, { executionRef: undefined })] }) },
   { name: "an attested run whose time is a date only", bundle: tighteningWith({ evidence: [importSeed("y", SYNTHETIC, DOSAGE, { executedAt: "2025-11-03" })] }) },
-  { name: "an attested run whose time has an offset", bundle: tighteningWith({ evidence: [importSeed("y", SYNTHETIC, DOSAGE, { executedAt: "2025-11-03T07:00:00+07:00" })] }) },
+  // An instant may have a zone and up to three digits of a second, and nothing finer.
+  {
+    name: "an attested run whose time is finer than a millisecond",
+    bundle: tighteningWith({ evidence: [importSeed("y", SYNTHETIC, DOSAGE, { executedAt: "2025-11-03T00:00:00.0001Z" })] }),
+    message: /^The bundle is not valid at evidence\.0\.executedAt\.$/,
+  },
+  { name: "an attested run whose time has no zone", bundle: tighteningWith({ evidence: [importSeed("y", SYNTHETIC, DOSAGE, { executedAt: "2025-11-03T00:00:00" })] }) },
+  {
+    name: "an attested run on a day that does not exist",
+    bundle: tighteningWith({ evidence: [importSeed("y", SYNTHETIC, DOSAGE, { executedAt: "2025-02-30T00:00:00Z" })] }),
+  },
   { name: "an attested run that did not pass", bundle: tighteningWith({ evidence: [importSeed("y", SYNTHETIC, DOSAGE, { result: "FAIL" })] }) },
   {
     name: "an attested run against a conditional source rule",
@@ -473,7 +483,7 @@ test("unapproved custom import is untrusted", async () => {
   const { assessmentId } = await importBundle(depsOver(repo), bundle, ACTOR, "CUSTOM");
 
   expect((await repo.listEvidence(assessmentId, "y")).map((record) => record.provenance)).toEqual([
-    { origin: "ADMIN_ATTESTED", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00Z" },
+    { origin: "ADMIN_ATTESTED", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00.000Z" },
   ]);
   expect(liveVerdictsOf((await viewOf(repo, assessmentId)).findings)).toEqual([
     { artifact: "y", verdict: "UNKNOWN", reasonCode: "PROVENANCE_UNTRUSTED", basis: null },
@@ -1034,6 +1044,94 @@ test("the id of evidence does not depend on who approved it", () => {
   expect(evidenceIdFor({ ...attested, provenance: { ...run, executionRef: "sample:partner-run-0043" } })).not.toBe(id);
   expect(evidenceIdFor({ ...attested, provenance: { ...run, executedAt: "2025-11-04T00:00:00Z" } })).not.toBe(id);
   expect(evidenceIdFor({ ...attested, provenance: { origin: "SIMULATED", executionRef: run.executionRef, executedAt: run.executedAt } })).not.toBe(id);
+});
+
+// The time of a run is an instant, and the bundle may write
+// it with a zone or with fewer digits. What is stored, and what the ids are made of, is the
+// canonical form of that instant.
+test("the time of an attested run is stored in its canonical form, also when the bundle gives it with a zone", async () => {
+  const repo = new MemoryRepository();
+  const bundle = { ...attestedBundle(1), evidence: [importSeed("y", SYNTHETIC, DOSAGE, { executedAt: "2025-11-03T07:00:00+07:00" })] };
+  const { assessmentId } = await importBundle(depsOver(repo), bundle, ACTOR, "CUSTOM");
+
+  expect((await repo.listEvidence(assessmentId, "y")).map((record) => record.provenance)).toEqual([
+    { origin: "ADMIN_ATTESTED", approvedBy: "synthetic-account-1", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00.000Z" },
+  ]);
+});
+
+test("a bundle that writes the same instant in another way is the same assessment", async () => {
+  const repo = new MemoryRepository();
+  const withTime = (executedAt: string): Record<string, unknown> => ({ ...attestedBundle(1), evidence: [importSeed("y", SYNTHETIC, DOSAGE, { executedAt })] });
+  const first = await importBundle(depsOver(repo), withTime("2025-11-03T00:00:00Z"), ACTOR, "CUSTOM");
+  const again = await importBundle(depsOver(repo), withTime("2025-11-03T07:00:00.000+07:00"), ACTOR, "CUSTOM");
+  const another = await importBundle(depsOver(repo), withTime("2025-11-03T00:00:00.001Z"), ACTOR, "CUSTOM");
+
+  expect(again).toEqual({ assessmentId: first.assessmentId, created: false });
+  expect(another.created).toBe(true);
+  expect(another.assessmentId).not.toBe(first.assessmentId);
+});
+
+// the clock is not input, but a time that the repository would refuse is known before
+// the first write as well.
+test("an import whose clock is finer than a millisecond is refused before anything is written", async () => {
+  const observed = observedRepo(new MemoryRepository());
+  const rejection = await rejectionOf(importBundle({ repo: observed.repo, now: () => "2026-12-10T03:00:00.000001Z" }, buildSampleBundle(), ACTOR, "BUNDLED"));
+  expect(rejection).toBeInstanceOf(UnstorableValueError);
+  expect(observed.writes).toEqual([]);
+});
+
+// The assessment log has 20 slots for ten assessments,
+// and an import that fails at its last write keeps its slot. Twenty such imports leave no
+// assessment and no slot.
+test("an import is refused before its first write when every slot of the assessment log is taken by imports that failed", async () => {
+  const store = fakeKv();
+  const failingAtTheCommit = kvWithSetHook(store, (key) =>
+    /:assessment:a_[0-9a-f]{32}:r:1$/.test(key) ? Promise.reject(new Error("synthetic crash")) : Promise.resolve(),
+  );
+  for (let attempt = 1; attempt <= 20; attempt += 1) {
+    const failed = importBundle(depsOver(await openRequest(failingAtTheCommit)), xOnly({ name: `Synthetic tightening ${String(attempt)}` }), ACTOR, "CUSTOM");
+    await expect(failed).rejects.toHaveProperty("cause.message", "synthetic crash");
+  }
+  expect(await (await openRequest(store)).listAssessments()).toEqual([]);
+
+  const observed = observedKv(store);
+  const rejection = await rejectionOf(importBundle(depsOver(await openRequest(observed.kv)), xOnly({ name: "Synthetic tightening 21" }), ACTOR, "CUSTOM"));
+
+  expect(rejection).toBeInstanceOf(LimitError);
+  expect(rejection).toHaveProperty("message", "Limit reached. Reset demo data to continue.");
+  expect(rejection).toHaveProperty("key", "log:assessments");
+  expect(observed.sets).toHaveLength(0);
+});
+
+// Request B stores the evidence of the same bundle
+// between the moment request A saw that it was not stored and A's own write of it, and then fails
+// before it writes a finding. A's write meets a key that exists. The record there is the same
+// evidence, so A goes on with it, and the approver stays the one of the record: B.
+test("an import whose evidence another request stores first, while the import is writing it, goes on with that record and its approver", async () => {
+  const store = fakeKv();
+  const failingAtTheFindings = kvWithSetHook(store, (key) =>
+    key.includes(":log:findings:") ? Promise.reject(new Error("synthetic crash")) : Promise.resolve(),
+  );
+  let otherRequestRan = false;
+  let outcomeOfTheOther: unknown;
+  const whileTheEvidenceIsWritten = kvWithSetHook(store, async (key) => {
+    if (key.includes(":log:evidence:") && !otherRequestRan) {
+      otherRequestRan = true;
+      outcomeOfTheOther = await rejectionOf(importBundle(depsOver(await openRequest(failingAtTheFindings)), attestedBundle(1), SECOND_ACTOR, "CUSTOM"));
+    }
+  });
+
+  const first = await importBundle(depsOver(await openRequest(whileTheEvidenceIsWritten)), attestedBundle(1), ACTOR, "CUSTOM");
+
+  expect(outcomeOfTheOther).toHaveProperty("cause.message", "synthetic crash");
+  expect(first.created).toBe(true);
+  const later = await openRequest(store);
+  expect((await later.listEvidence(first.assessmentId, "y")).map(runOf)).toEqual([
+    { executionRef: "sample:partner-run-0", approvedBy: "synthetic-account-2" },
+  ]);
+  const view = await viewOf(later, first.assessmentId);
+  expect(view.findings.map((state) => state.stale)).toEqual([false]);
+  expect(liveVerdictsOf(view.findings)).toEqual([{ artifact: "y", verdict: "REVALIDATE", reasonCode: "EVIDENCE_INSUFFICIENT", basis: "ADMIN_ATTESTED" }]);
 });
 
 // Review, finding 5. This test changes what the first call gave, so it is
