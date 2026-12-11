@@ -1,0 +1,118 @@
+import { expect, test } from "vitest";
+
+import type { FindingState, Remediation } from "../../src/app/types";
+import { recoveryOf, toFindingRow, type JiraLookup } from "../../src/resolvers/views";
+import { DOSAGE, SYNTHETIC } from "../helpers/bundles";
+import { R610 } from "../helpers/sample-constraints";
+
+const CREATED: Remediation = {
+  state: "CREATED",
+  correlationKey: "0123456789ab",
+  issueId: "10007",
+  issueKey: "MHI-7",
+  createdAt: "2026-12-11T03:30:00.000Z",
+  forArtifactHash: "artifact-1",
+};
+
+function stateWith(remediation: Remediation | undefined, artifactHash = "artifact-1"): FindingState {
+  const recorded = {
+    verdict: "CONFLICT" as const,
+    reasonCode: "CURRENT_CHECK_FAILED" as const,
+    basis: "SERVER_CHECK" as const,
+    evidenceIds: ["e_1"],
+    artifactHash,
+    targetSpecHash: "spec-target",
+    constraintHash: "constraint-1",
+  };
+  return {
+    finding: {
+      id: "f_1",
+      assessmentId: "a_1",
+      artifactName: "case-t",
+      profileCanonical: SYNTHETIC,
+      elementId: DOSAGE,
+      recorded,
+      ...(remediation === undefined ? {} : { remediation }),
+      history: [],
+      revision: 1,
+    },
+    live: {
+      ...recorded,
+      explanation: "A check of the current artifact revision against the target rule failed.",
+      scope: "Single synthetic resource revision; selected constraint only.",
+      limitations: [],
+      sourceConstraint: R610,
+      targetConstraint: R610,
+    },
+    stale: true,
+  };
+}
+
+const VISIBLE: JiraLookup = new Map([["cg-0123456789ab", { id: "10007", key: "MHI-7", status: { statusName: "To Do", category: "new" as const } }]]);
+
+// FindingRow: the verdict of the row is the one that is computed now.
+test("a row has the claim, the live verdict with its explanation, and whether the stored verdict is behind", () => {
+  expect(toFindingRow(stateWith(undefined), undefined)).toEqual({
+    id: "f_1",
+    artifactName: "case-t",
+    elementId: DOSAGE,
+    verdict: "CONFLICT",
+    reasonCode: "CURRENT_CHECK_FAILED",
+    basis: "SERVER_CHECK",
+    explanation: "A check of the current artifact revision against the target rule failed.",
+    stale: true,
+    workItem: "NONE",
+  });
+});
+
+// Plan refinement 31: the key of a work item is given only when Jira showed the issue to this
+// caller, that is, when its label is in the lookup.
+test.each<{ name: string; jira: JiraLookup }>([
+  { name: "Jira was not asked", jira: undefined },
+  { name: "Jira could not be asked", jira: "UNAVAILABLE" },
+  { name: "Jira showed the caller no issue with the label", jira: new Map() },
+  { name: "Jira showed the caller an issue with another label", jira: new Map([["cg-ba9876543210", { id: "10007", key: "MHI-7", status: { statusName: "To Do", category: "new" } }]]) },
+])("a created work item is UNAVAILABLE when $name", ({ jira }) => {
+  const row = toFindingRow(stateWith(CREATED), jira);
+  expect(row.workItem).toBe("UNAVAILABLE");
+  expect(JSON.stringify(row)).not.toContain("MHI-7");
+  expect(JSON.stringify(row)).not.toContain("10007");
+});
+
+test("a created work item that Jira showed to the caller has its key, its status, and whether it is for the current revision", () => {
+  expect(toFindingRow(stateWith(CREATED), VISIBLE).workItem).toEqual({ key: "MHI-7", status: { statusName: "To Do", category: "new" }, forCurrentRevision: true });
+  expect(toFindingRow(stateWith(CREATED, "artifact-2"), VISIBLE).workItem).toEqual({
+    key: "MHI-7",
+    status: { statusName: "To Do", category: "new" },
+    forCurrentRevision: false,
+  });
+});
+
+test.each<{ remediation: Remediation; workItem: string }>([
+  { remediation: { state: "PENDING_CREATE", correlationKey: "0123456789ab", startedAt: "2026-12-11T03:00:00.000Z", forArtifactHash: "artifact-1" }, workItem: "PENDING" },
+  {
+    remediation: { state: "UNCERTAIN", correlationKey: "0123456789ab", since: "2026-12-11T03:00:00.000Z", retryNotBefore: "2026-12-11T03:01:00.000Z", forArtifactHash: "artifact-1" },
+    workItem: "UNCERTAIN",
+  },
+])("a work item in the state $remediation.state is $workItem, also when Jira shows an issue with its label", ({ remediation, workItem }) => {
+  expect(toFindingRow(stateWith(remediation), VISIBLE).workItem).toBe(workItem);
+});
+
+// For a create that is under way, the time is 60 seconds after it began,
+// in the canonical form.
+test.each<{ name: string; remediation: Remediation | undefined; recovery: unknown }>([
+  { name: "no work item", remediation: undefined, recovery: undefined },
+  { name: "a created work item", remediation: CREATED, recovery: undefined },
+  {
+    name: "a create that began just before midnight",
+    remediation: { state: "PENDING_CREATE", correlationKey: "0123456789ab", startedAt: "2026-12-31T23:59:30.500Z", forArtifactHash: "artifact-1" },
+    recovery: { state: "PENDING_CREATE", label: "cg-0123456789ab", retryNotBefore: "2027-01-01T00:00:30.500Z" },
+  },
+  {
+    name: "a create whose outcome is not known",
+    remediation: { state: "UNCERTAIN", correlationKey: "0123456789ab", since: "2026-12-11T03:00:00.000Z", retryNotBefore: "2026-12-11T03:01:00.000Z", forArtifactHash: "artifact-1" },
+    recovery: { state: "UNCERTAIN", label: "cg-0123456789ab", retryNotBefore: "2026-12-11T03:01:00.000Z" },
+  },
+])("the recovery of $name", ({ remediation, recovery }) => {
+  expect(recoveryOf(remediation)).toEqual(recovery);
+});

@@ -1,0 +1,681 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+import type { JiraClient, Permission } from "../../src/adapters/jira";
+import { JiraError } from "../../src/adapters/jira";
+import type { KvLike } from "../../src/adapters/kv-types";
+import { StoredValueError, openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-repo";
+import { ConcurrencyError, ImmutableRecordError, UnstorableValueError, type Repository } from "../../src/app/repository";
+import type { Remediation } from "../../src/app/types";
+import { hashJson } from "../../src/engine/canonical";
+import { HANDLERS, type HandlerDeps, type HandlerName, type RequestLike } from "../../src/resolvers/handlers";
+import type { Result } from "../../src/resolvers/result";
+import { CASE_T } from "../../src/sample/case-t";
+import { buildSampleBundle } from "../../src/sample/sample-bundle";
+import syntheticV1 from "../../src/sample/specs/synthetic/synthetic-v1.json";
+import syntheticV2 from "../../src/sample/specs/synthetic/synthetic-v2.json";
+import { DOSAGE, SYNTHETIC, checkSeed, mapping, medicationRequest, syntheticPair } from "../helpers/bundles";
+import { fakeJira } from "../helpers/fake-jira";
+import { fakeKv } from "../helpers/fake-kv";
+import { seqGen } from "../helpers/generation-ids";
+import { observedKv } from "../helpers/observed-kv";
+
+const ADMIN: Permission[] = ["BROWSE_PROJECTS", "ADMINISTER_PROJECTS", "CREATE_ISSUES"];
+const BROWSE_ONLY: Permission[] = ["BROWSE_PROJECTS"];
+const NOT_AN_ADMIN: Permission[] = ["BROWSE_PROJECTS", "CREATE_ISSUES"];
+
+const SAMPLE_SUMMARY = { STILL_VALID: 3, NEEDS_ACTION: 3, NEEDS_CONTEXT: 1, EXCLUDED: 0 };
+
+// The texts that a user can be shown. Error mapping.
+const NO_PROJECT = "Open ContextGuard from a Jira project.";
+const TOO_LARGE_TO_IMPORT = "Too large to import. The limit is 400 KB.";
+const TOO_LARGE_TO_CHECK = "Too large. The limit is 100 KB.";
+const SAVED_AT_THE_SAME_TIME = "Another change was saved at the same time. Refresh and try again.";
+const RECORD_DOES_NOT_MATCH = "A saved record does not match what was expected. Refresh and try again.";
+const STORED_DATA_UNREADABLE = "Stored data could not be read. A project admin can reset the demo data in Settings.";
+const COULD_NOT_COMPLETE = "ContextGuard could not complete this request. Try again.";
+// A zod message and the message of JSON.parse can quote the input (AUD-15).
+const INPUT_FAILED = "The input failed validation.";
+const NOT_FOUND = "This item could not be found.";
+
+// One Jira site in a test: one KVS for all its projects, and a clock that the test can move.
+type Site = { kv: KvLike; setNow: (now: string) => void; as: (permissions: Permission[], jira?: JiraClient) => HandlerDeps };
+
+function site(): Site {
+  const kv = fakeKv();
+  const newGeneration = seqGen();
+  let now = "2026-12-11T03:00:00.000Z";
+  return {
+    kv,
+    setNow: (next) => {
+      now = next;
+    },
+    as: (permissions, jira = fakeJira({ permissions }).client) => ({
+      repoFor: (projectId) => openKvsRepository(kv, projectId, newGeneration),
+      resetProject: (projectId) => resetKvsRepository(kv, projectId, newGeneration),
+      jira,
+      now: () => now,
+      newKey: () => "000000000000",
+    }),
+  };
+}
+
+function request(payload: unknown, projectId = "10000", accountId = "synthetic-account-1"): RequestLike {
+  return { payload, context: { accountId, extension: { project: { id: projectId } } } };
+}
+
+function failure(code: string, message: string): Result<never> {
+  return { ok: false, error: { code, message } } as Result<never>;
+}
+
+function repoOf(kv: KvLike, projectId = "10000"): Promise<Repository> {
+  return openKvsRepository(kv, projectId, seqGen());
+}
+
+type Sample = { assessmentId: string; findingOf: (artifactName: string) => string };
+
+async function loadedSample(at: Site): Promise<Sample> {
+  expect(await HANDLERS.loadSample(at.as(ADMIN), request({}))).toMatchObject({ ok: true, data: { created: true } });
+  const assessment = (await (await repoOf(at.kv)).listAssessments()).at(0);
+  if (assessment === undefined) {
+    throw new Error("the sample was not stored");
+  }
+  const findingOf = (artifactName: string): string => {
+    const found = assessment.mappings.find((candidate) => candidate.artifactName === artifactName);
+    if (found === undefined) {
+      throw new Error(`there is no mapping for ${artifactName}`);
+    }
+    return found.findingId;
+  };
+  return { assessmentId: assessment.id, findingOf };
+}
+
+let logged: unknown[][] = [];
+
+beforeEach(() => {
+  logged = [];
+  vi.spyOn(console, "error").mockImplementation((...line: unknown[]) => {
+    logged.push(line);
+  });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+// SEC01: a project reads its own data only, also when the caller may browse both projects.
+test("finding from another project is not found", async () => {
+  const at = site();
+  const { assessmentId, findingOf } = await loadedSample(at);
+
+  expect(await HANDLERS.getFinding(at.as(BROWSE_ONLY), request({ findingId: findingOf("case-t") }, "20000"))).toEqual(failure("NOT_FOUND", NOT_FOUND));
+  expect(await HANDLERS.getAssessment(at.as(BROWSE_ONLY), request({ assessmentId }, "20000"))).toEqual(failure("NOT_FOUND", NOT_FOUND));
+  expect(await HANDLERS.listAssessments(at.as(BROWSE_ONLY), request({}, "20000"))).toEqual({ ok: true, data: [] });
+  expect(await HANDLERS.getFinding(at.as(BROWSE_ONLY), request({ findingId: findingOf("case-t") }))).toMatchObject({ ok: true });
+});
+
+// SEC03: what a client sends cannot say that evidence is trusted.
+test("payload cannot carry trust", async () => {
+  const at = site();
+  const { findingOf } = await loadedSample(at);
+  const withTrust = { ...structuredClone(buildSampleBundle()), evidence: [{ ...checkSeed("plan-a", "SOURCE", SYNTHETIC, DOSAGE), trusted: true }] };
+
+  expect(await HANDLERS.runCheck(at.as(ADMIN), request({ findingId: findingOf("case-t"), trusted: true }))).toEqual(failure("INPUT_INVALID", INPUT_FAILED));
+  expect(await HANDLERS.importBundle(at.as(ADMIN), request({ bundleJson: JSON.stringify(withTrust) }))).toEqual(
+    failure("INPUT_INVALID", "The bundle is not valid at evidence.0."),
+  );
+  expect(await HANDLERS.importBundle(at.as(ADMIN), request({ bundleJson: JSON.stringify(buildSampleBundle()), origin: "BUNDLED" }))).toEqual(
+    failure("INPUT_INVALID", INPUT_FAILED),
+  );
+});
+
+function nestedArray(levels: number): unknown {
+  let value: unknown = 0;
+  for (let level = 0; level < levels; level += 1) {
+    value = [value];
+  }
+  return value;
+}
+
+// SEC04, with the guard for the number that JSON.parse reads as Infinity.
+test.each([
+  { name: "text that is no JSON", bundleJson: "{", message: INPUT_FAILED },
+  { name: "400,001 characters", bundleJson: "x".repeat(400_001), message: TOO_LARGE_TO_IMPORT },
+  // 300,000 bytes: within the size limit, and no bundle.
+  { name: "a JSON text of 150,000 two-byte characters", bundleJson: JSON.stringify("é".repeat(150_000)), message: "The bundle is not valid." },
+  {
+    name: "an array that is nested 30 levels deep",
+    bundleJson: JSON.stringify(nestedArray(30)),
+    message: "The JSON is nested too deeply or has too many values (limit: 25 levels, 50,000 values).",
+  },
+  {
+    name: "a StructureDefinition without a snapshot",
+    bundleJson: JSON.stringify({
+      name: "Synthetic without a snapshot",
+      specPairs: [{ ...syntheticPair(), target: { structureDefinition: { ...syntheticV2, snapshot: undefined }, sourceUrl: "synthetic" } }],
+      artifacts: [{ name: "x", revisions: [medicationRequest({ intent: "order" })] }],
+      evidence: [],
+      mappings: [mapping("x", SYNTHETIC, DOSAGE)],
+    }),
+    message: "StructureDefinition has no snapshot. Generate a snapshot (for example with SUSHI or the IG Publisher) before importing.",
+  },
+  {
+    name: "a number that is too large to be one",
+    bundleJson: '{"name":"Synthetic","specPairs":[],"artifacts":[{"name":"x","revisions":[{"resourceType":"MedicationRequest","doseQuantity":1e999}]}],"evidence":[],"mappings":[]}',
+    message: "A number in the JSON is too large or not finite.",
+  },
+])("oversized or malformed bundle is rejected: $name", async ({ bundleJson, message }) => {
+  const at = site();
+  expect(await HANDLERS.importBundle(at.as(ADMIN), request({ bundleJson }))).toEqual(failure("INPUT_INVALID", message));
+  expect(await (await repoOf(at.kv)).listAssessments()).toEqual([]);
+});
+
+test("non-admin cannot load or import", async () => {
+  const at = site();
+  const needsAdmin = failure("FORBIDDEN", "You need the ADMINISTER_PROJECTS permission in this project.");
+  expect(await HANDLERS.loadSample(at.as(NOT_AN_ADMIN), request({}))).toEqual(needsAdmin);
+  expect(await HANDLERS.importBundle(at.as(NOT_AN_ADMIN), request({ bundleJson: JSON.stringify(buildSampleBundle()) }))).toEqual(needsAdmin);
+  expect(await HANDLERS.resetDemo(at.as(NOT_AN_ADMIN), request({}))).toEqual(needsAdmin);
+  expect(await (await repoOf(at.kv)).listAssessments()).toEqual([]);
+});
+
+test("a caller without any permission in the project cannot read", async () => {
+  const at = site();
+  const { assessmentId } = await loadedSample(at);
+  const needsBrowse = failure("FORBIDDEN", "You need the BROWSE_PROJECTS permission in this project.");
+  expect(await HANDLERS.listAssessments(at.as([]), request({}))).toEqual(needsBrowse);
+  expect(await HANDLERS.getAssessment(at.as([]), request({ assessmentId }))).toEqual(needsBrowse);
+});
+
+test.each<{ name: string; context: RequestLike["context"] }>([
+  { name: "no context at all", context: {} },
+  { name: "no project", context: { accountId: "synthetic-account-1", extension: {} } },
+  { name: "no account", context: { extension: { project: { id: "10000" } } } },
+  { name: "an empty account id", context: { accountId: "", extension: { project: { id: "10000" } } } },
+  { name: "a project id that is no number", context: { accountId: "synthetic-account-1", extension: { project: { id: "10 OR 1" } } } },
+])("missing project context: $name", async ({ context }) => {
+  const at = site();
+  const jira = fakeJira({ permissions: ADMIN });
+  expect(await HANDLERS.loadSample(at.as(ADMIN, jira.client), { payload: {}, context })).toEqual(failure("FORBIDDEN", NO_PROJECT));
+  // Jira is not asked about a project that the context does not name.
+  expect(jira.calls).toEqual([]);
+});
+
+// IMP-10
+test("browse-only user cannot run checks", async () => {
+  const at = site();
+  const { findingOf } = await loadedSample(at);
+
+  expect(await HANDLERS.runCheck(at.as(BROWSE_ONLY), request({ findingId: findingOf("case-t") }))).toEqual(
+    failure("FORBIDDEN", "You need the ADMINISTER_PROJECTS permission in this project."),
+  );
+  expect(await HANDLERS.getFinding(at.as(BROWSE_ONLY), request({ findingId: findingOf("case-t") }))).toMatchObject({
+    ok: true,
+    data: { canEdit: false, canCreateWorkItem: false },
+  });
+  expect(await HANDLERS.getFinding(at.as(NOT_AN_ADMIN), request({ findingId: findingOf("case-t") }))).toMatchObject({
+    ok: true,
+    data: { canEdit: false, canCreateWorkItem: true },
+  });
+  expect(await HANDLERS.getFinding(at.as(ADMIN), request({ findingId: findingOf("case-t") }))).toMatchObject({
+    ok: true,
+    data: { canEdit: true, canCreateWorkItem: true },
+  });
+});
+
+test("sample round trip", async () => {
+  const at = site();
+  const { assessmentId, findingOf } = await loadedSample(at);
+
+  expect(await HANDLERS.getAssessment(at.as(BROWSE_ONLY), request({ assessmentId }))).toMatchObject({
+    ok: true,
+    data: {
+      assessment: { id: assessmentId, name: "Meridian sample migration", origin: "BUNDLED" },
+      summary: SAMPLE_SUMMARY,
+      // At this stage no handler asks Jira about work items.
+      jiraDoneNotVerified: "UNAVAILABLE",
+      findings: [
+        { id: findingOf("plan-a"), artifactName: "plan-a", verdict: "RETAINED", reasonCode: "EVIDENCE_ENTAILS_TARGET", basis: "SERVER_CHECK", stale: false, workItem: "NONE" },
+        { artifactName: "order-b", verdict: "RETAINED" },
+        { artifactName: "plan-c", verdict: "VERIFIED" },
+        { artifactName: "order-d", verdict: "CONFLICT" },
+        { artifactName: "order-e", verdict: "REVALIDATE" },
+        { artifactName: "integration-f", verdict: "UNKNOWN" },
+        {
+          id: findingOf("case-t"),
+          artifactName: "case-t",
+          elementId: "MedicationRequest.dosageInstruction",
+          verdict: "REVALIDATE",
+          reasonCode: "EVIDENCE_INSUFFICIENT",
+          basis: "SIMULATED",
+          explanation:
+            "The recorded evidence does not prove the target rule for this artifact revision. The specification may have tightened. Based on simulated evidence included with the demo data.",
+          stale: false,
+          workItem: "NONE",
+        },
+      ],
+    },
+  });
+  const specs = [
+    { profileCanonical: "http://hl7.org/fhir/us/core/StructureDefinition/us-core-medicationrequest", sourceVersion: "3.1.1", targetVersion: "6.1.0", label: "PUBLISHED" },
+    { profileCanonical: SYNTHETIC, sourceVersion: "1.0.0", targetVersion: "2.0.0", label: "SYNTHETIC" },
+  ];
+  expect(await HANDLERS.listAssessments(at.as(BROWSE_ONLY), request({}))).toEqual({
+    ok: true,
+    // An item of the list has no summary.
+    data: [{ id: assessmentId, name: "Meridian sample migration", origin: "BUNDLED", createdAt: "2026-12-11T03:00:00.000Z", specs }],
+  });
+  // The sample is loaded once: the second call finds it.
+  expect(await HANDLERS.loadSample(at.as(ADMIN), request({}))).toEqual({ ok: true, data: { assessmentId, created: false } });
+});
+
+// The list reads the records of the assessments and the specs that name their
+// versions. It evaluates no finding, so it reads no finding, no evidence, no artifact and no run.
+test("listAssessments reads no finding, no evidence, no artifact and no check run", async () => {
+  const at = site();
+  await loadedSample(at);
+  const watching = observedKv(at.kv);
+  const deps = { ...at.as(BROWSE_ONLY), repoFor: (projectId: string) => openKvsRepository(watching.kv, projectId, seqGen()) };
+
+  expect(await HANDLERS.listAssessments(deps, request({}))).toMatchObject({ ok: true, data: [{ name: "Meridian sample migration" }] });
+
+  expect(watching.gets.filter((key) => /:(finding|evidence|artifact|checkruns|log:findings|log:evidence):/.test(key))).toEqual([]);
+  expect(watching.gets.some((key) => key.includes(":assessment:"))).toBe(true);
+  expect(watching.sets).toEqual([]);
+});
+
+function tighteningBundle(name: string): string {
+  return JSON.stringify({
+    name,
+    specPairs: [{ synthetic: true, source: { structureDefinition: syntheticV1, sourceUrl: "synthetic" }, target: { structureDefinition: syntheticV2, sourceUrl: "synthetic" } }],
+    artifacts: [{ name: "x", revisions: [medicationRequest({ intent: "order", dosageInstruction: [{ text: "Synthetic: once daily" }] })] }],
+    evidence: [checkSeed("x", "SOURCE", SYNTHETIC, DOSAGE)],
+    mappings: [mapping("x", SYNTHETIC, DOSAGE)],
+  });
+}
+
+// An import through the handler is always a custom one. The list is
+// in the order of createdAt, newest first, whatever the order of the log is.
+test("an imported bundle is a custom assessment, and the list has the newest assessment first", async () => {
+  const at = site();
+  at.setNow("2026-12-11T05:00:00.000Z");
+  expect(await HANDLERS.importBundle(at.as(ADMIN), request({ bundleJson: tighteningBundle("Synthetic tightening later") }))).toMatchObject({
+    ok: true,
+    data: { created: true },
+  });
+  at.setNow("2026-12-11T04:00:00.000Z");
+  await HANDLERS.importBundle(at.as(ADMIN), request({ bundleJson: tighteningBundle("Synthetic tightening earlier") }));
+  at.setNow("2026-12-11T06:00:00.000Z");
+  await loadedSample(at);
+
+  expect(await HANDLERS.listAssessments(at.as(BROWSE_ONLY), request({}))).toMatchObject({
+    ok: true,
+    data: [
+      { name: "Meridian sample migration", origin: "BUNDLED", createdAt: "2026-12-11T06:00:00.000Z" },
+      { name: "Synthetic tightening later", origin: "CUSTOM", createdAt: "2026-12-11T05:00:00.000Z", specs: [{ label: "CUSTOM" }] },
+      { name: "Synthetic tightening earlier", origin: "CUSTOM", createdAt: "2026-12-11T04:00:00.000Z" },
+    ],
+  });
+});
+
+const WORK_ITEM: Remediation = {
+  state: "CREATED",
+  correlationKey: "0123456789ab",
+  issueId: "10007",
+  issueKey: "MHI-7",
+  createdAt: "2026-12-11T03:30:00.000Z",
+  forArtifactHash: hashJson(CASE_T.artifactMissing),
+};
+
+async function withRemediation(at: Site, findingId: string, remediation: Remediation): Promise<void> {
+  const repo = await repoOf(at.kv);
+  const stored = await repo.getFinding(findingId);
+  if (stored === undefined) {
+    throw new Error(`there is no finding ${findingId}`);
+  }
+  await repo.putFinding({ ...stored, remediation }, stored.revision);
+}
+
+// Plan refinement 31: a work item may be one that the caller cannot see in Jira, so its key leaves
+// the server only when Jira showed the issue to this caller. No handler asks Jira yet.
+test("issue keys never leak", async () => {
+  const at = site();
+  const { assessmentId, findingOf } = await loadedSample(at);
+  await withRemediation(at, findingOf("case-t"), WORK_ITEM);
+
+  const page = await HANDLERS.getAssessment(at.as(ADMIN), request({ assessmentId }));
+  const view = await HANDLERS.getFinding(at.as(ADMIN), request({ findingId: findingOf("case-t") }));
+  const list = await HANDLERS.listAssessments(at.as(ADMIN), request({}));
+
+  expect(view).toMatchObject({ ok: true, data: { row: { id: findingOf("case-t"), workItem: "UNAVAILABLE" } } });
+  expect(page).toMatchObject({ ok: true, data: { findings: [{}, {}, {}, {}, {}, {}, { artifactName: "case-t", workItem: "UNAVAILABLE" }] } });
+  for (const response of [page, view, list]) {
+    expect(JSON.stringify(response)).not.toContain("MHI-7");
+    expect(JSON.stringify(response)).not.toContain("10007");
+    expect(JSON.stringify(response)).not.toContain("0123456789ab");
+  }
+});
+
+// The reset writes the new generation and reads nothing.
+test("resetDemo starts a fresh dataset", async () => {
+  const at = site();
+  const { assessmentId } = await loadedSample(at);
+
+  expect(await HANDLERS.resetDemo(at.as(ADMIN), request({}))).toEqual({ ok: true, data: { reset: true } });
+
+  expect(await HANDLERS.listAssessments(at.as(BROWSE_ONLY), request({}))).toEqual({ ok: true, data: [] });
+  expect(await HANDLERS.getAssessment(at.as(BROWSE_ONLY), request({ assessmentId }))).toEqual(failure("NOT_FOUND", NOT_FOUND));
+  expect(await HANDLERS.loadSample(at.as(ADMIN), request({}))).toEqual({ ok: true, data: { assessmentId, created: true } });
+});
+
+test("resetDemo works when the stored generation cannot be read, and leaves another project as it was", async () => {
+  const at = site();
+  await loadedSample(at);
+  expect(await HANDLERS.loadSample(at.as(ADMIN), request({}, "20000"))).toMatchObject({ ok: true });
+  await at.kv.set("v1:p:10000:generation", 7);
+  expect(await HANDLERS.listAssessments(at.as(BROWSE_ONLY), request({}))).toEqual(failure("UPSTREAM", STORED_DATA_UNREADABLE));
+
+  expect(await HANDLERS.resetDemo(at.as(ADMIN), request({}))).toEqual({ ok: true, data: { reset: true } });
+
+  expect(await HANDLERS.listAssessments(at.as(BROWSE_ONLY), request({}))).toEqual({ ok: true, data: [] });
+  expect(await HANDLERS.listAssessments(at.as(BROWSE_ONLY), request({}, "20000"))).toMatchObject({ ok: true, data: [{ name: "Meridian sample migration" }] });
+});
+
+// Handler table: runCheck answers with the verdict and its reason.
+// They are the ones that a later read finds.
+test("runCheck answers with the verdict that is stored afterwards, for the current revision and for a new one", async () => {
+  const at = site();
+  const { findingOf } = await loadedSample(at);
+  const findingId = findingOf("case-t");
+
+  expect(await HANDLERS.runCheck(at.as(ADMIN), request({ findingId }))).toEqual({ ok: true, data: { verdict: "CONFLICT", reasonCode: "CURRENT_CHECK_FAILED" } });
+  expect(await HANDLERS.getFinding(at.as(BROWSE_ONLY), request({ findingId }))).toMatchObject({
+    ok: true,
+    data: { row: { verdict: "CONFLICT", reasonCode: "CURRENT_CHECK_FAILED", basis: "SERVER_CHECK", stale: false } },
+  });
+
+  expect(await HANDLERS.runCheck(at.as(ADMIN), request({ findingId, revisionJson: JSON.stringify(CASE_T.artifactFixed) }))).toEqual({
+    ok: true,
+    data: { verdict: "VERIFIED", reasonCode: "CURRENT_CHECK_PASSED" },
+  });
+  expect(await HANDLERS.getFinding(at.as(BROWSE_ONLY), request({ findingId }))).toMatchObject({
+    ok: true,
+    data: { row: { verdict: "VERIFIED", reasonCode: "CURRENT_CHECK_PASSED" }, artifact: { hash: hashJson(CASE_T.artifactFixed), resource: CASE_T.artifactFixed } },
+  });
+});
+
+test.each([
+  { name: "text that is no JSON", revisionJson: "{", message: INPUT_FAILED },
+  { name: "more than the envelope takes", revisionJson: "x".repeat(110_000), message: TOO_LARGE_TO_CHECK },
+  { name: "a resource of another type", revisionJson: JSON.stringify({ resourceType: "Patient" }), message: "Revision must be a MedicationRequest resource." },
+  {
+    name: "a number that is too large to be one",
+    revisionJson: '{"resourceType":"MedicationRequest","doseQuantity":1e999}',
+    message: "A number in the JSON is too large or not finite.",
+  },
+])("runCheck refuses a revision that is $name", async ({ revisionJson, message }) => {
+  const at = site();
+  const { findingOf } = await loadedSample(at);
+  expect(await HANDLERS.runCheck(at.as(ADMIN), request({ findingId: findingOf("case-t"), revisionJson }))).toEqual(failure("INPUT_INVALID", message));
+  expect(await (await repoOf(at.kv)).listCheckRuns(findingOf("case-t"))).toEqual([]);
+});
+
+// The plan gives the form of both ids, and a payload is a strict object.
+test.each<{ name: string; handler: HandlerName; payload: unknown }>([
+  { name: "an assessment id of another form", handler: "getAssessment", payload: { assessmentId: "a_1" } },
+  { name: "a finding id in the place of an assessment id", handler: "getAssessment", payload: { assessmentId: `f_${"0".repeat(32)}` } },
+  { name: "a finding id with upper-case digits", handler: "getFinding", payload: { findingId: `f_${"A".repeat(32)}` } },
+  { name: "no finding id", handler: "getFinding", payload: {} },
+  { name: "a payload that is no object", handler: "getFinding", payload: "f_1" },
+  { name: "no payload", handler: "listAssessments", payload: undefined },
+  { name: "a property that the payload does not have", handler: "listAssessments", payload: { projectId: "20000" } },
+  { name: "a property that the payload does not have", handler: "loadSample", payload: { origin: "CUSTOM" } },
+  { name: "a property that the payload does not have", handler: "resetDemo", payload: { projectId: "20000" } },
+  { name: "a bundle that is no text", handler: "importBundle", payload: { bundleJson: { name: "Synthetic" } } },
+  { name: "more than its envelope takes", handler: "getFinding", payload: { findingId: `f_${"0".repeat(32)}`, padding: "x".repeat(2_000) } },
+  { name: "a confirmation that is no boolean", handler: "createRemediation", payload: { findingId: `f_${"0".repeat(32)}`, confirmCreateAnyway: "yes" } },
+])("$handler refuses $name", async ({ handler, payload }) => {
+  const at = site();
+  await loadedSample(at);
+  expect(await HANDLERS[handler](at.as(ADMIN), request(payload))).toEqual(failure("INPUT_INVALID", INPUT_FAILED));
+});
+
+test("an id of the right form that names nothing is not found", async () => {
+  const at = site();
+  await loadedSample(at);
+  expect(await HANDLERS.getAssessment(at.as(BROWSE_ONLY), request({ assessmentId: `a_${"0".repeat(32)}` }))).toEqual(failure("NOT_FOUND", NOT_FOUND));
+  expect(await HANDLERS.getFinding(at.as(BROWSE_ONLY), request({ findingId: `f_${"0".repeat(32)}` }))).toEqual(failure("NOT_FOUND", NOT_FOUND));
+  expect(await HANDLERS.runCheck(at.as(ADMIN), request({ findingId: `f_${"0".repeat(32)}` }))).toEqual(failure("NOT_FOUND", NOT_FOUND));
+});
+
+// Handler table: The next change writes this one. Its permissions hold already.
+test("createRemediation is not implemented yet, and asks for the two permissions it will need", async () => {
+  const at = site();
+  const { findingOf } = await loadedSample(at);
+  const payload = { findingId: findingOf("case-t"), confirmCreateAnyway: true };
+  expect(await HANDLERS.createRemediation(at.as(NOT_AN_ADMIN), request(payload))).toEqual(failure("INPUT_INVALID", "Not implemented"));
+  expect(await HANDLERS.createRemediation(at.as(BROWSE_ONLY), request(payload))).toEqual(
+    failure("FORBIDDEN", "You need the CREATE_ISSUES permission in this project."),
+  );
+  expect(await HANDLERS.createRemediation(at.as(["CREATE_ISSUES"]), request(payload))).toEqual(
+    failure("FORBIDDEN", "You need the BROWSE_PROJECTS permission in this project."),
+  );
+});
+
+// FindingView.
+test("getFinding gives the verdict, the last 20 history entries newest first, the evidence of the claim, the artifact and the spec", async () => {
+  const at = site();
+  const { findingOf } = await loadedSample(at);
+  const findingId = findingOf("order-d");
+  const repo = await repoOf(at.kv);
+  const stored = await repo.getFinding(findingId);
+  if (stored === undefined) {
+    throw new Error("order-d has no finding");
+  }
+  const entries = Array.from({ length: 24 }, (_, index) => ({
+    ...stored.recorded,
+    at: `2026-12-11T03:00:${String(index + 1).padStart(2, "0")}.000Z`,
+    actor: "synthetic-account-1",
+    versions: stored.history[0]?.versions ?? { engine: "", evaluator: "", normalization: "", registry: "" },
+    trigger: "REASSESS" as const,
+  }));
+  await repo.putFinding({ ...stored, history: [...stored.history, ...entries] }, stored.revision);
+
+  const result = await HANDLERS.getFinding(at.as(BROWSE_ONLY), request({ findingId }));
+
+  expect(result).toMatchObject({
+    ok: true,
+    data: {
+      row: { id: findingId, artifactName: "order-d", elementId: "MedicationRequest.requester", verdict: "CONFLICT", workItem: "NONE", stale: false },
+      live: { verdict: "CONFLICT", reasonCode: "CURRENT_CHECK_FAILED", scope: "Single synthetic resource revision; selected constraint only." },
+      spec: { label: "PUBLISHED", sourceVersion: "3.1.1", targetVersion: "6.1.0" },
+      artifact: { resource: { resourceType: "MedicationRequest", intent: "order" } },
+      evidence: [{ artifactName: "order-d", proven: { kind: "EXACT", count: 1 } }, { artifactName: "order-d", proven: { kind: "EXACT", count: 0 } }],
+    },
+  });
+  const history = result.ok && typeof result.data === "object" && result.data !== null && "history" in result.data ? result.data.history : undefined;
+  expect(history).toHaveLength(20);
+  expect(history).toMatchObject([{ at: "2026-12-11T03:00:24.000Z" }, ...Array.from({ length: 18 }, () => ({})), { at: "2026-12-11T03:00:05.000Z" }]);
+  // No check has run, and there is no work item: neither field is there.
+  expect(result).not.toHaveProperty("data.lastCheck");
+  expect(result).not.toHaveProperty("data.closedByCheckAfterWorkItem");
+  expect(result).not.toHaveProperty("data.recovery");
+});
+
+// Both states of a work item whose outcome is open tell the UI from when it may be tried
+// again. For a create that is under way that is 60 seconds after it began.
+test.each<{ name: string; remediation: Remediation; workItem: string; recovery: unknown }>([
+  {
+    name: "a work item that is being created",
+    remediation: { state: "PENDING_CREATE", correlationKey: "0123456789ab", startedAt: "2026-12-11T02:59:30.000Z", forArtifactHash: "artifact-1" },
+    workItem: "PENDING",
+    recovery: { state: "PENDING_CREATE", label: "cg-0123456789ab", retryNotBefore: "2026-12-11T03:00:30.000Z" },
+  },
+  {
+    name: "a work item whose outcome is not known",
+    remediation: {
+      state: "UNCERTAIN",
+      correlationKey: "0123456789ab",
+      since: "2026-12-11T02:58:00.000Z",
+      retryNotBefore: "2026-12-11T02:59:00.000Z",
+      forArtifactHash: "artifact-1",
+    },
+    workItem: "UNCERTAIN",
+    recovery: { state: "UNCERTAIN", label: "cg-0123456789ab", retryNotBefore: "2026-12-11T02:59:00.000Z" },
+  },
+])("getFinding tells from when $name may be tried again", async ({ remediation, workItem, recovery }) => {
+  const at = site();
+  const { findingOf } = await loadedSample(at);
+  await withRemediation(at, findingOf("case-t"), remediation);
+
+  const result = await HANDLERS.getFinding(at.as(BROWSE_ONLY), request({ findingId: findingOf("case-t") }));
+
+  expect(result).toMatchObject({ ok: true, data: { row: { workItem }, recovery } });
+  expect(result).not.toHaveProperty("data.closedByCheckAfterWorkItem");
+});
+
+// The last check, and whether a check closed the work item.
+test("getFinding says who checked last, and whether a check after the work item closed it", async () => {
+  const at = site();
+  const { findingOf } = await loadedSample(at);
+  const findingId = findingOf("case-t");
+  at.setNow("2026-12-11T03:10:00.000Z");
+  await HANDLERS.runCheck(at.as(ADMIN), request({ findingId }));
+  await withRemediation(at, findingId, WORK_ITEM);
+
+  expect(await HANDLERS.getFinding(at.as(BROWSE_ONLY), request({ findingId }))).toMatchObject({
+    ok: true,
+    data: { lastCheck: { at: "2026-12-11T03:10:00.000Z", actor: "synthetic-account-1" }, closedByCheckAfterWorkItem: false },
+  });
+
+  at.setNow("2026-12-11T03:40:00.000Z");
+  await HANDLERS.runCheck(at.as(ADMIN), request({ findingId, revisionJson: JSON.stringify(CASE_T.artifactFixed) }, "10000", "synthetic-account-2"));
+
+  expect(await HANDLERS.getFinding(at.as(BROWSE_ONLY), request({ findingId }))).toMatchObject({
+    ok: true,
+    data: {
+      row: { verdict: "VERIFIED", workItem: "UNAVAILABLE" },
+      lastCheck: { at: "2026-12-11T03:40:00.000Z", actor: "synthetic-account-2" },
+      closedByCheckAfterWorkItem: true,
+    },
+  });
+});
+
+// The message of an error of the repository is for the log
+// only: the user gets one of these texts, and the log gets the name of the error and its key.
+function failingRepository(error: Error): HandlerDeps["repoFor"] {
+  const refuse = (): Promise<never> => Promise.reject(error);
+  return () =>
+    Promise.resolve({
+      getSpec: refuse,
+      putSpec: refuse,
+      getArtifact: refuse,
+      putArtifact: refuse,
+      putEvidence: refuse,
+      listEvidence: refuse,
+      getAssessment: refuse,
+      listAssessments: refuse,
+      putAssessment: refuse,
+      getFinding: refuse,
+      listFindings: refuse,
+      putFinding: refuse,
+      appendCheckRun: refuse,
+      listCheckRuns: refuse,
+      assertRoomForAssessment: refuse,
+      assertRoomForEvidence: refuse,
+      reset: refuse,
+    });
+}
+
+class SyntheticFault extends Error {}
+
+test.each<{ name: string; error: Error; code: string; message: string; log: Record<string, string> }>([
+  {
+    name: "a write that lost to another one",
+    error: new ConcurrencyError("finding:f_1", "finding:f_1 is at revision 2, and the writer expected revision 1"),
+    code: "CONFLICT",
+    message: SAVED_AT_THE_SAME_TIME,
+    log: { error: "ConcurrencyError", key: "finding:f_1" },
+  },
+  {
+    name: "a record that does not match",
+    error: new ImmutableRecordError("evidence:e_1", "evidence:e_1 is stored with other content"),
+    code: "CONFLICT",
+    message: RECORD_DOES_NOT_MATCH,
+    log: { error: "ImmutableRecordError", key: "evidence:e_1" },
+  },
+  {
+    name: "a stored value that cannot be read",
+    error: new StoredValueError("v1:p:10000:ginitial:finding:f_1:r:1"),
+    code: "UPSTREAM",
+    message: STORED_DATA_UNREADABLE,
+    log: { error: "StoredValueError", key: "v1:p:10000:ginitial:finding:f_1:r:1" },
+  },
+  {
+    name: "a record that cannot be stored",
+    error: new UnstorableValueError("finding:f_1", "finding:f_1 would not pass its schema when it is read back"),
+    code: "UPSTREAM",
+    message: COULD_NOT_COMPLETE,
+    log: { error: "UnstorableValueError", key: "finding:f_1" },
+  },
+  { name: "an error that has no mapping", error: new SyntheticFault("synthetic: a secret value"), code: "UPSTREAM", message: COULD_NOT_COMPLETE, log: { error: "Error" } },
+])("$name is $code with a text of its own, and the log has the error and its key", async ({ error, code, message, log }) => {
+  const at = site();
+  const deps = { ...at.as(ADMIN), repoFor: failingRepository(error) };
+
+  expect(await HANDLERS.getFinding(deps, request({ findingId: `f_${"0".repeat(32)}` }))).toEqual(failure(code, message));
+
+  expect(logged).toEqual([[JSON.stringify({ handler: "getFinding", code, ...log })]]);
+});
+
+test("a failure of Jira is UPSTREAM, and nothing is read or written", async () => {
+  const at = site();
+  const jira: JiraClient = { myPermissions: () => Promise.reject(new JiraError(503, "Jira answered with status 503.")) };
+  const deps = { ...at.as(ADMIN, jira), repoFor: failingRepository(new SyntheticFault("the repository was opened")) };
+
+  expect(await HANDLERS.loadSample(deps, request({}))).toEqual(failure("UPSTREAM", COULD_NOT_COMPLETE));
+  expect(logged).toEqual([[JSON.stringify({ handler: "loadSample", code: "UPSTREAM", error: "JiraError" })]]);
+});
+
+// Logging: every failure is logged with its handler and code, and never with
+// anything of the payload.
+test("every failure is logged once, without the payload, and a success is not logged", async () => {
+  const at = site();
+  const { findingOf } = await loadedSample(at);
+  expect(logged).toEqual([]);
+
+  await HANDLERS.loadSample(at.as(BROWSE_ONLY), request({}));
+  await HANDLERS.importBundle(at.as(ADMIN), request({ bundleJson: '{"secret":"synthetic-secret-value"}' }));
+  await HANDLERS.getFinding(at.as(BROWSE_ONLY), request({ findingId: findingOf("case-t"), secret: "synthetic-secret-value" }));
+  await HANDLERS.getAssessment(at.as(BROWSE_ONLY), request({ assessmentId: `a_${"0".repeat(32)}` }));
+  await HANDLERS.runCheck(at.as(ADMIN), request({ findingId: findingOf("case-t"), revisionJson: '{"resourceType":"Patient","secret":"synthetic-secret-value"}' }));
+
+  expect(logged).toEqual([
+    [JSON.stringify({ handler: "loadSample", code: "FORBIDDEN" })],
+    [JSON.stringify({ handler: "importBundle", code: "INPUT_INVALID", error: "InputError" })],
+    [JSON.stringify({ handler: "getFinding", code: "INPUT_INVALID" })],
+    [JSON.stringify({ handler: "getAssessment", code: "NOT_FOUND" })],
+    [JSON.stringify({ handler: "runCheck", code: "INPUT_INVALID", error: "InputError" })],
+  ]);
+});
+
+// limits: the message of a LimitError is shown as it is.
+test("the eleventh assessment of a project is refused with the text of the limit", async () => {
+  const at = site();
+  for (let count = 1; count <= 10; count += 1) {
+    await HANDLERS.importBundle(at.as(ADMIN), request({ bundleJson: tighteningBundle(`Synthetic tightening ${String(count)}`) }));
+  }
+  expect(await HANDLERS.importBundle(at.as(ADMIN), request({ bundleJson: tighteningBundle("Synthetic tightening 11") }))).toEqual(
+    failure("INPUT_INVALID", "Limit reached. Reset demo data to continue."),
+  );
+  expect(logged).toEqual([[JSON.stringify({ handler: "importBundle", code: "INPUT_INVALID", error: "LimitError", key: "log:assessments" })]]);
+});
+
+// Jira is asked once for every call, as the user, about the project of the context.
+test("every handler asks Jira for the permissions of the project in the context, and of no other", async () => {
+  const at = site();
+  const jira = fakeJira({ permissions: ADMIN });
+  await HANDLERS.loadSample(at.as(ADMIN, jira.client), request({}, "10000"));
+  await HANDLERS.listAssessments(at.as(ADMIN, jira.client), request({ projectId: "20000" }, "10000"));
+  await HANDLERS.listAssessments(at.as(ADMIN, jira.client), request({}, "20000"));
+  expect(jira.calls).toEqual(["myPermissions 10000", "myPermissions 10000", "myPermissions 20000"]);
+});

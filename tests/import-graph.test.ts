@@ -183,9 +183,9 @@ test("the walk stops at an import that does not resolve", () => {
   expect(() => walkOfSources({ "entry.ts": 'import "./missing";' })).toThrow("entry.ts imports ./missing, which does not resolve");
 });
 
-// The browser bundle is built from the frontend entry. The import check adds
-// src/resolvers/views.ts as a second root.
-const ROOTS = ["src/frontend/index.tsx"];
+// The browser bundle is built from the frontend entry. The frontend takes the
+// shapes of the responses from src/resolvers/views.ts, so that file is the second root.
+const ROOTS = ["src/frontend/index.tsx", "src/resolvers/views.ts"];
 
 test.each(ROOTS)("%s reaches no file that imports a Node built-in", (root) => {
   expect(walkFrom(REPOSITORY_ROOT, root).builtinImports).toEqual([]);
