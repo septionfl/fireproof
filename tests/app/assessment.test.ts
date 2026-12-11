@@ -428,6 +428,19 @@ const INVALID_BUNDLES: { name: string; bundle: unknown; message?: RegExp }[] = [
     bundle: tighteningWith({ evidence: [importSeed("y", SYNTHETIC, DOSAGE), importSeed("y", SYNTHETIC, DOSAGE, { approved: false })] }),
     message: /^The bundle is not valid at evidence.1.$/,
   },
+  // accessedAt is a valid calendar date, YYYY-MM-DD, and no instant.
+  {
+    name: "a spec that was accessed at an instant, not on a date",
+    bundle: tighteningWith({ specPairs: [{ ...syntheticPair(), source: { ...syntheticPair().source, accessedAt: "2026-12-09T00:00:00.000Z" } }] }),
+    message: /^The bundle is not valid at specPairs.0.source.accessedAt.$/,
+  },
+  { name: "a spec that was accessed on a day that does not exist", bundle: tighteningWith({ specPairs: [{ ...syntheticPair(), source: { ...syntheticPair().source, accessedAt: "2026-02-30" } }] }) },
+  { name: "a spec whose date of access has the day first", bundle: tighteningWith({ specPairs: [{ ...syntheticPair(), source: { ...syntheticPair().source, accessedAt: "09-12-2026" } }] }) },
+  {
+    name: "a target spec whose date of access is free text",
+    bundle: tighteningWith({ specPairs: [{ ...syntheticPair(), target: { ...syntheticPair().target, accessedAt: "last week" } }] }),
+    message: /^The bundle is not valid at specPairs.0.target.accessedAt.$/,
+  },
   { name: "a value that is no bundle", bundle: "Meridian sample migration" },
 ];
 

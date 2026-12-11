@@ -75,3 +75,16 @@ export function canonicalInstantOf(text: string): string | undefined {
 export function isCanonicalInstant(text: string): boolean {
   return canonicalInstantOf(text) === text;
 }
+
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+// The day on which a spec was accessed is no instant, so it has no
+// canonical form of an instant. It is a valid calendar date in the ISO form, YYYY-MM-DD.
+export function isCalendarDate(text: string): boolean {
+  const match = ISO_DATE.exec(text);
+  if (match === null) {
+    return false;
+  }
+  const [year, month, day] = match.slice(1, 4).map(Number);
+  return month >= 1 && month <= 12 && day >= 1 && day <= daysIn(year, month);
+}

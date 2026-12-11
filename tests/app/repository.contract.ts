@@ -242,6 +242,26 @@ const NOT_STORABLE: { name: string; put: (repo: Repository) => Promise<unknown> 
       ),
   },
   { name: "a check run at a time with microseconds", put: (repo) => repo.appendCheckRun("f_1", checkRun("2026-12-10T01:00:00.000001Z")) },
+  // The day on which a spec was accessed is a calendar date.
+  {
+    name: "an assessment whose spec was accessed at an instant, not on a date",
+    put: (repo) =>
+      repo.putAssessment(
+        assessment("a_1", {
+          specPairs: [
+            {
+              profileCanonical: PROFILE,
+              sourceHash: "spec-source",
+              targetHash: "spec-target",
+              label: "CUSTOM",
+              sourceProvenance: { sourceUrl: "https://example.org/synthetic/source.json", accessedAt: "2026-12-09T00:00:00.000Z" },
+              targetProvenance: { sourceUrl: "https://example.org/synthetic/target.json" },
+            },
+          ],
+        }),
+        null,
+      ),
+  },
 ];
 
 // An error of a repository names the record or the list that it is about in key, by

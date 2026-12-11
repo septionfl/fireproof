@@ -16,7 +16,7 @@ import {
   type SpecSnapshot,
   type Verdict,
 } from "../engine/types";
-import { isCanonicalInstant } from "./instant";
+import { isCalendarDate, isCanonicalInstant } from "./instant";
 
 // IMP-07: an artifact revision is addressed by the hash of its content and holds nothing else.
 export type ArtifactRevision = { hash: string; resource: unknown };
@@ -168,8 +168,8 @@ export type AssessmentView = {
 // that the schema refuses shows up in a round trip (tests/app/repository.contract.ts).
 // A time is stored in the one form that toISOString writes, so that two stored times are
 // the same instant exactly when they are the same text, and a later instant is a greater text.
-// accessedAt of a spec is not among them: it is recorded as a note on where a definition came from,
-// and the sample gives the day of the download.
+// accessedAt of a spec is not among them: it is the day on which a definition was accessed, a
+// calendar date and no instant.
 const InstantSchema = z.string().refine(isCanonicalInstant);
 
 const CountSchema = z.int().nonnegative();
@@ -274,7 +274,7 @@ const VersionsSchema = z.strictObject({
 });
 
 
-const SpecProvenanceSchema = z.strictObject({ sourceUrl: z.string(), accessedAt: z.string().optional() });
+const SpecProvenanceSchema = z.strictObject({ sourceUrl: z.string(), accessedAt: z.string().refine(isCalendarDate).optional() });
 
 const RevisionSchema = z.int().positive();
 

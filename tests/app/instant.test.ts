@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { canonicalInstantOf } from "../../src/app/instant";
+import { canonicalInstantOf, isCalendarDate } from "../../src/app/instant";
 
 // The canonical form of a time is the one that Date.prototype.toISOString() writes: UTC, with
 // exactly three digits of milliseconds. An ISO instant with a zone and at most three digits of a
@@ -73,4 +73,30 @@ test.each([
   ["an empty text", ""],
 ])("%s has no canonical form", (_, text) => {
   expect(canonicalInstantOf(text)).toBeUndefined();
+});
+
+// The day on which a spec was accessed is a calendar date and no
+// instant. It is a valid ISO date, YYYY-MM-DD, and nothing else.
+test.each(["2026-12-09", "2024-02-29", "2000-02-29", "0001-01-01", "9999-12-31"])("%s is a calendar date", (text) => {
+  expect(isCalendarDate(text)).toBe(true);
+});
+
+test.each([
+  ["an instant", "2026-12-09T00:00:00.000Z"],
+  ["a date with a time", "2026-12-09T10:00"],
+  ["a day before the month", "09-12-2026"],
+  ["a date with slashes", "2026/12/09"],
+  ["a date without leading zeros", "2026-12-9"],
+  ["a year and a month", "2026-12"],
+  ["a thirteenth month", "2026-13-01"],
+  ["a day zero", "2026-12-00"],
+  ["the 31st of a month of 30 days", "2026-11-31"],
+  ["the 29th of February in a year that is no leap year", "2026-02-29"],
+  ["the 29th of February 1900", "1900-02-29"],
+  ["a week date", "2026-W50-3"],
+  ["a date with a space after it", "2026-12-09 "],
+  ["a date with a line after it", "2026-12-09\n"],
+  ["an empty text", ""],
+])("%s is no calendar date", (_, text) => {
+  expect(isCalendarDate(text)).toBe(false);
 });

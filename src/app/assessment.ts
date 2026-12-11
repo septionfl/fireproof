@@ -12,7 +12,7 @@ import { SpecValidationError, assertJsonComplexity, normalizeSnapshot } from "..
 import type { ElementConstraint, Proven, SpecSnapshot } from "../engine/types";
 import { CURRENT_VERSIONS, evaluateFinding, isStale, recordedOf, withVerdictRecorded } from "./evaluate";
 import { assessmentIdFor, evidenceIdFor, findingIdFor } from "./ids";
-import { canonicalInstantOf } from "./instant";
+import { canonicalInstantOf, isCalendarDate } from "./instant";
 import { KEYS, LIMITS, assertStorable, type Repository } from "./repository";
 import { KNOWN_EVALUATOR } from "./trust";
 import {
@@ -95,7 +95,8 @@ const RevisionIndexSchema = z.int().nonnegative();
 const SpecSideSchema = z.strictObject({
   structureDefinition: z.unknown(),
   sourceUrl: z.string().min(1).max(300),
-  accessedAt: z.string().min(1).max(40).optional(),
+  // A calendar date, YYYY-MM-DD, and no instant.
+  accessedAt: z.string().refine(isCalendarDate).optional(),
 });
 
 // An artifact keeps 25 evidence records, and its test bundle (R13) has 20 artifacts with 25
