@@ -8,10 +8,19 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-test("the deployed ping function round-trips a project-scoped key through Forge storage", async () => {
+// Everyone who can open the app can call ping, so it
+// reads and writes nothing. The Jira of this test would say that the caller may browse and no
+// more, and ping does not ask it.
+test("the deployed ping function answers with a fixed value, and sends nothing to Forge storage or to Jira", async () => {
   const storage = fakeForgeStorage();
-  vi.stubGlobal("__forge_fetch__", storage.fetch);
-  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-08T00:00:00.000Z") });
+  const requests: string[] = [];
+  vi.stubGlobal("__forge_fetch__", (target: object, path: string, init: { body: string }) => {
+    requests.push(path);
+    if ("remote" in target && target.remote === "jira") {
+      return Promise.resolve(Response.json({ permissions: { BROWSE_PROJECTS: { havePermission: true } } }));
+    }
+    return storage.fetch(target, path, init);
+  });
 
   // @forge/resolver takes the account id from the runtime payload's principal, not from `context`.
   const response = await handler(
@@ -19,11 +28,9 @@ test("the deployed ping function round-trips a project-scoped key through Forge 
     { principal: { accountId: "acc-1" } },
   );
 
-  expect(response).toEqual({
-    ok: true,
-    data: { projectId: "10000", accountId: "acc-1", roundTrip: "2026-12-08T00:00:00.000Z" },
-  });
-  expect(storage.stored.get("v1:p:10000:ping")).toBe("2026-12-08T00:00:00.000Z");
+  expect(response).toEqual({ ok: true, data: { pong: true } });
+  expect(requests).toEqual([]);
+  expect(storage.stored.size).toBe(0);
 });
 
 // Every handler is a deployed function. An unknown function key is an error
@@ -55,7 +62,7 @@ test("a deployed handler asks Jira as the user for the permissions, and reads an
   const context = { extension: { project: { id: "10000" } } };
   const listed = await handler({ call: { functionKey: "listAssessments", payload: {} }, context }, { principal: { accountId: "acc-1" } });
   expect(storage.stored.size).toBe(0);
-  const reset = await handler({ call: { functionKey: "resetDemo", payload: {} }, context }, { principal: { accountId: "acc-1" } });
+  const reset = await handler({ call: { functionKey: "resetDemo", payload: { confirm: true } }, context }, { principal: { accountId: "acc-1" } });
 
   expect(listed).toEqual({ ok: true, data: [] });
   expect(reset).toEqual({ ok: true, data: { reset: true } });
@@ -67,4 +74,26 @@ test("a deployed handler asks Jira as the user for the permissions, and reads an
     },
   ]);
   expect(storage.stored.get("v1:p:10000:generation")).toMatch(/^[0-9a-f]{32}$/);
+});
+
+// @forge/resolver 2.0.2 gives a handler {} in the
+// place of a payload that is false, so a schema that takes {} would take false for a confirmation.
+test("the deployed resetDemo refuses a payload that is false, and writes no generation", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const storage = fakeForgeStorage();
+  vi.stubGlobal("__forge_fetch__", (target: object, path: string, init: { body: string }) => {
+    if ("remote" in target && target.remote === "jira") {
+      return Promise.resolve(Response.json({ permissions: { BROWSE_PROJECTS: { havePermission: true }, ADMINISTER_PROJECTS: { havePermission: true } } }));
+    }
+    return storage.fetch(target, path, init);
+  });
+
+  const response = await handler(
+    { call: { functionKey: "resetDemo", payload: false }, context: { extension: { project: { id: "10000" } } } },
+    { principal: { accountId: "acc-1" } },
+  );
+
+  expect(response).toEqual({ ok: false, error: { code: "INPUT_INVALID", message: "The input failed validation." } });
+  expect(storage.stored.has("v1:p:10000:generation")).toBe(false);
+  vi.restoreAllMocks();
 });

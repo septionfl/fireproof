@@ -29,7 +29,9 @@ const INSTANTS: [text: string, canonical: string][] = [
   // A leap day: every fourth year, not every hundredth, and every four hundredth after all.
   ["2024-02-29T12:00:00Z", "2024-02-29T12:00:00.000Z"],
   ["2000-02-29T12:00:00Z", "2000-02-29T12:00:00.000Z"],
-  ["0000-01-01T00:00:00Z", "0000-01-01T00:00:00.000Z"],
+  // The years 0001 to 9999, by the instant in UTC.
+  ["0001-01-01T00:00:00Z", "0001-01-01T00:00:00.000Z"],
+  ["0000-12-31T23:59:00-00:01", "0001-01-01T00:00:00.000Z"],
   ["9999-12-31T23:59:59.999Z", "9999-12-31T23:59:59.999Z"],
 ];
 
@@ -66,6 +68,8 @@ test.each([
   ["a zone of 24 hours", "2025-11-03T00:00:00+24:00"],
   ["a zone with minute 60", "2025-11-03T00:00:00+07:60"],
   ["an instant before the year 0000", "0000-01-01T00:00:00+00:01"],
+  ["an instant in the year 0000", "0000-06-15T12:00:00Z"],
+  ["an instant that is in the year 0000 in UTC", "0001-01-01T00:00:00+00:01"],
   ["an instant after the year 9999", "9999-12-31T23:59:59-00:01"],
   ["a year of five digits", "+010000-01-01T00:00:00Z"],
   ["text around an instant", " 2025-11-03T00:00:00Z"],

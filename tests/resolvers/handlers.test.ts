@@ -17,7 +17,7 @@ import { DOSAGE, SYNTHETIC, checkSeed, mapping, medicationRequest, syntheticPair
 import { fakeJira } from "../helpers/fake-jira";
 import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
-import { observedKv } from "../helpers/observed-kv";
+import { kvWithSetHook, observedKv } from "../helpers/observed-kv";
 
 const ADMIN: Permission[] = ["BROWSE_PROJECTS", "ADMINISTER_PROJECTS", "CREATE_ISSUES"];
 const BROWSE_ONLY: Permission[] = ["BROWSE_PROJECTS"];
@@ -174,7 +174,7 @@ test("non-admin cannot load or import", async () => {
   const needsAdmin = failure("FORBIDDEN", "You need the ADMINISTER_PROJECTS permission in this project.");
   expect(await HANDLERS.loadSample(at.as(NOT_AN_ADMIN), request({}))).toEqual(needsAdmin);
   expect(await HANDLERS.importBundle(at.as(NOT_AN_ADMIN), request({ bundleJson: JSON.stringify(buildSampleBundle()) }))).toEqual(needsAdmin);
-  expect(await HANDLERS.resetDemo(at.as(NOT_AN_ADMIN), request({}))).toEqual(needsAdmin);
+  expect(await HANDLERS.resetDemo(at.as(NOT_AN_ADMIN), request({ confirm: true }))).toEqual(needsAdmin);
   expect(await (await repoOf(at.kv)).listAssessments()).toEqual([]);
 });
 
@@ -355,12 +355,13 @@ test("issue keys never leak", async () => {
   }
 });
 
-// The reset writes the new generation and reads nothing.
+// The reset writes the new generation and does not read the old one.
+// It takes { confirm: true } and nothing else.
 test("resetDemo starts a fresh dataset", async () => {
   const at = site();
   const { assessmentId } = await loadedSample(at);
 
-  expect(await HANDLERS.resetDemo(at.as(ADMIN), request({}))).toEqual({ ok: true, data: { reset: true } });
+  expect(await HANDLERS.resetDemo(at.as(ADMIN), request({ confirm: true }))).toEqual({ ok: true, data: { reset: true } });
 
   expect(await HANDLERS.listAssessments(at.as(BROWSE_ONLY), request({}))).toEqual({ ok: true, data: [] });
   expect(await HANDLERS.getAssessment(at.as(BROWSE_ONLY), request({ assessmentId }))).toEqual(failure("NOT_FOUND", NOT_FOUND));
@@ -374,10 +375,125 @@ test("resetDemo works when the stored generation cannot be read, and leaves anot
   await at.kv.set("v1:p:10000:generation", 7);
   expect(await HANDLERS.listAssessments(at.as(BROWSE_ONLY), request({}))).toEqual(failure("UPSTREAM", STORED_DATA_UNREADABLE));
 
-  expect(await HANDLERS.resetDemo(at.as(ADMIN), request({}))).toEqual({ ok: true, data: { reset: true } });
+  expect(await HANDLERS.resetDemo(at.as(ADMIN), request({ confirm: true }))).toEqual({ ok: true, data: { reset: true } });
 
   expect(await HANDLERS.listAssessments(at.as(BROWSE_ONLY), request({}))).toEqual({ ok: true, data: [] });
   expect(await HANDLERS.listAssessments(at.as(BROWSE_ONLY), request({}, "20000"))).toMatchObject({ ok: true, data: [{ name: "Meridian sample migration" }] });
+});
+
+// A reset that was not confirmed resets nothing. The
+// generation key of the project was never written, and it stays so.
+test.each([
+  { name: "false", payload: false },
+  { name: "an empty object", payload: {} },
+  { name: "a confirmation that is not true", payload: { confirm: "yes" } },
+  { name: "a confirmation that is false", payload: { confirm: false } },
+])("resetDemo refuses $name, and writes no generation", async ({ payload }) => {
+  const at = site();
+  const { assessmentId } = await loadedSample(at);
+
+  expect(await HANDLERS.resetDemo(at.as(ADMIN), request(payload))).toEqual(failure("INPUT_INVALID", INPUT_FAILED));
+
+  expect(await at.kv.get("v1:p:10000:generation")).toBeUndefined();
+  expect((await (await repoOf(at.kv)).listAssessments()).map((assessment) => assessment.id)).toEqual([assessmentId]);
+});
+
+// A text that the user is shown holds no value of the
+// input. The two canonicals are the reviewer's markers.
+test("an import whose source and target are two profiles is refused with a text and a log line that quote neither canonical", async () => {
+  const at = site();
+  const source = "https://example.invalid/review-source";
+  const target = "https://example.invalid/review-target";
+  const bundle = {
+    name: "Synthetic two profiles",
+    specPairs: [
+      {
+        synthetic: true,
+        source: { structureDefinition: { ...syntheticV1, url: source }, sourceUrl: "synthetic" },
+        target: { structureDefinition: { ...syntheticV2, url: target }, sourceUrl: "synthetic" },
+      },
+    ],
+    artifacts: [{ name: "x", revisions: [medicationRequest({ intent: "order" })] }],
+    evidence: [],
+    mappings: [mapping("x", source, DOSAGE)],
+  };
+
+  const answer = await HANDLERS.importBundle(at.as(ADMIN), request({ bundleJson: JSON.stringify(bundle) }));
+
+  expect(answer).toEqual(failure("INPUT_INVALID", "Source and target profiles differ."));
+  expect(logged).toEqual([[JSON.stringify({ handler: "importBundle", code: "INPUT_INVALID", error: "InputError" })]]);
+  expect(JSON.stringify([answer, logged])).not.toContain("review-source");
+  expect(JSON.stringify([answer, logged])).not.toContain("review-target");
+});
+
+const RESET_BY_ANOTHER_ADMIN = request({ confirm: true }, "10000", "synthetic-account-2");
+
+// A write operation reads the generation key again
+// after its last write, and answers CONFLICT when the project was reset since the operation began.
+// This is one request of an admin: every write of it waits until the resetDemo of another admin,
+// which begins at its first write, has finished.
+function heldAtItsFirstWrite(at: Site): { deps: HandlerDeps; resets: Promise<Result<unknown>>[] } {
+  const resets: Promise<Result<unknown>>[] = [];
+  const held = kvWithSetHook(at.kv, async () => {
+    if (resets.length === 0) {
+      resets.push(HANDLERS.resetDemo(at.as(ADMIN), RESET_BY_ANOTHER_ADMIN));
+    }
+    await Promise.all(resets);
+  });
+  return { deps: { ...at.as(ADMIN), repoFor: (projectId) => openKvsRepository(held, projectId, seqGen()) }, resets };
+}
+
+const GENERATION_CONFLICT = { code: "CONFLICT", error: "ConcurrencyError", key: "v1:p:10000:generation" };
+
+// The reviewer's schedule: the project is empty, request A is held before its first write, request
+// B resets the project and finishes, and A goes on. What A wrote is in a generation that is not
+// the project's any more, so A must not answer created: true.
+test("loadSample answers CONFLICT when the project was reset before its first write", async () => {
+  const at = site();
+  const held = heldAtItsFirstWrite(at);
+
+  const answer = await HANDLERS.loadSample(held.deps, request({}));
+
+  expect(await Promise.all(held.resets)).toEqual([{ ok: true, data: { reset: true } }]);
+  expect(answer).toEqual(failure("CONFLICT", SAVED_AT_THE_SAME_TIME));
+  expect(logged).toEqual([[JSON.stringify({ handler: "loadSample", ...GENERATION_CONFLICT })]]);
+  expect(await HANDLERS.listAssessments(at.as(BROWSE_ONLY), request({}))).toEqual({ ok: true, data: [] });
+});
+
+test("runCheck answers CONFLICT when the project was reset before its first write", async () => {
+  const at = site();
+  const { findingOf } = await loadedSample(at);
+  const held = heldAtItsFirstWrite(at);
+
+  const answer = await HANDLERS.runCheck(held.deps, request({ findingId: findingOf("order-e") }));
+
+  expect(await Promise.all(held.resets)).toEqual([{ ok: true, data: { reset: true } }]);
+  expect(answer).toEqual(failure("CONFLICT", SAVED_AT_THE_SAME_TIME));
+  expect(logged).toEqual([[JSON.stringify({ handler: "runCheck", ...GENERATION_CONFLICT })]]);
+  expect(await HANDLERS.getFinding(at.as(BROWSE_ONLY), request({ findingId: findingOf("order-e") }))).toEqual(failure("NOT_FOUND", NOT_FOUND));
+});
+
+// A sample that is stored is not written again, so this request writes nothing. The reset begins
+// at its first read after the generation key.
+test("loadSample of a stored sample answers CONFLICT when the project was reset while it was reading", async () => {
+  const at = site();
+  await loadedSample(at);
+  const resets: Promise<Result<unknown>>[] = [];
+  const heldAtItsFirstRead: KvLike = {
+    ...at.kv,
+    async get(key) {
+      if (key !== "v1:p:10000:generation" && resets.length === 0) {
+        resets.push(HANDLERS.resetDemo(at.as(ADMIN), RESET_BY_ANOTHER_ADMIN));
+      }
+      await Promise.all(resets);
+      return at.kv.get(key);
+    },
+  };
+
+  const answer = await HANDLERS.loadSample({ ...at.as(ADMIN), repoFor: (projectId) => openKvsRepository(heldAtItsFirstRead, projectId, seqGen()) }, request({}));
+
+  expect(await Promise.all(resets)).toEqual([{ ok: true, data: { reset: true } }]);
+  expect(answer).toEqual(failure("CONFLICT", SAVED_AT_THE_SAME_TIME));
 });
 
 // Handler table: runCheck answers with the verdict and its reason.
@@ -429,7 +545,7 @@ test.each<{ name: string; handler: HandlerName; payload: unknown }>([
   { name: "no payload", handler: "listAssessments", payload: undefined },
   { name: "a property that the payload does not have", handler: "listAssessments", payload: { projectId: "20000" } },
   { name: "a property that the payload does not have", handler: "loadSample", payload: { origin: "CUSTOM" } },
-  { name: "a property that the payload does not have", handler: "resetDemo", payload: { projectId: "20000" } },
+  { name: "a property that the payload does not have", handler: "resetDemo", payload: { confirm: true, projectId: "20000" } },
   { name: "a bundle that is no text", handler: "importBundle", payload: { bundleJson: { name: "Synthetic" } } },
   { name: "more than its envelope takes", handler: "getFinding", payload: { findingId: `f_${"0".repeat(32)}`, padding: "x".repeat(2_000) } },
   { name: "a confirmation that is no boolean", handler: "createRemediation", payload: { findingId: `f_${"0".repeat(32)}`, confirmCreateAnyway: "yes" } },
@@ -582,6 +698,7 @@ function failingRepository(error: Error): HandlerDeps["repoFor"] {
       listCheckRuns: refuse,
       assertRoomForAssessment: refuse,
       assertRoomForEvidence: refuse,
+      assertGenerationIsActive: refuse,
       reset: refuse,
     });
 }

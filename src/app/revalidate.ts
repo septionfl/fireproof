@@ -180,6 +180,8 @@ function changedFindingsOf(
 // What is returned is read again after the last write. Another request may have
 // written between the reads of this one and its end, and the answer says what is stored, not what
 // this request had planned.
+// What was written and read is of the generation that this request began in, so the
+// check asks at its end whether the project was reset meanwhile.
 export async function runCheck(deps: AppDeps, findingId: string, actor: Actor, newRevision?: unknown): Promise<FindingState> {
   const { repo } = deps;
   const copy = newRevision === undefined ? undefined : ownCopyOfRevision(newRevision);
@@ -282,6 +284,7 @@ export async function runCheck(deps: AppDeps, findingId: string, actor: Actor, n
   if (stored === undefined) {
     throw new NotFoundError(`Finding ${findingId} is not stored.`);
   }
+  await repo.assertGenerationIsActive();
   return stored.state;
 }
 

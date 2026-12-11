@@ -1,7 +1,6 @@
 import { z } from "zod";
 
 import type { JiraClient, Permission } from "../adapters/jira";
-import type { KvLike } from "../adapters/kv-types";
 import { StoredValueError } from "../adapters/kvs-repo";
 import { InputError, NotFoundError, getAssessmentView, importBundle, type AppDeps } from "../app/assessment";
 import { ConcurrencyError, ImmutableRecordError, LimitError, RepositoryError, type Repository } from "../app/repository";
@@ -22,22 +21,10 @@ export type RequestLike = {
   };
 };
 
-export async function pingHandler(
-  deps: { kv: KvLike; now: () => string },
-  req: RequestLike,
-): Promise<Result<{ projectId: string; accountId: string; roundTrip: string }>> {
-  // Only the Forge context names the project; a payload value could point at another project's keys.
-  const projectId = req.context.extension?.project?.id;
-  const accountId = req.context.accountId;
-  if (!projectId || !accountId) {
-    // The plan has one message for an unusable context and none for a
-    // missing account, so both cases share it.
-    return fail("FORBIDDEN", "Open ContextGuard from a Jira project.");
-  }
-  const key = `v1:p:${projectId}:ping`;
-  await deps.kv.set(key, deps.now());
-  const roundTrip = z.string().parse(await deps.kv.get(key));
-  return ok({ projectId, accountId, roundTrip });
+// Everyone who can open the app can call ping, so it reads and writes nothing and
+// answers with a fixed value. The final cleanup removes it.
+export function pingHandler(): Result<{ pong: true }> {
+  return ok({ pong: true });
 }
 
 export type HandlerDeps = {
@@ -170,6 +157,9 @@ async function appOf(deps: HandlerDeps, caller: Caller): Promise<AppDeps> {
 }
 
 const NoPayloadSchema = z.strictObject({});
+// @forge/resolver gives a handler {} in the place of a payload that is false or
+// missing, so only a payload that says so confirms a reset.
+const ConfirmedSchema = z.strictObject({ confirm: z.literal(true) });
 const AssessmentIdSchema = z.string().regex(/^a_[0-9a-f]{32}$/);
 const FindingIdSchema = z.string().regex(/^f_[0-9a-f]{32}$/);
 
@@ -335,7 +325,7 @@ export const HANDLERS: Record<HandlerName, Handler> = {
     () => Promise.resolve(fail("INPUT_INVALID", "Not implemented")),
   ),
 
-  resetDemo: handlerOf("resetDemo", { needs: ["ADMINISTER_PROJECTS"], ...SMALL_ENVELOPE, payload: NoPayloadSchema }, async ({ deps, caller }) => {
+  resetDemo: handlerOf("resetDemo", { needs: ["ADMINISTER_PROJECTS"], ...SMALL_ENVELOPE, payload: ConfirmedSchema }, async ({ deps, caller }) => {
     await deps.resetProject(caller.projectId);
     return ok({ reset: true });
   }),

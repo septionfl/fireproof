@@ -179,6 +179,12 @@ export class MemoryRepository implements Repository {
     });
   }
 
+  // This repository is all there is of its project, and only its own reset empties
+  // it.
+  assertGenerationIsActive(): Promise<void> {
+    return Promise.resolve();
+  }
+
   reset(): Promise<void> {
     return asPromise(() => {
       this.specs.clear();

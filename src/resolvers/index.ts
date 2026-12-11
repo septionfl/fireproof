@@ -32,7 +32,7 @@ const deps: HandlerDeps = {
 const resolver = new Resolver();
 
 // Plan refinement in "Batasan": ping stays until The final cleanup removes it before the production deploy.
-resolver.define("ping", (req) => pingHandler({ kv: kvsAsKvLike, now: deps.now }, req));
+resolver.define("ping", pingHandler);
 
 for (const [name, handle] of Object.entries(HANDLERS)) {
   resolver.define(name, (req) => handle(deps, req));

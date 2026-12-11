@@ -21,7 +21,7 @@ import { useEffect, useState } from "react";
 import type { Result } from "../resolvers/result";
 import { call } from "./api";
 
-type Ping = { projectId: string; accountId: string; roundTrip: string };
+type Ping = { pong: true };
 
 type PingState =
   | { status: "loading" }
@@ -69,8 +69,8 @@ function PingStatus({ state }: { state: PingState }) {
       </SectionMessage>
     );
   }
-  const { projectId, roundTrip } = state.ping.data;
-  return <Text>{`ContextGuard is running · project ${projectId} · storage round trip ${roundTrip}`}</Text>;
+  // Ping answers with a fixed value, so there is no project or storage to name.
+  return <Text>ContextGuard is running</Text>;
 }
 
 const ASSESSMENT_LIST_HEAD = {

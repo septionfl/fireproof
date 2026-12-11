@@ -49,7 +49,7 @@ import {
 import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
 import { kvWithSetHook, observedKv } from "../helpers/observed-kv";
-import { failingOnce, observedRepo } from "../helpers/observed-repo";
+import { failingOnce, observedRepo, repoWithWriteHook } from "../helpers/observed-repo";
 import { D1, D2, R610 } from "../helpers/sample-constraints";
 
 const ACTOR: Actor = { accountId: "synthetic-account-1" };
@@ -351,7 +351,8 @@ const INVALID_BUNDLES: { name: string; bundle: unknown; message?: RegExp }[] = [
   {
     name: "a source and a target of different profiles",
     bundle: tighteningWith({ specPairs: [{ synthetic: false, source: syntheticPair().source, target: usCorePair().target }] }),
-    message: /^Source and target profiles differ: https:\/\/example\.org\/fhir\/StructureDefinition\/meridian-synthetic-medicationrequest vs http:\/\/hl7\.org\/fhir\/us\/core\/StructureDefinition\/us-core-medicationrequest$/,
+    // The text names neither canonical.
+    message: /^Source and target profiles differ\.$/,
   },
   { name: "a seed with a property that a seed does not have", bundle: tighteningWith({ evidence: [{ ...checkSeed("x", "SOURCE", SYNTHETIC, DOSAGE), trusted: true }] }) },
   { name: "an artifact name with a capital letter and a space", bundle: xOnly({ artifacts: [{ name: "Order D", revisions: [X_REVISION] }] }) },
@@ -1135,6 +1136,38 @@ test("an import whose evidence another request stores first, while the import is
   });
 
   const first = await importBundle(depsOver(await openRequest(whileTheEvidenceIsWritten)), attestedBundle(1), ACTOR, "CUSTOM");
+
+  expect(outcomeOfTheOther).toHaveProperty("cause.message", "synthetic crash");
+  expect(first.created).toBe(true);
+  const later = await openRequest(store);
+  expect((await later.listEvidence(first.assessmentId, "y")).map(runOf)).toEqual([
+    { executionRef: "sample:partner-run-0", approvedBy: "synthetic-account-2" },
+  ]);
+  const view = await viewOf(later, first.assessmentId);
+  expect(view.findings.map((state) => state.stale)).toEqual([false]);
+  expect(liveVerdictsOf(view.findings)).toEqual([{ artifact: "y", verdict: "REVALIDATE", reasonCode: "EVIDENCE_INSUFFICIENT", basis: "ADMIN_ATTESTED" }]);
+});
+
+// The same finding in the reviewer's own order.
+// Request A has read that no evidence is stored, and it is held before it
+// enters putEvidence. Request B imports the same bundle as a second admin, stores the attestation
+// and fails before it writes a finding. A goes on: the repository gives it B's record, and the
+// approver stays B.
+test("an import that is held before putEvidence goes on with the record that another request stored meanwhile, and keeps its approver", async () => {
+  const store = fakeKv();
+  const failingAtTheFindings = kvWithSetHook(store, (key) =>
+    key.includes(":log:findings:") ? Promise.reject(new Error("synthetic crash")) : Promise.resolve(),
+  );
+  let otherRequestRan = false;
+  let outcomeOfTheOther: unknown;
+  const heldBeforePutEvidence = repoWithWriteHook(await openRequest(store), async (write) => {
+    if (write === "putEvidence" && !otherRequestRan) {
+      otherRequestRan = true;
+      outcomeOfTheOther = await rejectionOf(importBundle(depsOver(await openRequest(failingAtTheFindings)), attestedBundle(1), SECOND_ACTOR, "CUSTOM"));
+    }
+  });
+
+  const first = await importBundle(depsOver(heldBeforePutEvidence), attestedBundle(1), ACTOR, "CUSTOM");
 
   expect(outcomeOfTheOther).toHaveProperty("cause.message", "synthetic crash");
   expect(first.created).toBe(true);

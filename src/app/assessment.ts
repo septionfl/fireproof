@@ -226,7 +226,8 @@ function specPairsOf(bundle: AssessmentBundle, origin: "BUNDLED" | "CUSTOM"): Sp
     const source = withInputErrors(() => normalizeSnapshot(pair.source.structureDefinition));
     const target = withInputErrors(() => normalizeSnapshot(pair.target.structureDefinition));
     if (source.canonical !== target.canonical) {
-      throw new InputError(`Source and target profiles differ: ${source.canonical} vs ${target.canonical}`);
+      // The plan's text without the two canonicals, which are values of the input.
+      throw new InputError("Source and target profiles differ.");
     }
     return {
       source,
@@ -620,6 +621,8 @@ async function putMissingFindings(repo: Repository, assessment: Assessment, stam
 // asked there whether the assessment and the evidence of each artifact fit, by the records that
 // are stored and by the slots that their logs have left. The repository checks again at each
 // write, which is what holds when two imports run at the same time.
+// The answer says that the assessment is stored, so the import asks at its end
+// whether the project was reset meanwhile, also when it had nothing left to write.
 export async function importBundle(deps: AppDeps, bundle: unknown, actor: Actor, origin: "BUNDLED" | "CUSTOM"): Promise<{ assessmentId: string; created: boolean }> {
   const { repo } = deps;
   const stamp = { actor, at: deps.now(), versions: deps.versions ?? CURRENT_VERSIONS };
@@ -628,6 +631,7 @@ export async function importBundle(deps: AppDeps, bundle: unknown, actor: Actor,
   const committed = await repo.getAssessment(assessmentId);
   if (committed !== undefined) {
     await putMissingFindings(repo, committed, stamp);
+    await repo.assertGenerationIsActive();
     return { assessmentId, created: false };
   }
   const [storedEvidence, storedFindings] = await Promise.all([
@@ -653,6 +657,7 @@ export async function importBundle(deps: AppDeps, bundle: unknown, actor: Actor,
   await Promise.all(evidenceToWrite.map((records) => putEvidenceInOrder(repo, records)));
   await putFindingsInOrder(repo, findingsToWrite);
   await repo.putAssessment(plan.assessment, null);
+  await repo.assertGenerationIsActive();
   return { assessmentId, created: true };
 }
 

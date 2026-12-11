@@ -118,6 +118,11 @@ export interface Repository {
   // Nothing that was stored is visible afterwards. The KVS repository deletes nothing: it turns to
   // a new generation.
   reset(): Promise<void>;
+
+  // A ConcurrencyError when another request reset the project since this repository
+  // was opened, so that what it wrote is where no later request reads. A write operation asks
+  // after its last write. The KVS repository reads the generation key again for the answer.
+  assertGenerationIsActive(): Promise<void>;
 }
 
 function sayRevision(revision: number | null): string {

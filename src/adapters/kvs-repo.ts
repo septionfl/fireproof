@@ -169,7 +169,7 @@ type IdLog<T> = {
 // The prefix never changes. An operation that has begun therefore writes every key into the
 // generation it began in, also when the repository is reset before the operation has finished.
 
-class GenerationRecords implements Omit<Repository, "reset"> {
+class GenerationRecords implements Omit<Repository, "reset" | "assertGenerationIsActive"> {
   private readonly kv: KvLike;
   private readonly prefix: string;
   // What this request has read or written in this generation, by key. A key that was absent
@@ -546,11 +546,30 @@ async function writeNewGeneration(kv: KvLike, projectId: string, newGeneration: 
   return generation;
 }
 
-// A reset that reads nothing. It works when the generation key holds a value that
-// openKvsRepository refuses, which a reset through an open repository could never reach. The old
-// records stay where they are, under a prefix that no later request reads.
+// A project whose generation key was never written is in the generation "initial".
+async function activeGenerationOf(kv: KvLike, projectId: string): Promise<string> {
+  const key = generationKeyOf(projectId);
+  const stored = await getFromKvs(kv, key);
+  return stored === undefined ? INITIAL_GENERATION : parseStored(key, stored, GenerationSchema);
+}
+
+// What a request wrote counts when the generation that it wrote into is still the
+// one of the project. The key is read again each time, so the answer is as late as the call.
+async function assertGenerationIs(kv: KvLike, projectId: string, generation: string): Promise<void> {
+  if ((await activeGenerationOf(kv, projectId)) !== generation) {
+    const key = generationKeyOf(projectId);
+    throw new ConcurrencyError(key, `${key} names another generation than the one that this request wrote into`);
+  }
+}
+
+// A reset that does not read the old generation. It works when the generation key
+// holds a value that openKvsRepository refuses, which a reset through an open repository could
+// never reach. The old records stay where they are, under a prefix that no later request reads.
+// A reset is a write operation too, and the generation that it is bound to is the
+// one that it wrote, so the key is read once the write is done.
 export async function resetKvsRepository(kv: KvLike, projectId: string, newGeneration: () => string): Promise<void> {
-  await writeNewGeneration(kv, projectId, newGeneration);
+  const generation = await writeNewGeneration(kv, projectId, newGeneration);
+  await assertGenerationIs(kv, projectId, generation);
 }
 
 // Plan refinement 39: a request works in the generation that was active when it began, also when
@@ -559,12 +578,14 @@ export class KvsRepository implements Repository {
   private readonly kv: KvLike;
   private readonly projectId: string;
   private readonly newGeneration: () => string;
+  private generation: string;
   private records: GenerationRecords;
 
   constructor(kv: KvLike, projectId: string, generation: string, newGeneration: () => string) {
     this.kv = kv;
     this.projectId = projectId;
     this.newGeneration = newGeneration;
+    this.generation = generation;
     this.records = new GenerationRecords(kv, prefixOf(projectId, generation));
   }
 
@@ -635,8 +656,12 @@ export class KvsRepository implements Repository {
   // An operation that is under way stays with the records of the old generation, and the next one
   // starts in the new generation.
   async reset(): Promise<void> {
-    const generation = await writeNewGeneration(this.kv, this.projectId, this.newGeneration);
-    this.records = new GenerationRecords(this.kv, prefixOf(this.projectId, generation));
+    this.generation = await writeNewGeneration(this.kv, this.projectId, this.newGeneration);
+    this.records = new GenerationRecords(this.kv, prefixOf(this.projectId, this.generation));
+  }
+
+  assertGenerationIsActive(): Promise<void> {
+    return assertGenerationIs(this.kv, this.projectId, this.generation);
   }
 }
 
@@ -644,8 +669,5 @@ export class KvsRepository implements Repository {
 // opening writes nothing, so two first requests at the same time work on the same data (R06).
 // The generation is read once, here.
 export async function openKvsRepository(kv: KvLike, projectId: string, newGeneration: () => string): Promise<KvsRepository> {
-  const key = generationKeyOf(projectId);
-  const stored = await getFromKvs(kv, key);
-  const generation = stored === undefined ? INITIAL_GENERATION : parseStored(key, stored, GenerationSchema);
-  return new KvsRepository(kv, projectId, generation, newGeneration);
+  return new KvsRepository(kv, projectId, await activeGenerationOf(kv, projectId), newGeneration);
 }

@@ -23,7 +23,7 @@ import { DOSAGE, PRACTITIONER, REQUESTER, SYNTHETIC, US_CORE, checkSeed, mapping
 import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
 import { kvWithSetHook, observedKv } from "../helpers/observed-kv";
-import { failingOnce, observedRepo } from "../helpers/observed-repo";
+import { failingOnce, observedRepo, repoWithWriteHook } from "../helpers/observed-repo";
 import { D2 } from "../helpers/sample-constraints";
 
 const ACTOR: Actor = { accountId: "synthetic-account-1" };
@@ -713,6 +713,39 @@ test("the answer of a check is the state that is stored when the check ends, als
     ["synthetic-account-1", "DISJOINT"],
     ["synthetic-account-2", "ENTAILS"],
     ["synthetic-account-1", "DISJOINT"],
+  ]);
+});
+
+// The same finding in the reviewer's own order.
+// case-t is VERIFIED on the fixed revision. Request A asks for a check of the
+// fixed revision and is held before putArtifact. Request B checks the revision without a
+// requester and finishes: the mapping moves to that revision, and the finding is CONFLICT at
+// revision 3. A goes on. Its answer is the state that a third request reads, and B's run is
+// recorded before the run of A.
+test("a check that is held before putArtifact answers with the state that another check stored meanwhile", async () => {
+  const { store, now, findingOf } = await importedSampleOverKvs();
+  const caseT = findingOf("case-t");
+  const verified = await runCheck({ repo: await openRequest(store), now }, caseT, ACTOR, CASE_T.artifactFixed);
+  expect(verified.live.verdict).toBe("VERIFIED");
+
+  let otherRequestRan = false;
+  const heldBeforePutArtifact = repoWithWriteHook(await openRequest(store), async (write) => {
+    if (write === "putArtifact" && !otherRequestRan) {
+      otherRequestRan = true;
+      await runCheck({ repo: await openRequest(store), now }, caseT, SECOND_ACTOR, CASE_T.artifactMissing);
+    }
+  });
+  const answer = await runCheck({ repo: heldBeforePutArtifact, now }, caseT, ACTOR, CASE_T.artifactFixed);
+
+  expect(otherRequestRan).toBe(true);
+  const stored = (await getFindingState({ repo: await openRequest(store), now }, caseT))?.state;
+  expect([stored?.live.artifactHash, stored?.live.verdict, stored?.finding.revision]).toEqual([hashJson(CASE_T.artifactMissing), "CONFLICT", 3]);
+  expect([answer.live.artifactHash, answer.live.verdict, answer.finding.revision]).toEqual([hashJson(CASE_T.artifactMissing), "CONFLICT", 3]);
+  expect(answer).toEqual(stored);
+  expect((await (await openRequest(store)).listCheckRuns(caseT)).map((run) => [run.actor, run.result])).toEqual([
+    ["synthetic-account-1", "ENTAILS"],
+    ["synthetic-account-2", "DISJOINT"],
+    ["synthetic-account-1", "ENTAILS"],
   ]);
 });
 

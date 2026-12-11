@@ -719,6 +719,15 @@ export function repositoryContract(name: string, makeRepository: () => Promise<R
       expect((await repo.listEvidence("a_1", "order-d")).map((record) => record.id).sort()).toEqual(["e_1", "e_2"]);
     });
 
+    // Only a reset by another request ends the generation of a repository.
+    test("a repository that no other request reset is in the active generation, also after its own reset", async () => {
+      const repo = await makeRepository();
+      await repo.putSpec(specSnapshot("spec-1"));
+      await expect(repo.assertGenerationIsActive()).resolves.toBeUndefined();
+      await repo.reset();
+      await expect(repo.assertGenerationIsActive()).resolves.toBeUndefined();
+    });
+
     test("after a reset nothing that was stored is visible, and the same ids can be used again", async () => {
       const repo = await makeRepository();
       await repo.putSpec(specSnapshot("spec-1"));

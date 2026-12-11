@@ -921,18 +921,25 @@ test("the end of a log whose head is right costs one slot read", async () => {
   expect(observed.gets.filter(isCheckRunSlot)).toEqual([`${CHECK_RUN_LOG}:4`]);
 });
 
-// A reset writes the new generation id and reads nothing, so it does not depend on
-// what the generation key holds. openKvsRepository cannot do that: it reads the key first.
-test("resetKvsRepository reads nothing, so it works when the generation key cannot be read", async () => {
+// A reset writes the new generation id and does not read the old one, so it does not
+// depend on what the generation key holds. openKvsRepository cannot do that: it reads the key
+// first. After its write, the reset reads the key once.
+test("resetKvsRepository reads nothing before its write, so it works when the generation key cannot be read", async () => {
   const store = fakeKv();
   await (await openRequest(store)).putSpec(specSnapshot("spec-1"));
   await store.set(GENERATION_KEY, 7);
   await expect(openRequest(store)).rejects.toBeInstanceOf(StoredValueError);
 
   const observed = observedKv(store);
-  await resetKvsRepository(observed.kv, "10000", seqGen());
+  const getsBeforeTheWrite: string[][] = [];
+  const noting = kvWithSetHook(observed.kv, () => {
+    getsBeforeTheWrite.push([...observed.gets]);
+    return Promise.resolve();
+  });
+  await resetKvsRepository(noting, "10000", seqGen());
 
-  expect(observed.gets).toEqual([]);
+  expect(getsBeforeTheWrite).toEqual([[]]);
+  expect(observed.gets).toEqual([GENERATION_KEY]);
   expect(observed.sets).toEqual([GENERATION_KEY]);
   expect(await store.get(GENERATION_KEY)).toBe("00000000000000000000000000000001");
   const later = await openRequest(store);
@@ -1162,4 +1169,69 @@ test("there is room for as much evidence as the log has slots left, also when th
   await expectLimitError(repo.assertRoomForEvidence("a_1", "order-d", ["e_1", "e_2"]), LIMIT_REACHED);
   await expect(repo.assertRoomForEvidence("a_1", "order-d", ["e_1", "e_2"])).rejects.toHaveProperty("key", "log:evidence:a_1:order-d");
   expect(observed.sets).toEqual([]);
+});
+
+function rejectionOf(attempt: Promise<unknown>): Promise<unknown> {
+  return attempt.then(
+    () => undefined,
+    (reason: unknown) => reason,
+  );
+}
+
+// A write operation asks, after its last write, whether the generation that it works
+// in is still the one of the project. The answer is read from the generation key each time.
+test("a request is in the active generation until another request resets the project", async () => {
+  const store = fakeKv();
+  const observed = observedKv(store);
+  const first = await openRequest(observed.kv);
+  await first.putSpec(specSnapshot("spec-1"));
+
+  await expect(first.assertGenerationIsActive()).resolves.toBeUndefined();
+  expect(observed.gets.filter((key) => key === GENERATION_KEY)).toHaveLength(2);
+
+  await resetKvsRepository(store, "10000", seqGen());
+  const rejection = await rejectionOf(first.assertGenerationIsActive());
+  expect(rejection).toBeInstanceOf(ConcurrencyError);
+  expect(rejection).toHaveProperty("key", GENERATION_KEY);
+  await expect((await openRequest(store)).assertGenerationIsActive()).resolves.toBeUndefined();
+});
+
+test("a request that reset the project itself is in the active generation, and a request that was open before is not", async () => {
+  const store = fakeKv();
+  const [first, second] = await Promise.all([openRequest(store), openRequest(store)]);
+
+  await first.reset();
+
+  await expect(first.assertGenerationIsActive()).resolves.toBeUndefined();
+  await expect(second.assertGenerationIsActive()).rejects.toBeInstanceOf(ConcurrencyError);
+});
+
+test("a reset in another project leaves a request in the active generation", async () => {
+  const store = fakeKv();
+  const first = await openRequest(store);
+  await resetKvsRepository(store, "20000", seqGen());
+  await expect(first.assertGenerationIsActive()).resolves.toBeUndefined();
+});
+
+// The generation that it is bound to is the one that it wrote.
+test("resetKvsRepository is a ConcurrencyError when another reset replaced its generation before it ended", async () => {
+  const store = fakeKv();
+  const newGeneration = seqGen();
+  let otherResetRan = false;
+  const whileTheResetReadsBack: KvLike = {
+    ...store,
+    async get(key) {
+      if (!otherResetRan) {
+        otherResetRan = true;
+        await resetKvsRepository(store, "10000", newGeneration);
+      }
+      return store.get(key);
+    },
+  };
+
+  const rejection = await rejectionOf(resetKvsRepository(whileTheResetReadsBack, "10000", newGeneration));
+
+  expect(rejection).toBeInstanceOf(ConcurrencyError);
+  expect(rejection).toHaveProperty("key", GENERATION_KEY);
+  expect(await store.get(GENERATION_KEY)).toBe("00000000000000000000000000000002");
 });

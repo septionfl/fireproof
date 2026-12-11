@@ -41,7 +41,8 @@ function digits(value: number, count: number): string {
 }
 
 // The canonical form of an ISO instant, or undefined when the text is none: no such day or time,
-// no zone, finer than a millisecond, or a year that has no four digits once it is in UTC.
+// no zone, finer than a millisecond, or a year outside 0001 to 9999 once it is in UTC.
+
 export function canonicalInstantOf(text: string): string | undefined {
   const match = ISO_INSTANT.exec(text);
   if (match === null) {
@@ -64,7 +65,7 @@ export function canonicalInstantOf(text: string): string | undefined {
   const utcMinute = minuteOfTheDay - dayShift * MINUTES_IN_A_DAY;
   const written = { year, month, day };
   const utc = dayShift === 0 ? written : dayShift > 0 ? dayAfter(written) : dayBefore(written);
-  if (utc.year < 0 || utc.year > 9999) {
+  if (utc.year < 1 || utc.year > 9999) {
     return undefined;
   }
   const date = `${digits(utc.year, 4)}-${digits(utc.month, 2)}-${digits(utc.day, 2)}`;
