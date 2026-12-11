@@ -109,6 +109,21 @@ test("the work item of a finding that needs a check again says so in its summary
   );
 });
 
+// A finding that needs action may have no evidence at all.
+test("the description of a finding without evidence says that none is recorded", async () => {
+  const state = withKnownValues((await importedSample()).stateOf("case-t"));
+  const withoutEvidence = { ...state, live: { ...state.live, evidenceIds: [] } };
+
+  expect(buildRemediationIssue(withoutEvidence, US_CORE, KEY).description.content.at(1)).toEqual(
+    bulletList(
+      "Claim: MedicationRequest.dosageInstruction on artifact case-t",
+      "Artifact revision: 0123456789ab",
+      "Verdict: Revalidation required — Synthetic explanation.",
+      "Evidence: none recorded",
+    ),
+  );
+});
+
 // The element of the summary is the element id after its first point, however many points follow.
 test("the summary names the element by its id after the first point", async () => {
   const state = await caseTInConflict();

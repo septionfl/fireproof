@@ -47,44 +47,72 @@ export interface JiraClient {
   myPermissions(projectId: string): Promise<Set<Permission>>;
   pickIssueTypeId(projectId: string): Promise<string>;
   createIssue(input: { projectId: string; issueTypeId: string; summary: string; description: AdfDoc; labels: string[]; binding: IssueBinding }): Promise<IssueRef>;
-  // The issues, at most two, that have the label and whose property holds this binding.
+  // Every issue that has the label and whose property holds this binding.
+  // When Jira has more pages than are read, the call fails and gives none.
   findIssuesByLabel(projectId: string, label: string, binding: IssueBinding): Promise<IssueRef[]>;
   getIssueStatus(issueId: string): Promise<IssueStatus | "UNAVAILABLE">;
   // By label cg-<key>, and a list for each label, so that two issues with one label are
-  // both there.
+  // both there. One page of a hundred issues, for the page of an assessment.
   listRemediationIssues(projectId: string): Promise<Map<string, RemediationIssue[]>>;
   getProjectIdByKey(projectKey: string): Promise<string | undefined>;
 }
 
-// Not strict: Jira answers with more fields than the app reads, and may add one.
+const PROJECT_ID = /^\d+$/;
+const ISSUE_ID = /^\d+$/;
+const PROJECT_KEY = /^[A-Z][A-Z0-9_]{1,9}$/;
+// The key of an issue is the key of its project, a hyphen and the number of the issue.
+const ISSUE_KEY = /^[A-Z][A-Z0-9_]{1,9}-[1-9]\d*$/;
+const REMEDIATION_LABEL = /^cg-[0-9a-f]{12}$/;
+
+// A search for a label and a list of issue types are followed for this many pages.
+const MAX_PAGES = 5;
+const FOUND_ISSUES_PER_PAGE = 50;
+
+// None of these schemas is strict, because Jira answers with more fields than the
+// app reads and may add one. A field that the app reads is held to its form.
 const MyPermissionsSchema = z.object({ permissions: z.record(z.string(), z.object({ havePermission: z.boolean() })) });
 
-// Tenant test: the array of createmeta is named issueTypes.
-const IssueTypesSchema = z.object({ issueTypes: z.array(z.object({ id: z.string(), name: z.string(), subtask: z.boolean() })) });
-const CreatedIssueSchema = z.object({ id: z.string(), key: z.string() });
+// Tenant test: the array of createmeta is named issueTypes, and total is beside it. REST API
+// v3: total counts the issue types of all pages.
+const IssueTypesSchema = z.object({
+  total: z.int().nonnegative(),
+  issueTypes: z.array(z.object({ id: z.string(), name: z.string(), subtask: z.boolean() })),
+});
+
+// The id goes into a path later (getIssueStatus), so
+// an issue that is not named as Jira names issues is refused where it arrives.
+const IssueRefShape = { id: z.string().regex(ISSUE_ID), key: z.string().regex(ISSUE_KEY) };
+const CreatedIssueSchema = z.object(IssueRefShape);
+
 // Tenant test: fields.status.name and fields.status.statusCategory.key, in an issue and in an
 // issue of a search alike.
 const StatusSchema = z.object({ name: z.string(), statusCategory: z.object({ key: z.enum(["new", "indeterminate", "done"]) }) });
 const IssueSchema = z.object({ fields: z.object({ status: StatusSchema }) });
+
 // Tenant test: an issue of a search has the value of the property at properties.contextguard,
 // with no wrapper of key and value.
 const PropertiesSchema = z.object({ contextguard: z.unknown().optional() }).optional();
-const FoundIssuesSchema = z.object({
-  issues: z.array(z.object({ id: z.string(), key: z.string(), properties: PropertiesSchema, fields: z.object({ status: StatusSchema }) })),
-});
-const ListedIssuesSchema = z.object({
-  issues: z.array(
-    z.object({ id: z.string(), key: z.string(), properties: PropertiesSchema, fields: z.object({ status: StatusSchema, labels: z.array(z.string()) }) }),
-  ),
-});
-// Strict: this value is what createIssue wrote, and anyone who may edit the issue can write
-// another one over REST. A value of another form binds the issue to nothing.
-const BindingSchema = z.strictObject({ findingId: z.string(), correlationKey: z.string(), artifactHash: z.string() });
 
-const PROJECT_ID = /^\d+$/;
-const ISSUE_ID = /^\d+$/;
-const PROJECT_KEY = /^[A-Z][A-Z0-9_]{1,9}$/;
-const REMEDIATION_LABEL = /^cg-[0-9a-f]{12}$/;
+// The search for a label reads no field of an issue: its status is asked for and
+// is not held to a form. REST API v3, search/jql: nextPageToken names the next page and is null
+// or missing on the last one. A page that is not the last and names no next one cannot be
+// followed, so it is no answer that the search can rest on.
+const FoundIssuesSchema = z
+  .object({
+    issues: z.array(z.object({ ...IssueRefShape, properties: PropertiesSchema })),
+    nextPageToken: z.string().min(1).nullish(),
+    isLast: z.boolean().optional(),
+  })
+  .refine((page) => typeof page.nextPageToken === "string" || page.isLast !== false);
+
+const ListedIssuesSchema = z.object({
+  issues: z.array(z.object({ ...IssueRefShape, properties: PropertiesSchema, fields: z.object({ status: StatusSchema, labels: z.array(z.string()) }) })),
+});
+
+// The three values decide, and whatever else
+// the property holds is left out. Anyone who may edit the issue can write the property over REST,
+// so a property without the three values binds the issue to nothing.
+const BindingSchema = z.object({ findingId: z.string(), correlationKey: z.string(), artifactHash: z.string() });
 
 const ProjectSchema = z.object({ id: z.string().regex(PROJECT_ID) });
 
@@ -101,20 +129,36 @@ function refusal(response: JiraResponse): JiraError {
 }
 
 // whatItIs is a fixed text of this module: the message of a JiraError holds nothing of the answer.
+function morePagesThanRead(response: JiraResponse, whatItIs: string): JiraError {
+  return new JiraError(response.status, `Jira has more pages of ${whatItIs} than are read.`);
+}
+
+// Jira did answer, so its status is kept when the
+// body cannot be read; after a 201 that status says that an issue exists. What json() threw is
+// not kept as a cause, because its message can quote the body.
+async function bodyOf(response: JiraResponse): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch {
+    throw new JiraError(response.status, "Jira answered with a body that could not be read.");
+  }
+}
+
 async function readAs<T>(response: JiraResponse, schema: z.ZodType<T>, whatItIs: string): Promise<T> {
-  const answer = schema.safeParse(await response.json());
+  const answer = schema.safeParse(await bodyOf(response));
   if (!answer.success) {
     throw new JiraError(response.status, `Jira answered with ${whatItIs} in a form that is not known.`);
   }
   return answer.data;
 }
 
-async function answerOfSearch<T>(request: RequestJira, search: Record<string, unknown>, schema: z.ZodType<T>): Promise<T> {
-  const response = await request("/rest/api/3/search/jql", { method: "POST", body: JSON.stringify(search) });
-  if (response.status >= 400) {
+// A read was done when Jira answers with 200, and
+// with no other status.
+async function readWhenOk<T>(response: JiraResponse, schema: z.ZodType<T>, whatItIs: string): Promise<T> {
+  if (response.status !== 200) {
     throw refusal(response);
   }
-  return readAs(response, schema, "issues");
+  return readAs(response, schema, whatItIs);
 }
 
 function statusOf(status: z.infer<typeof StatusSchema>): IssueStatus {
@@ -130,30 +174,44 @@ function isSameBinding(left: IssueBinding | undefined, right: IssueBinding): boo
   return left?.findingId === right.findingId && left.correlationKey === right.correlationKey && left.artifactHash === right.artifactHash;
 }
 
+type IssueType = z.infer<typeof IssueTypesSchema>["issueTypes"][number];
+
+// Createmeta gives a page of issue types (REST API
+// v3: fifty unless asked otherwise, from startAt). The first request is the plan's, with no query.
+async function issueTypesOf(request: RequestJira, projectId: string): Promise<IssueType[]> {
+  const path = `/rest/api/3/issue/createmeta/${projectId}/issuetypes`;
+  const issueTypes: IssueType[] = [];
+  for (let pageNumber = 1; ; pageNumber += 1) {
+    const response = await request(pageNumber === 1 ? path : `${path}?startAt=${String(issueTypes.length)}`);
+    const page = await readWhenOk(response, IssueTypesSchema, "issue types");
+    issueTypes.push(...page.issueTypes);
+    if (issueTypes.length >= page.total) {
+      return issueTypes;
+    }
+    if (pageNumber === MAX_PAGES) {
+      throw morePagesThanRead(response, "issue types");
+    }
+  }
+}
+
 export function createJiraClient(request: RequestJira): JiraClient {
   return {
     async myPermissions(projectId) {
       assertProjectId(projectId);
       const response = await request(`/rest/api/3/mypermissions?projectId=${projectId}&permissions=${PERMISSIONS.join(",")}`);
-      if (response.status >= 400) {
-        throw refusal(response);
-      }
-      const answered = new Map(Object.entries((await readAs(response, MyPermissionsSchema, "permissions")).permissions));
+      const answered = new Map(Object.entries((await readWhenOk(response, MyPermissionsSchema, "permissions")).permissions));
       return new Set(PERMISSIONS.filter((permission) => answered.get(permission)?.havePermission === true));
     },
 
-    // The type named Task that is no subtask, or else the first that is no subtask.
+    // The type named Task that is no subtask, of all pages, or else
+    // the first that is no subtask.
     async pickIssueTypeId(projectId) {
       assertProjectId(projectId);
-      const response = await request(`/rest/api/3/issue/createmeta/${projectId}/issuetypes`);
-      if (response.status >= 400) {
-        throw refusal(response);
-      }
-      const { issueTypes } = await readAs(response, IssueTypesSchema, "issue types");
-      const ofWorkItems = issueTypes.filter((issueType) => !issueType.subtask);
+      const ofWorkItems = (await issueTypesOf(request, projectId)).filter((issueType) => !issueType.subtask);
       const picked = ofWorkItems.find((issueType) => issueType.name === "Task") ?? ofWorkItems.at(0);
       if (picked === undefined) {
-        throw new JiraError(response.status, "Jira named no issue type that is not a subtask.");
+        // Every page was answered with 200.
+        throw new JiraError(200, "Jira named no issue type that is not a subtask.");
       }
       return picked.id;
     },
@@ -174,14 +232,30 @@ export function createJiraClient(request: RequestJira): JiraClient {
       return { id, key };
     },
 
+    // One page can show a single issue with the
+    // binding while a later page holds another, so every page is read before an issue is given.
+    // When Jira names a page after the last one that is read, nothing is given:
+    // the caller would link an issue as the only one, or create one beside it.
     async findIssuesByLabel(projectId, label, binding) {
       assertProjectId(projectId);
       if (!REMEDIATION_LABEL.test(label)) {
         throw new JiraPathError("A work item label is cg- and twelve hexadecimal digits.");
       }
-      const search = { jql: `project = ${projectId} AND labels = "${label}"`, fields: ["status"], properties: ["contextguard"], maxResults: 2 };
-      const { issues } = await answerOfSearch(request, search, FoundIssuesSchema);
-      return issues.filter((issue) => isSameBinding(bindingOf(issue.properties), binding)).map(({ id, key }) => ({ id, key }));
+      const search = { jql: `project = ${projectId} AND labels = "${label}"`, fields: ["status"], properties: ["contextguard"], maxResults: FOUND_ISSUES_PER_PAGE };
+      const bound: IssueRef[] = [];
+      let nextPageToken: string | undefined;
+      for (let pageNumber = 1; ; pageNumber += 1) {
+        const response = await request("/rest/api/3/search/jql", { method: "POST", body: JSON.stringify(nextPageToken === undefined ? search : { ...search, nextPageToken }) });
+        const page = await readWhenOk(response, FoundIssuesSchema, "issues");
+        bound.push(...page.issues.filter((issue) => isSameBinding(bindingOf(issue.properties), binding)).map(({ id, key }) => ({ id, key })));
+        nextPageToken = page.nextPageToken ?? undefined;
+        if (nextPageToken === undefined) {
+          return bound;
+        }
+        if (pageNumber === MAX_PAGES) {
+          throw morePagesThanRead(response, "issues");
+        }
+      }
     },
 
     // asUser: an issue that the caller may not see, or that is gone, is answered with 403 or 404.
@@ -193,17 +267,17 @@ export function createJiraClient(request: RequestJira): JiraClient {
       if (response.status === 403 || response.status === 404) {
         return "UNAVAILABLE";
       }
-      if (response.status >= 400) {
-        throw refusal(response);
-      }
-      return statusOf((await readAs(response, IssueSchema, "an issue")).fields.status);
+      return statusOf((await readWhenOk(response, IssueSchema, "an issue")).fields.status);
     },
 
     // One page of 100 issues, which the README names as a limit.
+    // A next page is not followed: the list is for the page of an assessment, and what guards
+    // against a second work item is findIssuesByLabel.
     async listRemediationIssues(projectId) {
       assertProjectId(projectId);
       const search = { jql: `project = ${projectId} AND labels = "contextguard"`, fields: ["labels", "status"], properties: ["contextguard"], maxResults: 100 };
-      const { issues } = await answerOfSearch(request, search, ListedIssuesSchema);
+      const response = await request("/rest/api/3/search/jql", { method: "POST", body: JSON.stringify(search) });
+      const { issues } = await readWhenOk(response, ListedIssuesSchema, "issues");
       const byLabel = new Map<string, RemediationIssue[]>();
       for (const issue of issues) {
         const listed = { id: issue.id, key: issue.key, status: statusOf(issue.fields.status), binding: bindingOf(issue.properties) };
@@ -222,10 +296,7 @@ export function createJiraClient(request: RequestJira): JiraClient {
       if (response.status === 404) {
         return undefined;
       }
-      if (response.status >= 400) {
-        throw refusal(response);
-      }
-      return (await readAs(response, ProjectSchema, "a project")).id;
+      return (await readWhenOk(response, ProjectSchema, "a project")).id;
     },
   };
 }

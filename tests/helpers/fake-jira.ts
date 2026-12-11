@@ -1,4 +1,4 @@
-import type { IssueBinding, IssueStatus, JiraClient, Permission, RemediationIssue } from "../../src/adapters/jira";
+import { JiraError, type IssueBinding, type IssueStatus, type JiraClient, type Permission, type RemediationIssue } from "../../src/adapters/jira";
 
 export type FakeIssue = { id: string; key: string; projectId: string; summary: string; labels: string[]; binding: IssueBinding; status: IssueStatus };
 
@@ -19,6 +19,11 @@ export type FakeJira = {
 const STATUS_NAMES: Record<IssueStatus["category"], string> = { new: "To Do", indeterminate: "In Progress", done: "Done" };
 
 const REMEDIATION_LABEL = /^cg-[0-9a-f]{12}$/;
+
+// What the client reads. A search for a label follows five pages of fifty
+// issues and fails when there are more, and the list is one page of a hundred.
+const FOUND_ISSUES_AT_MOST = 250;
+const LISTED_ISSUES_AT_MOST = 100;
 
 // The project of the spike: key MHI, id 10000, and "Task" with the id 10005.
 const PROJECT = { id: "10000", key: "MHI", taskIssueTypeId: "10005" };
@@ -80,16 +85,15 @@ export function fakeJira(options: { permissions: Permission[] }): FakeJira {
           return issue;
         });
       },
-      // As the client does: the search gives at most two issues with the label, and of those the
-      // ones with this binding count.
+      // As the client does: of the issues with the label, the ones with this binding count.
       findIssuesByLabel(projectId, label, binding) {
-        return answering("findIssuesByLabel", `${projectId} ${label}`, () =>
-          created
-            .filter((issue) => issue.projectId === projectId && issue.labels.includes(label))
-            .slice(0, 2)
-            .filter((issue) => isSameBinding(issue.binding, binding))
-            .map(({ id, key }) => ({ id, key })),
-        );
+        return answering("findIssuesByLabel", `${projectId} ${label}`, () => {
+          const withLabel = created.filter((issue) => issue.projectId === projectId && issue.labels.includes(label));
+          if (withLabel.length > FOUND_ISSUES_AT_MOST) {
+            throw new JiraError(200, "The fake holds more issues with this label than the client reads.");
+          }
+          return withLabel.filter((issue) => isSameBinding(issue.binding, binding)).map(({ id, key }) => ({ id, key }));
+        });
       },
       getIssueStatus(issueId) {
         return answering("getIssueStatus", issueId, () => created.find((issue) => issue.id === issueId)?.status ?? "UNAVAILABLE");
@@ -97,7 +101,8 @@ export function fakeJira(options: { permissions: Permission[] }): FakeJira {
       listRemediationIssues(projectId) {
         return answering("listRemediationIssues", projectId, () => {
           const byLabel = new Map<string, RemediationIssue[]>();
-          for (const issue of created.filter((candidate) => candidate.projectId === projectId && candidate.labels.includes("contextguard"))) {
+          const withLabel = created.filter((candidate) => candidate.projectId === projectId && candidate.labels.includes("contextguard"));
+          for (const issue of withLabel.slice(0, LISTED_ISSUES_AT_MOST)) {
             const listed = { id: issue.id, key: issue.key, status: issue.status, binding: issue.binding };
             for (const label of issue.labels.filter((candidate) => REMEDIATION_LABEL.test(candidate))) {
               byLabel.set(label, [...(byLabel.get(label) ?? []), listed]);

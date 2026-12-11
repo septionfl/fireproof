@@ -44,6 +44,52 @@ test("the fake finds both of two issues with one label and one binding, and none
   expect([...(await jira.client.listRemediationIssues("20000"))]).toEqual([]);
 });
 
+// The client reads on, so an issue with the binding is found behind any number of
+// issues that have the label and another binding.
+test("the fake finds an issue with the binding behind two issues with the label and another binding", async () => {
+  const jira = fakeJira({ permissions: [] });
+  const otherBinding = { ...BINDING, artifactHash: "b".repeat(64) };
+  await jira.client.createIssue({ ...NEW_ISSUE, binding: otherBinding });
+  await jira.client.createIssue({ ...NEW_ISSUE, binding: otherBinding });
+  const third = await jira.client.createIssue(NEW_ISSUE);
+
+  expect(await jira.client.findIssuesByLabel("10000", LABEL, BINDING)).toEqual([third]);
+});
+
+// The client reads five pages of fifty, and fails when the label has more issues.
+test("the fake gives all 250 issues with one label and one binding, and fails the search at 251", async () => {
+  const jira = fakeJira({ permissions: [] });
+  for (let number = 1; number <= 250; number += 1) {
+    await jira.client.createIssue(NEW_ISSUE);
+  }
+  expect(await jira.client.findIssuesByLabel("10000", LABEL, BINDING)).toHaveLength(250);
+
+  await jira.client.createIssue(NEW_ISSUE);
+  const rejection: unknown = await jira.client.findIssuesByLabel("10000", LABEL, BINDING).then(
+    () => {
+      throw new Error("the search was not refused");
+    },
+    (reason: unknown) => reason,
+  );
+  expect(rejection).toBeInstanceOf(JiraError);
+  expect(rejection).toHaveProperty("status", 200);
+});
+
+// The client lists one page of a hundred issues, so
+// a test must not see an issue through the fake that the client would not list.
+test("the fake lists the first hundred of 101 issues with the label contextguard", async () => {
+  const jira = fakeJira({ permissions: [] });
+  for (let number = 1; number <= 101; number += 1) {
+    await jira.client.createIssue({ ...NEW_ISSUE, labels: ["contextguard", `cg-${number.toString(16).padStart(12, "0")}`] });
+  }
+
+  const listed = await jira.client.listRemediationIssues("10000");
+
+  expect([...listed.values()].flat()).toHaveLength(100);
+  expect(listed.has("cg-000000000064")).toBe(true);
+  expect(listed.has("cg-000000000065")).toBe(false);
+});
+
 test("setStatus moves an issue of the fake, and an issue that it does not hold has no status", async () => {
   const jira = fakeJira({ permissions: [] });
   const issue = await jira.client.createIssue(NEW_ISSUE);

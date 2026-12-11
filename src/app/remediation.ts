@@ -49,7 +49,8 @@ export function buildRemediationIssue(
         `Claim: ${finding.elementId} on artifact ${finding.artifactName}`,
         `Artifact revision: ${live.artifactHash.slice(0, 12)}`,
         `Verdict: ${VERDICT_LABELS[live.verdict]} — ${live.explanation}`,
-        `Evidence: ${live.evidenceIds.join(", ")}`,
+        // The text for a finding that has no evidence.
+        `Evidence: ${live.evidenceIds.length === 0 ? "none recorded" : live.evidenceIds.join(", ")}`,
       ]),
       { type: "paragraph", content: [{ type: "text", text: "Acceptance criteria", marks: [{ type: "strong" }] }] },
       bulletList([

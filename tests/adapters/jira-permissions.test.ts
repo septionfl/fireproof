@@ -49,6 +49,22 @@ test.each(["10 OR 1", "10000&permissions=ADMINISTER_JIRA", "", "10000/../1", "ab
   expect(jira.calls).toEqual([]);
 });
 
+// Permissions are read from an answer with 200 only, whatever the body holds.
+test.each([202, 302])("an answer with status %i and permissions in its body is a JiraError with that status", async (status) => {
+  const jira = jiraAnswering(status, permissionsBody({ BROWSE_PROJECTS: true, ADMINISTER_PROJECTS: true, CREATE_ISSUES: true }));
+  const rejection: unknown = await createJiraClient(jira.request)
+    .myPermissions("10000")
+    .then(
+      () => {
+        throw new Error("the call was not refused");
+      },
+      (reason: unknown) => reason,
+    );
+  expect(rejection).toBeInstanceOf(JiraError);
+  expect(rejection).toHaveProperty("status", status);
+  expect(rejection).toHaveProperty("message", `Jira answered with status ${String(status)}.`);
+});
+
 test.each([400, 401, 403, 404, 500, 503])("an answer with status %i is a JiraError with that status", async (status) => {
   const jira = jiraAnswering(status, { errorMessages: ["Synthetic failure"] });
   const rejection: unknown = await createJiraClient(jira.request)
