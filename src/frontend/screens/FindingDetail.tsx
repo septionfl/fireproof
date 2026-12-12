@@ -69,12 +69,16 @@ export function FindingDetail({ findingId, onFailedUnseen }: Props) {
   // Counts the checks of this screen, so that the finding is read again after each. What is shown
   // stays until the new answer is there.
   const [checks, setChecks] = useState(0);
+  // Until that answer is there, the screen has the artifact of before the check, and the
+  // modal of a revalidation would start from it.
+  const [isReadingAgain, setIsReadingAgain] = useState(false);
 
   useEffect(() => {
     let isCurrent = true;
     load<FindingView>("getFinding", { findingId }, (settled) => {
       if (isCurrent) {
         setView(settled);
+        setIsReadingAgain(false);
       }
     });
     return () => {
@@ -95,7 +99,9 @@ export function FindingDetail({ findingId, onFailedUnseen }: Props) {
   return (
     <PageOfFinding
       view={view.data}
+      isReadingAgain={isReadingAgain}
       onChecked={() => {
+        setIsReadingAgain(true);
         setChecks((count) => count + 1);
       }}
       onFailedUnseen={onFailedUnseen}
@@ -103,9 +109,9 @@ export function FindingDetail({ findingId, onFailedUnseen }: Props) {
   );
 }
 
-type PageProps = { view: FindingView; onChecked: () => void; onFailedUnseen: (message: string | undefined) => void };
+type PageProps = { view: FindingView; isReadingAgain: boolean; onChecked: () => void; onFailedUnseen: (message: string | undefined) => void };
 
-function PageOfFinding({ view, onChecked, onFailedUnseen }: PageProps) {
+function PageOfFinding({ view, isReadingAgain, onChecked, onFailedUnseen }: PageProps) {
   const { row, live, spec } = view;
   const [isChecking, setIsChecking] = useState(false);
   const [failure, setFailure] = useState<string | undefined>(undefined);
@@ -151,7 +157,14 @@ function PageOfFinding({ view, onChecked, onFailedUnseen }: PageProps) {
         </Text>
       </Stack>
       <Heading size="small">Evidence</Heading>
-      <DynamicTable head={EVIDENCE_HEAD} rows={view.evidence.map((record) => evidenceRowOf(record, spec.targetHash))} />
+      {/* The text of a finding without evidence. It is not
+          the emptyView of the table: @forge/react 12.6.1 types that prop as an element and sends
+          it over the bridge as it is, where the cells are made into a ForgeDoc first. */}
+      {view.evidence.length === 0 ? (
+        <Text>No evidence recorded.</Text>
+      ) : (
+        <DynamicTable head={EVIDENCE_HEAD} rows={view.evidence.map((record) => evidenceRowOf(record, spec.targetHash))} />
+      )}
       <Heading size="small">Scope and limitations</Heading>
       <Text>{live.scope}</Text>
       <List type="unordered">
@@ -171,7 +184,7 @@ function PageOfFinding({ view, onChecked, onFailedUnseen }: PageProps) {
             <Revalidate
               findingId={row.id}
               artifact={view.artifact.resource}
-              isDisabled={isChecking}
+              isDisabled={isChecking || isReadingAgain}
               onChecked={onChecked}
               onSent={() => {
                 setFailure(undefined);

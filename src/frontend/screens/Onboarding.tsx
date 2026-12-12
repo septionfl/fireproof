@@ -119,8 +119,10 @@ export function ImportBundle({ isDisabled, onOpened, onFailedUnseen }: ImportBun
 
   return (
     <>
+      {/* The button waits for an import that is under way. A modal that was opened again
+          would take the answer to the first import for its own. */}
       <Button
-        isDisabled={isDisabled}
+        isDisabled={isDisabled || isImporting}
         onClick={() => {
           bundleJson.current = "";
           setFailure(undefined);
