@@ -8,7 +8,7 @@ import { MemoryRepository } from "../../src/app/memory-repo";
 import { MultipleMatchesError, PENDING_TIMEOUT_MS, RETRY_NOT_BEFORE_MS, UncertainOutcomeError, createRemediation, type RemediationDeps } from "../../src/app/remediation";
 import { ConcurrencyError, LimitError, type Repository } from "../../src/app/repository";
 import { closedByCheckAfterWorkItem, getFindingState, runCheck } from "../../src/app/revalidate";
-import type { Remediation } from "../../src/app/types";
+import type { Finding, HistoryEntry, Remediation } from "../../src/app/types";
 import { hashJson } from "../../src/engine/canonical";
 import { CASE_T } from "../../src/sample/case-t";
 import { buildSampleBundle } from "../../src/sample/sample-bundle";
@@ -16,6 +16,7 @@ import { medicationRequest } from "../helpers/bundles";
 import { fakeJira, type FakeIssue, type FakeJira } from "../helpers/fake-jira";
 import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
+import { observedKv } from "../helpers/observed-kv";
 import { failingOnce, observedRepo, repoWithWriteHook } from "../helpers/observed-repo";
 
 const ACTOR: Actor = { accountId: "synthetic-account-1" };
@@ -379,6 +380,54 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
     expect(await remediationOf(scene)).toMatchObject({ state: "CREATED", correlationKey: "000000000002" });
   });
 
+  // A refusal says that the try that got it made no
+  // issue. It says nothing about an earlier try with the same key, so the work item stays one
+  // whose outcome is not known, with its key, and the issue of the earlier try is found by it.
+  test.each<{ name: string; firstTry: (scene: Scene) => Promise<string> }>([
+    {
+      name: "a create that Jira answered with 504 after it made the issue",
+      firstTry: async ({ jira, deps, findingId }) => {
+        jira.failNextCreateAfterItStored(new JiraError(504, "synthetic gateway timeout"));
+        expect(await rejectionOf(createRemediation(deps, PROJECT_ID, findingId, ACTOR))).toBeInstanceOf(UncertainOutcomeError);
+        return "000000000001";
+      },
+    },
+    {
+      name: "a create that stopped after Jira made the issue",
+      firstTry: async (scene) => {
+        await withRemediation(scene, { state: "PENDING_CREATE", correlationKey: "0123456789ab", startedAt: START, forArtifactHash: MISSING_HASH });
+        await issueInJira(scene, "0123456789ab");
+        return "0123456789ab";
+      },
+    },
+  ])("a second try that Jira refuses leaves the issue of the first try to be found: $name", async ({ firstTry }) => {
+    const scene = await conflictOfCaseT(open);
+    const { jira, deps, findingId, setNow } = scene;
+    const correlationKey = await firstTry(scene);
+    const label = `cg-${correlationKey}`;
+    expect(jira.created.map((issue) => issue.key)).toEqual(["MHI-1"]);
+
+    // Another caller, to whom Jira shows no issue, says that none was created, and is refused.
+    const ofAnother = fakeJira({ permissions: ["BROWSE_PROJECTS", "CREATE_ISSUES"] });
+    ofAnother.failNext("pickIssueTypeId", new JiraError(400, "synthetic refusal"));
+    setNow(SIXTY_ONE_SECONDS_LATER);
+    const refusal = await rejectionOf(createRemediation({ ...deps, jira: ofAnother.client }, PROJECT_ID, findingId, ACTOR, { confirmCreateAnyway: true }));
+
+    const retryNotBefore = "2026-12-12T03:02:01.000Z";
+    expect(uncertainOf(refusal)).toEqual({ message: notConfirmed(retryNotBefore), correlationKey, retryNotBefore });
+    expect(ofAnother.calls).toEqual([`findIssuesByLabel 10000 ${label}`, "pickIssueTypeId 10000"]);
+    expect(await remediationOf(scene)).toEqual({ state: "UNCERTAIN", correlationKey, since: SIXTY_ONE_SECONDS_LATER, retryNotBefore, forArtifactHash: MISSING_HASH });
+
+    // The first caller again, with no confirmation, once the new time has come.
+    forgetCalls(jira);
+    setNow(retryNotBefore);
+    expect(await createRemediation(deps, PROJECT_ID, findingId, ACTOR)).toEqual({ id: "10000", key: "MHI-1" });
+    expect(jira.calls).toEqual([`findIssuesByLabel 10000 ${label}`]);
+    expect(await remediationOf(scene)).toMatchObject({ state: "CREATED", correlationKey, issueId: "10000", issueKey: "MHI-1" });
+    expect(jira.created.map((issue) => issue.key)).toEqual(["MHI-1"]);
+    expect(ofAnother.created).toEqual([]);
+  });
+
   test("other client errors are uncertain", async () => {
     const scene = await conflictOfCaseT(open);
     const { jira, findingId } = scene;
@@ -692,6 +741,104 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
     expect(await rejectionOf(createRemediation(deps, PROJECT_ID, `f_${"0".repeat(32)}`, ACTOR))).toBeInstanceOf(NotFoundError);
     expect(jira.calls).toEqual([]);
   });
+});
+
+function bytesOf(value: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(value)).length;
+}
+
+// The record that a create would store if Jira named the issue with the longest id
+// and key that the adapter takes, 19 digits and a project key of 10 characters with 19 digits.
+function createdWithTheLongestIssue(finding: Finding): Finding {
+  const longest: Remediation = {
+    state: "CREATED",
+    correlationKey: "000000000001",
+    issueId: "9".repeat(19),
+    issueKey: `${"Z".repeat(10)}-${"9".repeat(19)}`,
+    createdAt: START,
+    forArtifactHash: MISSING_HASH,
+  };
+  return { ...finding, remediation: longest, revision: finding.revision + 2 };
+}
+
+// A history entry of the size that the review's scenario had: it names 18 evidence records, which
+// the earlier limits let one artifact have. The repository holds a finding to its schema and
+// to the size of a value, not to the limits of an import.
+function largeEntryOf(finding: Finding, index: number): HistoryEntry {
+  const minute = String(Math.floor(index / 60)).padStart(2, "0");
+  const second = String(index % 60).padStart(2, "0");
+  return {
+    ...finding.recorded,
+    evidenceIds: Array.from({ length: 18 }, (_, evidence) => `e_${String(evidence).padStart(32, "0")}`),
+    at: `2026-12-11T04:${minute}:${second}.000Z`,
+    actor: ACTOR.accountId,
+    versions: CURRENT_VERSIONS,
+    trigger: "REASSESS",
+  };
+}
+
+// The finding of case-t with as much history as makes sizeOf give this number of bytes for it.
+// The name of the actor of the last entry takes up what a whole entry would overshoot.
+async function caseTGrownTo({ repo, findingId }: Scene, bytes: number, sizeOf: (finding: Finding) => number): Promise<Finding> {
+  const stored = await repo.getFinding(findingId);
+  if (stored === undefined) {
+    throw new Error(`there is no finding ${findingId}`);
+  }
+  const withHistory = (history: HistoryEntry[]): Finding => ({ ...stored, history, revision: stored.revision + 1 });
+  let history = stored.history;
+  for (let next = [...history, largeEntryOf(stored, history.length)]; sizeOf(withHistory(next)) <= bytes; next = [...history, largeEntryOf(stored, history.length)]) {
+    history = next;
+  }
+  const last = history.at(-1);
+  if (last === undefined) {
+    throw new Error("the finding has no history");
+  }
+  const padding = "x".repeat(bytes - sizeOf(withHistory(history)));
+  const grown = await repo.putFinding({ ...stored, history: [...history.slice(0, -1), { ...last, actor: `${last.actor}${padding}` }] }, stored.revision);
+  expect(sizeOf(grown)).toBe(bytes);
+  return grown;
+}
+
+// What the create writes last is the
+// largest record of the three, and its size is known but for the id and the key of the issue. So
+// the record is measured with the longest of both before the first write and before Jira is
+// asked: an issue that the finding can never name is not created.
+test.each<{ name: string; bytes: number; sizeOf: (finding: Finding) => number; outcome: "CREATED" | "refused" }>([
+  // The review's scenario: PENDING_CREATE fits, and CREATED does not with any id.
+  { name: "a finding of 229,791 bytes", bytes: 229_791, sizeOf: bytesOf, outcome: "refused" },
+  {
+    name: "a finding whose CREATED record with the longest id and key has 230,001 bytes",
+    bytes: 230_001,
+    sizeOf: (finding) => bytesOf(createdWithTheLongestIssue(finding)),
+    outcome: "refused",
+  },
+  {
+    name: "a finding whose CREATED record with the longest id and key has 230,000 bytes",
+    bytes: 230_000,
+    sizeOf: (finding) => bytesOf(createdWithTheLongestIssue(finding)),
+    outcome: "CREATED",
+  },
+])("$name: the work item is $outcome", async ({ bytes, sizeOf, outcome }) => {
+  const observed = observedKv(fakeKv());
+  const scene = await conflictOfCaseT(() => openKvsRepository(observed.kv, PROJECT_ID, seqGen()));
+  const { repo, jira, deps, findingId } = scene;
+  const grown = await caseTGrownTo(scene, bytes, sizeOf);
+  observed.sets.length = 0;
+
+  const attempt = createRemediation(deps, PROJECT_ID, findingId, ACTOR);
+
+  if (outcome === "CREATED") {
+    expect(await attempt).toEqual({ id: "10000", key: "MHI-1" });
+    expect(await repo.getFinding(findingId)).toMatchObject({ revision: grown.revision + 2, remediation: { state: "CREATED", issueKey: "MHI-1" } });
+  } else {
+    const refusal = await rejectionOf(attempt);
+    expect(refusal).toBeInstanceOf(LimitError);
+    expect(refusal).toHaveProperty("message", "Too large to store.");
+    expect(observed.sets).toEqual([]);
+    expect(jira.calls).toEqual([]);
+    expect(jira.created).toEqual([]);
+    expect(await repo.getFinding(findingId)).toEqual(grown);
+  }
 });
 
 // A clock that moves one second at every reading, so that what happens later has a later time.

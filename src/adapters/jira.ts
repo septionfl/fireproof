@@ -58,10 +58,15 @@ export interface JiraClient {
 }
 
 const PROJECT_ID = /^\d+$/;
-const ISSUE_ID = /^\d+$/;
+// An id and the number of a key have 19 digits at most, which is as long as a
+// 64-bit number gets. With a longest form, a create can ask whether the finding has room for the
+// issue before Jira is asked to make one.
+const ISSUE_ID = /^\d{1,19}$/;
 const PROJECT_KEY = /^[A-Z][A-Z0-9_]{1,9}$/;
 // The key of an issue is the key of its project, a hyphen and the number of the issue.
-const ISSUE_KEY = /^[A-Z][A-Z0-9_]{1,9}-[1-9]\d*$/;
+const ISSUE_KEY = /^[A-Z][A-Z0-9_]{1,9}-[1-9]\d{0,18}$/;
+// The longest id and the longest key that pass the two patterns above.
+export const LONGEST_ISSUE_REF: IssueRef = { id: "9".repeat(19), key: `${"Z".repeat(10)}-${"9".repeat(19)}` };
 const REMEDIATION_LABEL = /^cg-[0-9a-f]{12}$/;
 
 // A search for a label and a list of issue types are followed for this many pages.
@@ -174,7 +179,18 @@ function isSameBinding(left: IssueBinding | undefined, right: IssueBinding): boo
   return left?.findingId === right.findingId && left.correlationKey === right.correlationKey && left.artifactHash === right.artifactHash;
 }
 
-export function createJiraClient(request: RequestJira): JiraClient {
+export function createJiraClient(requestJira: RequestJira): JiraClient {
+  // A request whose promise is rejected was not
+  // answered, so it has no status, and gets 0, which no answer has. What the transport threw is
+  // not kept as a cause: its message can name the path, and with it the id of an issue.
+  const request: RequestJira = async (path, init) => {
+    try {
+      return await requestJira(path, init);
+    } catch {
+      throw new JiraError(0, "Jira did not answer the request.");
+    }
+  };
+
   return {
     async myPermissions(projectId) {
       assertProjectId(projectId);

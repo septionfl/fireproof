@@ -1,6 +1,16 @@
 import { expect, test } from "vitest";
 
-import { DEFINITE_REJECTION_STATUSES, JiraError, JiraPathError, createJiraClient, type AdfDoc, type IssueBinding, type RequestJira } from "../../src/adapters/jira";
+import {
+  DEFINITE_REJECTION_STATUSES,
+  JiraError,
+  JiraPathError,
+  LONGEST_ISSUE_REF,
+  createJiraClient,
+  type AdfDoc,
+  type IssueBinding,
+  type JiraClient,
+  type RequestJira,
+} from "../../src/adapters/jira";
 
 type Call = { path: string; method: string | undefined; body: unknown };
 type Answer = { status: number; body: unknown };
@@ -259,9 +269,23 @@ test.each([
   { name: "no key", body: { id: "10001" } },
   { name: "a key in small letters", body: { id: "10001", key: "mhi-2" } },
   { name: "a key without a number", body: { id: "10001", key: "MHI-" } },
+  // An id and the number of a key have 19 digits at most.
+  { name: "an id of 20 digits", body: { id: "1".repeat(20), key: "MHI-2" } },
+  { name: "a key whose number has 20 digits", body: { id: "10001", key: `MHI-${"1".repeat(20)}` } },
 ])("createIssue is a JiraError with status 201 when the answer has $name", async ({ body }) => {
   const jira = jiraAnswering({ status: 201, body });
   await expectJiraError(createJiraClient(jira.request).createIssue(NEW_ISSUE), 201, "Jira answered with a created issue in a form that is not known.");
+});
+
+// A create asks, before its first write, whether
+// the finding can hold the issue that Jira will name. So the names of an issue have a longest
+// form: an id of 19 digits, which is as long as a 64-bit number gets, and a key of a project key
+// of 10 characters (as getProjectIdByKey takes it) and a number of 19 digits.
+test("the longest issue that the client takes has an id of 19 digits and a key of 10 characters, a hyphen and 19 digits", async () => {
+  expect(LONGEST_ISSUE_REF).toEqual({ id: "9".repeat(19), key: `${"Z".repeat(10)}-${"9".repeat(19)}` });
+
+  const jira = jiraAnswering({ status: 201, body: LONGEST_ISSUE_REF });
+  expect(await createJiraClient(jira.request).createIssue(NEW_ISSUE)).toEqual(LONGEST_ISSUE_REF);
 });
 
 // The status stays known, because after 201 an issue
@@ -408,6 +432,12 @@ test.each([
   await expectJiraError(createJiraClient(jiraAnswering(answer).request).listRemediationIssues("10000"), answer.status);
 });
 
+// The issue that a search finds is stored as the work item too.
+test("findIssuesByLabel is a JiraError with status 200 when an issue has an id of 20 digits", async () => {
+  const jira = jiraAnswering(searchAnswer(found("1".repeat(20), "MHI-1", { status: TO_DO }, BINDING)));
+  await expectJiraError(createJiraClient(jira.request).findIssuesByLabel("10000", LABEL, BINDING), 200, "Jira answered with issues in a form that is not known.");
+});
+
 test("findIssuesByLabel and listRemediationIssues are a JiraError with status 200 when the body of the answer is cut off", async () => {
   await expectJiraError(createJiraClient(jiraAnsweringWithCutOffBody(200)).findIssuesByLabel("10000", LABEL, BINDING), 200, BODY_NOT_READ);
   await expectJiraError(createJiraClient(jiraAnsweringWithCutOffBody(200)).listRemediationIssues("10000"), 200, BODY_NOT_READ);
@@ -453,7 +483,7 @@ test("getIssueStatus is a JiraError with status 200 when the body of the answer 
   await expectJiraError(createJiraClient(jiraAnsweringWithCutOffBody(200)).getIssueStatus("10001"), 200, BODY_NOT_READ);
 });
 
-test.each(["MHI-2", "10001/../10002", "10001?fields=description", "", "1e3"])("getIssueStatus refuses the issue id %j without a request", async (issueId) => {
+test.each(["MHI-2", "10001/../10002", "10001?fields=description", "", "1e3", "1".repeat(20)])("getIssueStatus refuses the issue id %j without a request", async (issueId) => {
   const jira = jiraAnswering();
   await expect(createJiraClient(jira.request).getIssueStatus(issueId)).rejects.toBeInstanceOf(JiraPathError);
   expect(jira.calls).toEqual([]);
@@ -537,6 +567,28 @@ test.each<{ name: string; contextguard: unknown }>([
   expect([...(await createJiraClient(jira.request).listRemediationIssues("10000"))]).toEqual([
     [LABEL, [{ id: "10001", key: "MHI-2", status: { statusName: "To Do", category: "new" }, binding: undefined }]],
   ]);
+});
+
+// A request whose promise is rejected was not
+// answered, so the error has the status 0, which no answer has. Its text is fixed, and what the
+// transport threw is not kept: that can name the path of the request, and with it an issue.
+test.each<{ name: string; call: (jira: JiraClient) => Promise<unknown> }>([
+  { name: "myPermissions", call: (jira) => jira.myPermissions("10000") },
+  { name: "pickIssueTypeId", call: (jira) => jira.pickIssueTypeId("10000") },
+  { name: "createIssue", call: (jira) => jira.createIssue(NEW_ISSUE) },
+  { name: "findIssuesByLabel", call: (jira) => jira.findIssuesByLabel("10000", LABEL, BINDING) },
+  { name: "getIssueStatus", call: (jira) => jira.getIssueStatus("10001") },
+  { name: "listRemediationIssues", call: (jira) => jira.listRemediationIssues("10000") },
+  { name: "getProjectIdByKey", call: (jira) => jira.getProjectIdByKey("MHI") },
+])("$name is a JiraError with status 0 and a fixed text when the request is not answered", async ({ call }) => {
+  const unanswered: RequestJira = (path) => Promise.reject(new TypeError(`fetch failed for ${path}`));
+
+  const rejection = await rejectionOf(call(createJiraClient(unanswered)));
+
+  expect(rejection).toBeInstanceOf(JiraError);
+  expect(rejection).toMatchObject({ status: 0, message: "Jira did not answer the request." });
+  expect(rejection instanceof Error ? rejection.cause : "no error").toBeUndefined();
+  expect(DEFINITE_REJECTION_STATUSES.has(0)).toBe(false);
 });
 
 // getProjectIdByKey.

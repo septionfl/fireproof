@@ -6,6 +6,7 @@ import type { AssessmentListItem, AssessmentPage, FindingRow, FindingView, WorkI
 import { CASE_T } from "../sample/case-t";
 import { buildMaxBundle } from "../sample/max-bundle";
 import { call } from "./api";
+import { isCheckAgainOffered } from "./check-again";
 
 // row is the row of the assessment page, whose work item comes from the search by label, and
 // finding is the view of the finding, whose work item comes from the status of the stored issue.
@@ -131,7 +132,7 @@ export function DevPanel() {
           Create work item case-t
         </Button>
         <Button
-          isDisabled={needsCaseT}
+          isDisabled={needsCaseT || !isCheckAgainOffered(caseT?.finding?.recovery)}
           onClick={() => {
             run(() => timed("createRemediation", { findingId }));
           }}

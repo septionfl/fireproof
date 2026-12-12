@@ -1,13 +1,13 @@
-import { DEFINITE_REJECTION_STATUSES, JiraError, type AdfDoc, type IssueBinding, type IssueRef, type JiraClient } from "../adapters/jira";
+import { DEFINITE_REJECTION_STATUSES, JiraError, LONGEST_ISSUE_REF, type AdfDoc, type IssueBinding, type IssueRef, type JiraClient } from "../adapters/jira";
 import { VERDICT_LABELS } from "../engine/explain";
 import { verdictGroup } from "../engine/group";
 import { InputError, NotFoundError, type Actor, type AppDeps } from "./assessment";
 import { wasMadeUnderTheCurrentRules } from "./evaluate";
 import { instantAfter } from "./instant";
 import { remediationLabel } from "./remediation-label";
-import { ConcurrencyError, KEYS, LIMITS, assertBelowLimit } from "./repository";
+import { ConcurrencyError, KEYS, LIMITS, assertBelowLimit, assertStorable } from "./repository";
 import { getFindingState } from "./revalidate";
-import type { FindingState, Remediation, SpecLabel } from "./types";
+import { FindingSchema, type FindingState, type Remediation, type SpecLabel } from "./types";
 
 type SpecContext = { label: SpecLabel; sourceVersion: string; targetVersion: string };
 
@@ -117,7 +117,7 @@ export class MultipleMatchesError extends Error {
 // whose outcome is open is looked for by its label, and made again only when the caller says so.
 // The issue is given when CREATED is stored, and only then.
 // Every path whose last write was stored asks at its end whether the project was
-// reset meanwhile.
+// reset meanwhile. So does the path that gives an issue and writes nothing.
 // actor is in the signature of the plan; no record of a work item names who asked for it.
 export async function createRemediation(
   deps: RemediationDeps,
@@ -142,6 +142,10 @@ export async function createRemediation(
   const key = KEYS.finding(findingId);
 
   if (stored?.state === "CREATED") {
+    // The work item was read from the generation
+    // that this call opened. After a reset the project has another one, in which the same
+    // finding may have no work item.
+    await repo.assertGenerationIsActive();
     return { id: stored.issueId, key: stored.issueKey };
   }
   // Stored times are in the canonical form, where an earlier instant is a smaller text.
@@ -195,6 +199,12 @@ export async function createRemediation(
   // first is taken. Otherwise the issue would exist and the finding could never name it.
   assertBelowLimit(key, finding.revision + 1, LIMITS.maxRevisionsPerRecord);
   const forArtifactHash = state.live.artifactHash;
+  // Of the records that this create
+  // can write, CREATED is the largest, and all of it is known here but the id and the key of the
+  // issue. It is measured with the longest that the adapter takes, so that Jira makes no issue
+  // that the finding has no room to name. A time has one length in the canonical form.
+  const largest: Remediation = { state: "CREATED", correlationKey, issueId: LONGEST_ISSUE_REF.id, issueKey: LONGEST_ISSUE_REF.key, createdAt: now, forArtifactHash };
+  assertStorable(key, { ...finding, remediation: largest, revision: finding.revision + 2 }, FindingSchema);
   // Of two calls that got here together, the repository lets one write (ConcurrencyError).
   const pending = await repo.putFinding({ ...finding, remediation: { state: "PENDING_CREATE", correlationKey, startedAt: now, forArtifactHash } }, finding.revision);
 
@@ -211,8 +221,11 @@ export async function createRemediation(
   try {
     issue = await jira.createIssue({ projectId, issueTypeId: await jira.pickIssueTypeId(projectId), ...content });
   } catch (error: unknown) {
-    // A definite rejection: Jira created nothing, so the next call starts clean.
-    if (error instanceof JiraError && (deps.rejectionStatuses ?? DEFINITE_REJECTION_STATUSES).has(error.status)) {
+    // A definite rejection: this try created nothing.
+    // The next call starts clean only when the key was new. A try with the key of an earlier
+    // one says nothing about that one, whose issue may exist where this caller cannot see it, so
+    // the key stays and the outcome stays open.
+    if (stored === undefined && error instanceof JiraError && (deps.rejectionStatuses ?? DEFINITE_REJECTION_STATUSES).has(error.status)) {
       await repo.putFinding({ ...pending, remediation: undefined }, pending.revision);
       await repo.assertGenerationIsActive();
       throw error;

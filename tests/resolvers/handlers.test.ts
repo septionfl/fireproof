@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { z } from "zod";
 
-import type { JiraClient, Permission } from "../../src/adapters/jira";
-import { JiraError } from "../../src/adapters/jira";
+import type { JiraClient, Permission, RequestJira } from "../../src/adapters/jira";
+import { JiraError, createJiraClient } from "../../src/adapters/jira";
 import type { KvLike } from "../../src/adapters/kv-types";
 import { StoredValueError, openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-repo";
 import { ConcurrencyError, ImmutableRecordError, UnstorableValueError, type Repository } from "../../src/app/repository";
 import type { Remediation } from "../../src/app/types";
 import { hashJson } from "../../src/engine/canonical";
+import { isCheckAgainOffered } from "../../src/frontend/check-again";
 import { HANDLERS, type HandlerDeps, type HandlerName, type RequestLike } from "../../src/resolvers/handlers";
 import type { Result } from "../../src/resolvers/result";
 import { CASE_T } from "../../src/sample/case-t";
@@ -738,6 +740,54 @@ test("createRemediation answers CONFLICT when the project was reset while Jira c
   expect(await HANDLERS.listAssessments(at.as(ADMIN), request({}))).toEqual({ ok: true, data: [] });
 });
 
+// A path that ends well and writes
+// nothing reads a work item too, and it may be one of a generation that no later request reads.
+// The request has opened its repository, and so is bound to its generation, when another request
+// resets the project and loads the sample again; the finding has the same id in both generations.
+test.each<{ name: string; arrange: (conflict: Conflict) => Promise<void> }>([
+  {
+    name: "a work item that is stored",
+    arrange: async ({ at, jira, findingId }) => {
+      expect(await HANDLERS.createRemediation(at.as(ADMIN, jira.client), request({ findingId }))).toEqual({ ok: true, data: { workItem: FIRST_WORK_ITEM } });
+    },
+  },
+  {
+    name: "a work item that is found by its label",
+    arrange: async ({ at, jira, findingId }) => {
+      jira.failNextCreateAfterItStored(new JiraError(504, "synthetic gateway timeout"));
+      expect(await HANDLERS.createRemediation(at.as(ADMIN, jira.client), request({ findingId }))).toEqual(failure("CONFLICT", notConfirmed("2026-12-11T03:01:00.000Z")));
+      at.setNow("2026-12-11T03:01:01.000Z");
+    },
+  },
+])("createRemediation answers CONFLICT for $name when the project was reset and loaded again before the request read the finding", async ({ arrange }) => {
+  const conflict = await conflictOfCaseT();
+  const { at, jira, findingId } = conflict;
+  await arrange(conflict);
+  logged = [];
+  const deps = at.as(ADMIN, jira.client);
+  const ofTheOtherRequest: unknown[] = [];
+  const resetAfterOpening: HandlerDeps = {
+    ...deps,
+    repoFor: async (projectId) => {
+      const repo = await deps.repoFor(projectId);
+      ofTheOtherRequest.push(await HANDLERS.resetDemo(at.as(ADMIN), request({ confirm: true })), await HANDLERS.loadSample(at.as(ADMIN), request({})));
+      return repo;
+    },
+  };
+
+  const response = await HANDLERS.createRemediation(resetAfterOpening, request({ findingId }));
+
+  expect(ofTheOtherRequest).toMatchObject([
+    { ok: true, data: { reset: true } },
+    { ok: true, data: { created: true } },
+  ]);
+  expect(response).toEqual(failure("CONFLICT", SAVED_AT_THE_SAME_TIME));
+  expect(logged).toEqual([[JSON.stringify({ handler: "createRemediation", code: "CONFLICT", error: "ConcurrencyError", key: "v1:p:10000:generation" })]]);
+  // A request that begins now reads the generation that is active.
+  expect(await HANDLERS.getFinding(deps, request({ findingId }))).toMatchObject({ ok: true, data: { row: { id: findingId, workItem: "NONE" } } });
+  expect(jira.created).toHaveLength(1);
+});
+
 test("getFinding shows a visible work item", async () => {
   const { at, jira, findingId } = await conflictOfCaseT();
   await HANDLERS.createRemediation(at.as(ADMIN, jira.client), request({ findingId }));
@@ -768,6 +818,72 @@ test.each<{ name: string; arrange: (jira: FakeJira) => JiraClient }>([
   expect(response).toMatchObject({ ok: true, data: { row: { verdict: "CONFLICT", workItem: "UNAVAILABLE" } } });
   expect(JSON.stringify(response)).not.toContain("MHI-1");
   expect(logged).toEqual([]);
+});
+
+const PERMISSIONS_PATH = "/rest/api/3/mypermissions?projectId=10000&permissions=BROWSE_PROJECTS,ADMINISTER_PROJECTS,CREATE_ISSUES";
+
+// The client of the adapter over a transport that
+// answers the permissions of the caller, and whatever else bodyOf has a body for, with 200. For
+// any other request it rejects the promise, as fetch does when Jira cannot be reached.
+function jiraThatAnswersOnly(permissions: Permission[], bodyOf: (path: string) => unknown = () => undefined): { client: JiraClient; paths: string[] } {
+  const paths: string[] = [];
+  const request: RequestJira = (path) => {
+    paths.push(path);
+    const body = path === PERMISSIONS_PATH ? { permissions: Object.fromEntries(permissions.map((permission) => [permission, { havePermission: true }])) } : bodyOf(path);
+    return body === undefined ? Promise.reject(new TypeError("fetch failed")) : Promise.resolve({ status: 200, json: () => Promise.resolve(body) });
+  };
+  return { client: createJiraClient(request), paths };
+}
+
+// Handler: what a view shows of the finding does not depend on Jira.
+test("getFinding gives the finding, with its work item UNAVAILABLE and no key, when Jira does not answer the request for the status", async () => {
+  const { at, jira, findingId } = await conflictOfCaseT();
+  await HANDLERS.createRemediation(at.as(ADMIN, jira.client), request({ findingId }));
+  const unreachable = jiraThatAnswersOnly(BROWSE_ONLY);
+
+  const response = await HANDLERS.getFinding(at.as(BROWSE_ONLY, unreachable.client), request({ findingId }));
+
+  expect(response).toMatchObject({ ok: true, data: { row: { verdict: "CONFLICT", reasonCode: "CURRENT_CHECK_FAILED", workItem: "UNAVAILABLE" }, closedByCheckAfterWorkItem: false } });
+  expect(JSON.stringify(response)).not.toContain("MHI-1");
+  expect(unreachable.paths).toEqual([PERMISSIONS_PATH, "/rest/api/3/issue/10000?fields=status"]);
+  expect(logged).toEqual([]);
+});
+
+test("getAssessment gives the page, with its work items and the Done number UNAVAILABLE and no key, when Jira does not answer the search", async () => {
+  const { at, jira, assessmentId, findingId } = await conflictOfCaseT();
+  await HANDLERS.createRemediation(at.as(ADMIN, jira.client), request({ findingId }));
+  jira.setStatus("10000", "done");
+  const unreachable = jiraThatAnswersOnly(BROWSE_ONLY);
+
+  const response = await HANDLERS.getAssessment(at.as(BROWSE_ONLY, unreachable.client), request({ assessmentId }));
+
+  expect(response).toMatchObject({
+    ok: true,
+    data: { summary: SAMPLE_SUMMARY, jiraDoneNotVerified: "UNAVAILABLE", findings: rowsWithCaseT({ verdict: "CONFLICT", reasonCode: "CURRENT_CHECK_FAILED", workItem: "UNAVAILABLE" }) },
+  });
+  expect(JSON.stringify(response)).not.toContain("MHI-1");
+  expect(unreachable.paths).toEqual([PERMISSIONS_PATH, "/rest/api/3/search/jql"]);
+  expect(logged).toEqual([]);
+});
+
+// A create that Jira did not answer may have made an issue, so it is no refusal.
+test("createRemediation leaves the work item UNCERTAIN when Jira does not answer the create", async () => {
+  const { at, findingId } = await conflictOfCaseT();
+  const issueTypes = { total: 1, issueTypes: [{ id: "10005", name: "Task", subtask: false }] };
+  const unreachable = jiraThatAnswersOnly(NOT_AN_ADMIN, (path) => (path === "/rest/api/3/issue/createmeta/10000/issuetypes" ? issueTypes : undefined));
+
+  const response = await HANDLERS.createRemediation(at.as(NOT_AN_ADMIN, unreachable.client), request({ findingId }));
+
+  expect(response).toEqual(failure("CONFLICT", notConfirmed("2026-12-11T03:01:00.000Z")));
+  expect(unreachable.paths).toEqual([PERMISSIONS_PATH, "/rest/api/3/issue/createmeta/10000/issuetypes", "/rest/api/3/issue"]);
+  expect((await (await repoOf(at.kv)).getFinding(findingId))?.remediation).toEqual({
+    state: "UNCERTAIN",
+    correlationKey: "000000000000",
+    since: "2026-12-11T03:00:00.000Z",
+    retryNotBefore: "2026-12-11T03:01:00.000Z",
+    forArtifactHash: hashJson(CASE_T.artifactMissing),
+  });
+  expect(logged).toEqual([[JSON.stringify({ handler: "createRemediation", code: "CONFLICT", error: "UncertainOutcomeError" })]]);
 });
 
 // Done in Jira is not a verdict. The number is of the findings that still need
@@ -814,21 +930,128 @@ test("a done work item for an earlier artifact revision is not counted", async (
   expect(await HANDLERS.getFinding(deps, request({ findingId }))).toMatchObject({ ok: true, data: { row: { workItem: { key: "MHI-1", forCurrentRevision: false } } } });
 });
 
-// R11.
-test("two issues with the label and the binding of one work item are DUPLICATE, not counted and not linked", async () => {
-  const { at, jira, assessmentId, findingId } = await conflictOfCaseT();
-  const deps = at.as(ADMIN, jira.client);
-  await HANDLERS.createRemediation(deps, request({ findingId }));
-  const [first] = jira.created;
-  await jira.client.createIssue({ projectId: "10000", issueTypeId: "10005", summary: first.summary, description: { type: "doc", version: 1, content: [] }, labels: first.labels, binding: first.binding });
+// Check again sends what Create sends, so it is
+// offered only for a work item whose outcome is open, where the call looks for the issue first.
+// The recovery is read from the view that getFinding gives the dev panel.
+const ViewWithRecovery = z.looseObject({
+  recovery: z.strictObject({ state: z.enum(["PENDING_CREATE", "UNCERTAIN"]), label: z.string(), retryNotBefore: z.string() }).optional(),
+});
+
+test.each<{ name: string; arrange: (conflict: Conflict) => Promise<void>; workItem: unknown; offered: boolean }>([
+  { name: "a finding with no work item", arrange: () => Promise.resolve(), workItem: "NONE", offered: false },
+  {
+    name: "a create that is under way",
+    arrange: ({ at, findingId }) =>
+      withRemediation(at, findingId, { state: "PENDING_CREATE", correlationKey: "000000000000", startedAt: "2026-12-11T02:59:59.000Z", forArtifactHash: hashJson(CASE_T.artifactMissing) }),
+    workItem: "PENDING",
+    offered: true,
+  },
+  {
+    name: "a work item whose outcome is not known",
+    arrange: async ({ at, jira, findingId }) => {
+      jira.failNextCreateAfterItStored(new JiraError(504, "synthetic gateway timeout"));
+      await HANDLERS.createRemediation(at.as(ADMIN, jira.client), request({ findingId }));
+    },
+    workItem: "UNCERTAIN",
+    offered: true,
+  },
+  {
+    name: "a created work item",
+    arrange: async ({ at, jira, findingId }) => {
+      await HANDLERS.createRemediation(at.as(ADMIN, jira.client), request({ findingId }));
+    },
+    workItem: FIRST_WORK_ITEM,
+    offered: false,
+  },
+])("Check again is offered for $name: $offered", async ({ arrange, workItem, offered }) => {
+  const conflict = await conflictOfCaseT();
+  const { at, jira, findingId } = conflict;
+  await arrange(conflict);
+
+  const view = await HANDLERS.getFinding(at.as(ADMIN, jira.client), request({ findingId }));
+
+  if (!view.ok) {
+    throw new Error(`getFinding failed: ${view.error.code}`);
+  }
+  expect(view.data).toMatchObject({ row: { workItem } });
+  expect(isCheckAgainOffered(ViewWithRecovery.parse(view.data).recovery)).toBe(offered);
+});
+
+test("Check again is not offered when the view of the finding is not shown, and so has no recovery", () => {
+  expect(isCheckAgainOffered(undefined)).toBe(false);
+});
+
+// An issue as a create of the work item of case-t makes it, with the key that site() gives.
+async function issueBoundToCaseT(jira: FakeJira, findingId: string): Promise<void> {
+  await jira.client.createIssue({
+    projectId: "10000",
+    issueTypeId: "10005",
+    summary: "Resolve dosageInstruction conflict in case-t",
+    description: { type: "doc", version: 1, content: [] },
+    labels: ["contextguard", LABEL],
+    binding: { findingId, correlationKey: "000000000000", artifactHash: hashJson(CASE_T.artifactMissing) },
+  });
+}
+
+// R11. Two issues are bound to a work item
+// whose outcome is open as they are to a created one, and the next Check again would end in "More
+// than one work item", so the page says so. A create that is still taken to be under way (
+// for 60 seconds) is not looked for. The page reads only: what is stored stays as it is.
+test.each<{ name: string; arrange: (conflict: Conflict) => Promise<void>; state: string; workItem: string }>([
+  {
+    name: "a created work item",
+    arrange: async ({ at, jira, findingId }) => {
+      await HANDLERS.createRemediation(at.as(ADMIN, jira.client), request({ findingId }));
+      await issueBoundToCaseT(jira, findingId);
+    },
+    state: "CREATED",
+    workItem: "DUPLICATE",
+  },
+  {
+    name: "a work item whose outcome is not known",
+    arrange: async ({ at, jira, findingId }) => {
+      jira.failNextCreateAfterItStored(new JiraError(504, "synthetic gateway timeout"));
+      await HANDLERS.createRemediation(at.as(ADMIN, jira.client), request({ findingId }));
+      await issueBoundToCaseT(jira, findingId);
+    },
+    state: "UNCERTAIN",
+    workItem: "DUPLICATE",
+  },
+  {
+    name: "a create that began 60 seconds ago",
+    arrange: async ({ at, jira, findingId }) => {
+      await withRemediation(at, findingId, { state: "PENDING_CREATE", correlationKey: "000000000000", startedAt: "2026-12-11T02:59:00.000Z", forArtifactHash: hashJson(CASE_T.artifactMissing) });
+      await issueBoundToCaseT(jira, findingId);
+      await issueBoundToCaseT(jira, findingId);
+    },
+    state: "PENDING_CREATE",
+    workItem: "DUPLICATE",
+  },
+  {
+    name: "a create that began a millisecond less than 60 seconds ago",
+    arrange: async ({ at, jira, findingId }) => {
+      await withRemediation(at, findingId, { state: "PENDING_CREATE", correlationKey: "000000000000", startedAt: "2026-12-11T02:59:00.001Z", forArtifactHash: hashJson(CASE_T.artifactMissing) });
+      await issueBoundToCaseT(jira, findingId);
+      await issueBoundToCaseT(jira, findingId);
+    },
+    state: "PENDING_CREATE",
+    workItem: "PENDING",
+  },
+])("two issues with the label and the binding of $name make it $workItem, and are not counted and not linked", async ({ arrange, state, workItem }) => {
+  const conflict = await conflictOfCaseT();
+  const { at, jira, assessmentId, findingId } = conflict;
+  await arrange(conflict);
+  expect(jira.created.map((issue) => issue.key)).toEqual(["MHI-1", "MHI-2"]);
   jira.setStatus("10000", "done");
   jira.setStatus("10001", "done");
+  const stored = await (await repoOf(at.kv)).getFinding(findingId);
+  expect(stored?.remediation?.state).toBe(state);
 
-  const page = await HANDLERS.getAssessment(deps, request({ assessmentId }));
+  const page = await HANDLERS.getAssessment(at.as(ADMIN, jira.client), request({ assessmentId }));
 
-  expect(page).toMatchObject({ ok: true, data: { jiraDoneNotVerified: 0, findings: rowsWithCaseT({ verdict: "CONFLICT", workItem: "DUPLICATE" }) } });
+  expect(page).toMatchObject({ ok: true, data: { jiraDoneNotVerified: 0, findings: rowsWithCaseT({ verdict: "CONFLICT", workItem }) } });
   expect(JSON.stringify(page)).not.toContain("MHI-");
-  expect((await (await repoOf(at.kv)).getFinding(findingId))?.remediation).toMatchObject({ state: "CREATED", issueId: "10000", issueKey: "MHI-1" });
+  expect(await (await repoOf(at.kv)).getFinding(findingId)).toEqual(stored);
 });
 
 // FindingView.

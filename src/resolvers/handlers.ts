@@ -240,7 +240,8 @@ async function pageOf(app: AppDeps, jira: JiraClient, projectId: string, assessm
   if (view === undefined) {
     return undefined;
   }
-  const rows = view.findings.map((state) => ({ state, row: toFindingRow(state, issues) }));
+  const now = app.now();
+  const rows = view.findings.map((state) => ({ state, row: toFindingRow(state, issues, now, PENDING_TIMEOUT_MS) }));
   return {
     assessment: view.assessment,
     summary: view.summary,
@@ -297,7 +298,7 @@ async function findingViewOf(app: AppDeps, jira: JiraClient, caller: Caller, fin
   const recovery = recoveryOf(remediation, PENDING_TIMEOUT_MS);
   const lastCheck = checkRuns.at(-1);
   return {
-    row: toFindingRow(state, issue),
+    row: toFindingRow(state, issue, app.now(), PENDING_TIMEOUT_MS),
     live: state.live,
     history: state.finding.history.slice(-20).reverse(),
     // The evidence of this claim, as evaluateFinding selects it.
@@ -386,7 +387,7 @@ export const HANDLERS: Record<HandlerName, Handler> = {
       if (stored === undefined) {
         return fail("NOT_FOUND", NOT_FOUND);
       }
-      return ok({ workItem: toFindingRow(stored.state, await issueOfWorkItem(deps.jira, stored.state)).workItem });
+      return ok({ workItem: toFindingRow(stored.state, await issueOfWorkItem(deps.jira, stored.state), app.now(), PENDING_TIMEOUT_MS).workItem });
     },
   ),
 

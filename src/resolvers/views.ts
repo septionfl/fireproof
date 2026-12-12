@@ -59,30 +59,39 @@ export type FindingView = {
   closedByCheckAfterWorkItem?: boolean;
 };
 
-function workItemOf(state: FindingState, jira: JiraLookup): WorkItemView {
+// A label can be put on any issue, so the issues of a work item are the ones whose property
+// holds what its create wrote.
+function issuesBoundTo(findingId: string, remediation: Remediation, issues: Map<string, RemediationIssue[]>): RemediationIssue[] {
+  return (issues.get(remediationLabel(remediation.correlationKey)) ?? []).filter(
+    ({ binding }) => binding?.findingId === findingId && binding.correlationKey === remediation.correlationKey && binding.artifactHash === remediation.forArtifactHash,
+  );
+}
+
+function workItemOf(state: FindingState, jira: JiraLookup, now: string, pendingTimeoutMs: number): WorkItemView {
   const { remediation } = state.finding;
   if (remediation === undefined) {
     return "NONE";
   }
+  const bound = jira === undefined || jira === "UNAVAILABLE" ? undefined : issuesBoundTo(state.finding.id, remediation, jira);
+  // Two bound issues are never told apart (R11).
+  // That holds for a work item whose outcome is open too, where the next Check again would find
+  // both. The view reads only, so the stored state stays as it is.
+  const isDuplicated = bound !== undefined && bound.length > 1;
   switch (remediation.state) {
     case "PENDING_CREATE":
-      return "PENDING";
+      // Until the timeout a create is taken to be under way, and is not looked for.
+      // Both times are in the canonical form, where an earlier instant is a smaller text.
+      return isDuplicated && now >= instantAfter(remediation.startedAt, pendingTimeoutMs) ? "DUPLICATE" : "PENDING";
     case "UNCERTAIN":
-      return "UNCERTAIN";
+      return isDuplicated ? "DUPLICATE" : "UNCERTAIN";
     case "CREATED": {
-      if (jira === undefined || jira === "UNAVAILABLE") {
+      if (bound === undefined) {
         return "UNAVAILABLE";
       }
-      // A label can be put on any issue, so the issues of this work item are the ones whose
-      // property holds what its create wrote. Two of them are never told apart (R11), and the
-      // key that is given is the one of the stored issue.
-      const bound = (jira.get(remediationLabel(remediation.correlationKey)) ?? []).filter(
-        ({ binding }) =>
-          binding?.findingId === state.finding.id && binding.correlationKey === remediation.correlationKey && binding.artifactHash === remediation.forArtifactHash,
-      );
-      if (bound.length > 1) {
+      if (isDuplicated) {
         return "DUPLICATE";
       }
+      // The key that is given is the one of the stored issue.
       const issue = bound.find((candidate) => candidate.id === remediation.issueId);
       return issue === undefined
         ? "UNAVAILABLE"
@@ -91,7 +100,9 @@ function workItemOf(state: FindingState, jira: JiraLookup): WorkItemView {
   }
 }
 
-export function toFindingRow(state: FindingState, jira: JiraLookup): FindingRow {
+// The caller gives the time and the timeout of a pending create, for the reason that recoveryOf
+// names below.
+export function toFindingRow(state: FindingState, jira: JiraLookup, now: string, pendingTimeoutMs: number): FindingRow {
   const { finding, live } = state;
   return {
     id: finding.id,
@@ -102,7 +113,7 @@ export function toFindingRow(state: FindingState, jira: JiraLookup): FindingRow 
     basis: live.basis,
     explanation: live.explanation,
     stale: state.stale,
-    workItem: workItemOf(state, jira),
+    workItem: workItemOf(state, jira, now, pendingTimeoutMs),
   };
 }
 
