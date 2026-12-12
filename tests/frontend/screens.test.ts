@@ -1,0 +1,424 @@
+import ForgeReconciler from "@forge/react";
+import { createElement } from "react";
+import { expect, test, vi } from "vitest";
+import { z } from "zod";
+
+import type { Permission } from "../../src/adapters/jira";
+import { openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-repo";
+import { App } from "../../src/frontend/App";
+import { HANDLERS, type HandlerDeps } from "../../src/resolvers/handlers";
+import { buildMaxBundle } from "../../src/sample/max-bundle";
+import syntheticV1 from "../../src/sample/specs/synthetic/synthetic-v1.json";
+import syntheticV2 from "../../src/sample/specs/synthetic/synthetic-v2.json";
+import { DOSAGE, SYNTHETIC, checkSeed, mapping, medicationRequest } from "../helpers/bundles";
+import { fakeJira } from "../helpers/fake-jira";
+import { fakeKv } from "../helpers/fake-kv";
+import { seqGen } from "../helpers/generation-ids";
+
+// The screens run as they do in Jira, on the reconciler of @forge/react, and talk to the page that
+// hosts them over globalThis.__bridge. Here the host is this file: it keeps the document that the
+// reconciler sends, and answers invoke with the handlers of the resolver over a KVS in memory and
+// the fake Jira. @forge/bridge looks for the bridge when it is loaded, so the bridge is there
+// before any import runs.
+const host = vi.hoisted(() => {
+  const answering: { command: (name: string, data: unknown) => unknown } = { command: () => undefined };
+  Object.assign(globalThis, { self: globalThis, __bridge: { callBridge: (name: string, data: unknown) => answering.command(name, data) } });
+  return answering;
+});
+
+type ForgeDoc = { type: string; props: Record<string, unknown>; children: ForgeDoc[] };
+
+const ForgeDocSchema: z.ZodType<ForgeDoc> = z.looseObject({
+  type: z.string(),
+  props: z.record(z.string(), z.unknown()),
+  children: z.array(z.lazy(() => ForgeDocSchema)),
+});
+
+const InvokeSchema = z.looseObject({ functionKey: z.string(), payload: z.unknown() });
+
+const ADMIN: Permission[] = ["BROWSE_PROJECTS", "ADMINISTER_PROJECTS", "CREATE_ISSUES"];
+
+type Page = { doc: () => ForgeDoc; invoked: string[]; setNow: (now: string) => void };
+
+// One user who opens the app in project 10000. invoke is what the resolver would answer, or the
+// rejection that is given.
+function openApp(permissions: Permission[], rejection?: Error): Page {
+  const kv = fakeKv();
+  const newGeneration = seqGen();
+  let now = "2026-12-12T03:00:00.000Z";
+  const deps: HandlerDeps = {
+    repoFor: (projectId) => openKvsRepository(kv, projectId, newGeneration),
+    resetProject: (projectId) => resetKvsRepository(kv, projectId, newGeneration),
+    jira: fakeJira({ permissions }).client,
+    now: () => now,
+    newKey: () => "000000000000",
+  };
+  let sent: unknown = undefined;
+  const invoked: string[] = [];
+  host.command = (name, data) => {
+    if (name === "reconcile") {
+      sent = z.looseObject({ forgeDoc: z.unknown() }).parse(data).forgeDoc;
+      return undefined;
+    }
+    if (name !== "invoke") {
+      throw new Error(`the host has no answer to ${name}`);
+    }
+    const { functionKey, payload } = InvokeSchema.parse(data);
+    invoked.push(functionKey);
+    if (rejection !== undefined) {
+      return Promise.reject(rejection);
+    }
+    const handler = Object.entries(HANDLERS).find(([handlerName]) => handlerName === functionKey)?.[1];
+    if (handler === undefined) {
+      throw new Error(`there is no handler ${functionKey}`);
+    }
+    // A call without a payload reaches the resolver with an empty object: on the tenant the dev
+    // panel calls listAssessments and loadSample without one, and their strict schemas take it (G03).
+    return handler(deps, { payload: payload ?? {}, context: { accountId: "synthetic-account-1", extension: { project: { id: "10000" } } } });
+  };
+  ForgeReconciler.render(createElement(App));
+  return {
+    doc: () => ForgeDocSchema.parse(sent),
+    invoked,
+    setNow: (next) => {
+      now = next;
+    },
+  };
+}
+
+function elementsOf(doc: ForgeDoc, type?: string): ForgeDoc[] {
+  return [...(type === undefined || doc.type === type ? [doc] : []), ...doc.children.flatMap((child) => elementsOf(child, type))];
+}
+
+// The text that an element holds itself, as the reconciler gives it: one String child for every
+// piece of text.
+function ownText(element: ForgeDoc): string | undefined {
+  const pieces = element.children.filter((child) => child.type === "String").map((child) => String(child.props.text));
+  return pieces.length === 0 ? undefined : pieces.join("");
+}
+
+function textsOf(doc: ForgeDoc, type?: string): string[] {
+  return elementsOf(doc, type).flatMap((element) => ownText(element) ?? []);
+}
+
+function everyText(element: ForgeDoc): string {
+  return textsOf(element).join(" | ");
+}
+
+type Callback = (...given: unknown[]) => unknown;
+
+function isCallback(value: unknown): value is Callback {
+  return typeof value === "function";
+}
+
+function propFunctionOf(element: ForgeDoc, name: string): Callback {
+  const prop = element.props[name];
+  if (!isCallback(prop)) {
+    throw new Error(`${element.type} has no ${name}`);
+  }
+  return prop;
+}
+
+function press(page: Page, text: string): void {
+  const button = elementsOf(page.doc(), "Button").find((candidate) => ownText(candidate) === text);
+  if (button === undefined) {
+    throw new Error(`there is no button "${text}"`);
+  }
+  expect(button.props.isDisabled).not.toBe(true);
+  propFunctionOf(button, "onClick")();
+}
+
+function selectOf(page: Page, inputId: string): ForgeDoc {
+  // The reconciler puts a prefix of its own before every id.
+  const select = elementsOf(page.doc(), "Select").find((candidate) => String(candidate.props.inputId).endsWith(`-${inputId}`));
+  if (select === undefined) {
+    throw new Error(`there is no Select ${inputId}`);
+  }
+  return select;
+}
+
+const OptionsSchema = z.array(z.strictObject({ label: z.string(), value: z.string() }));
+
+// The host gives onChange a copy of the option, never the object that the app gave it.
+function choose(page: Page, inputId: string, label: string): void {
+  const select = selectOf(page, inputId);
+  const option = OptionsSchema.parse(select.props.options).find((candidate) => candidate.label === label);
+  if (option === undefined) {
+    throw new Error(`the Select ${inputId} has no option "${label}"`);
+  }
+  propFunctionOf(select, "onChange")({ ...option });
+}
+
+// The rows of the body. The cells of the head are in the table itself, before the rows.
+function rowsOf(page: Page): string[][] {
+  return elementsOf(page.doc(), "Row").map((row) => elementsOf(row, "Cell").map((cell) => everyText(cell)));
+}
+
+function headOf(page: Page): string[] {
+  // One reading of the document: every reading gives new objects.
+  const doc = page.doc();
+  const cellsInRows = elementsOf(doc, "Row").flatMap((row) => elementsOf(row, "Cell"));
+  return elementsOf(doc, "Cell")
+    .filter((cell) => !cellsInRows.includes(cell))
+    .map((cell) => everyText(cell));
+}
+
+async function shows(page: Page, text: string): Promise<void> {
+  await vi.waitFor(
+    () => {
+      expect(textsOf(page.doc())).toContain(text);
+    },
+    { timeout: 10_000 },
+  );
+}
+
+const SAMPLE_SUMMARY = "Evidence still valid 3 · Needs action 3 · Needs context 1 · Excluded by approved scope 0";
+const LOAD_SAMPLE = "Load sample migration (US Core 3.1.1 → 6.1.0)";
+
+// The numbers and the texts are the
+// plan's.
+test("a project without an assessment shows Onboarding, and the sample opens with the numbers of the plan", async () => {
+  const page = openApp(ADMIN);
+
+  await shows(page, "Find out which verification evidence still holds when a FHIR specification changes.");
+  expect(textsOf(page.doc(), "Heading")).toEqual(["ContextGuard", "Dev panel"]);
+  expect(textsOf(page.doc())).toContain(
+    "Sample data is synthetic. Specifications are published HL7 US Core profiles, plus any synthetic specification marked as such.",
+  );
+  expect(page.invoked).toEqual(["listAssessments"]);
+
+  press(page, LOAD_SAMPLE);
+  await shows(page, SAMPLE_SUMMARY);
+
+  const texts = textsOf(page.doc());
+  expect(textsOf(page.doc(), "Heading")).toEqual(["Meridian sample migration", "Change events", "Dev panel"]);
+  expect(texts).toContain("US Core 3.1.1 → 6.1.0");
+  expect(textsOf(page.doc(), "Lozenge")).toContain("Published HL7 US Core");
+  expect(texts).toContain("Done in Jira, not verified: 0");
+  expect(page.invoked).toEqual(["listAssessments", "loadSample", "listAssessments", "getAssessment"]);
+
+  // Every class is one line, "<label>: <n> change events", and no line has a percentage.
+  const classLines = texts.filter((text) => text.endsWith(" change events"));
+  expect(classLines.map((line) => line.replace(/: \d+ change events$/, ""))).toEqual([
+    "Supported changes on mapped claims",
+    "On mapped claims that need context",
+    "Supported, but no claim is mapped",
+    "Not evaluated by ContextGuard",
+  ]);
+  expect(texts.filter((text) => text.includes("%"))).toEqual([]);
+
+  // The lists are folded until their line is pressed.
+  expect(texts).not.toContain("MedicationRequest.requester: 1..1 → 0..1 (relaxed)");
+  for (const line of textsOf(page.doc(), "Button").filter((text) => text.endsWith(" change events"))) {
+    press(page, line);
+  }
+  await shows(page, "MedicationRequest.requester: 1..1 → 0..1 (relaxed)");
+  expect(textsOf(page.doc()).filter((text) => text.includes("us-core-21"))).not.toEqual([]);
+
+  expect(headOf(page)).toEqual(["Artifact", "Claim", "Verdict", "Basis", "Reason", "Work item", ""]);
+  expect(rowsOf(page)).toHaveLength(7);
+  expect(rowsOf(page)[0]).toEqual([
+    "plan-a",
+    "MedicationRequest.requester",
+    "Evidence retained",
+    "Server check",
+    "Earlier evidence still proves the target rule for this selected claim and artifact revision. No retest required.",
+    "—",
+    "Inspect",
+  ]);
+
+  choose(page, "finding-filter", "Needs action");
+  await vi.waitFor(() => {
+    expect(rowsOf(page)).toHaveLength(3);
+  });
+  const verdictsShown = rowsOf(page).map((cells) => cells[2]);
+  expect(verdictsShown.every((verdict) => verdict === "Revalidation required" || verdict === "Confirmed conflict")).toBe(true);
+
+  choose(page, "finding-filter", "Needs context");
+  await vi.waitFor(() => {
+    expect(rowsOf(page)).toHaveLength(1);
+  });
+  expect(rowsOf(page)[0]?.[2]).toBe("Insufficient context");
+  // A verdict without a basis has an empty cell.
+  expect(rowsOf(page)[0]?.[3]).toBe("");
+
+  choose(page, "finding-filter", "All");
+  await vi.waitFor(() => {
+    expect(rowsOf(page)).toHaveLength(7);
+  });
+});
+
+function textAreaOf(page: Page): ForgeDoc {
+  const textArea = elementsOf(page.doc(), "TextArea").at(0);
+  if (textArea === undefined) {
+    throw new Error("there is no TextArea");
+  }
+  return textArea;
+}
+
+// A bundle above the limit is not sent. What the resolver refuses is shown as it answers.
+test("Import refuses a bundle above the limit without a call, and shows what the resolver refuses", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+
+  press(page, "Import assessment bundle");
+  await shows(page, "Use synthetic test data only. Do not paste patient data.");
+  expect(textsOf(page.doc(), "Label")).toContain("Assessment bundle (JSON)");
+
+  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: "x".repeat(399_984) } });
+  press(page, "Import");
+  await shows(page, "Too large to import. The limit is 400 KB.");
+  expect(page.invoked).toEqual(["listAssessments"]);
+
+  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: "{" } });
+  press(page, "Import");
+  await shows(page, "The input failed validation.");
+  expect(textsOf(page.doc())).not.toContain("Too large to import. The limit is 400 KB.");
+  expect(page.invoked).toEqual(["listAssessments", "importBundle"]);
+});
+
+// Home opens the assessment that was created last, and the Select changes
+// to another one.
+test("Home opens the newest assessment, and the Select opens another one", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  press(page, LOAD_SAMPLE);
+  await shows(page, SAMPLE_SUMMARY);
+  // With one assessment there is nothing to change to.
+  expect(elementsOf(page.doc(), "Select").map((select) => String(select.props.inputId).replace(/^.*-finding-filter$/, "finding-filter"))).toEqual(["finding-filter"]);
+
+  // The maximum bundle of R13 is imported a minute later, by the button of the dev panel, which
+  // tells no screen. Home reads the list when it is opened.
+  page.setNow("2026-12-12T03:01:00.000Z");
+  const { name } = buildMaxBundle();
+  press(page, "Import max bundle (R13)");
+  await vi.waitFor(
+    () => {
+      expect(page.invoked.filter((handler) => handler === "importBundle")).toHaveLength(1);
+      expect(textsOf(page.doc(), "Button")).toContain("Settings");
+      expect(elementsOf(page.doc(), "Button").find((button) => ownText(button) === "Settings")?.props.isDisabled).not.toBe(true);
+    },
+    { timeout: 20_000 },
+  );
+  press(page, "Settings");
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc(), "Heading")).toEqual(["Dev panel"]);
+  });
+  press(page, "Assessments");
+  await vi.waitFor(
+    () => {
+      expect(textsOf(page.doc(), "Heading")[0]).toBe(name);
+    },
+    { timeout: 10_000 },
+  );
+
+  const options = OptionsSchema.parse(selectOf(page, "assessment-shown").props.options);
+  expect(options.map((option) => option.label)).toEqual([`${name} · 2026-12-12T03:01:00.000Z`, "Meridian sample migration · 2026-12-12T03:00:00.000Z"]);
+  expect(textsOf(page.doc(), "Label")).toEqual(["Assessments", "Verdict"]);
+
+  choose(page, "assessment-shown", "Meridian sample migration · 2026-12-12T03:00:00.000Z");
+  await shows(page, SAMPLE_SUMMARY);
+  expect(textsOf(page.doc(), "Heading")[0]).toBe("Meridian sample migration");
+}, 60_000);
+
+// App: an answer with ok: false is shown as an error, with the text of the
+// resolver. Loading the sample needs ADMINISTER_PROJECTS.
+test("what the resolver refuses is shown as an error", async () => {
+  const page = openApp(["BROWSE_PROJECTS"]);
+  await shows(page, "Import assessment bundle");
+
+  press(page, LOAD_SAMPLE);
+
+  await shows(page, "You need the ADMINISTER_PROJECTS permission in this project.");
+  const messages = elementsOf(page.doc(), "SectionMessage").filter((candidate) => candidate.props.appearance === "error");
+  expect(messages.map((message) => everyText(message))).toEqual(["You need the ADMINISTER_PROJECTS permission in this project."]);
+});
+
+// A resolver that throws makes invoke reject. The page then shows what the runtime says,
+// and no screen of the app.
+test("a call that the host rejects is shown with the message of the runtime", async () => {
+  const page = openApp(ADMIN, new Error("synthetic rejection of the host"));
+
+  await shows(page, "Error: synthetic rejection of the host");
+  expect(textsOf(page.doc(), "Heading")).toEqual(["Dev panel"]);
+});
+
+// A small custom bundle, synthetic like every other: one artifact with one claim.
+function tighteningBundle(name: string): string {
+  return JSON.stringify({
+    name,
+    specPairs: [{ synthetic: true, source: { structureDefinition: syntheticV1, sourceUrl: "synthetic" }, target: { structureDefinition: syntheticV2, sourceUrl: "synthetic" } }],
+    artifacts: [{ name: "x", revisions: [medicationRequest({ intent: "order", dosageInstruction: [{ text: "Synthetic: once daily" }] })] }],
+    evidence: [checkSeed("x", "SOURCE", SYNTHETIC, DOSAGE)],
+    mappings: [mapping("x", SYNTHETIC, DOSAGE)],
+  });
+}
+
+const IMPORT_WARNING = "Use synthetic test data only. Do not paste patient data.";
+
+// Presses "Import assessment bundle" on the screen that is shown, gives the text and presses
+// Import.
+async function importFromThePage(page: Page, bundleJson: string): Promise<void> {
+  press(page, "Import assessment bundle");
+  await shows(page, IMPORT_WARNING);
+  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: bundleJson } });
+  press(page, "Import");
+}
+
+async function opens(page: Page, name: string): Promise<void> {
+  await vi.waitFor(
+    () => {
+      expect(textsOf(page.doc(), "Heading")[0]).toBe(name);
+    },
+    { timeout: 10_000 },
+  );
+}
+
+// The page of an assessment has the button and the modal of
+// Onboarding, so that a second assessment is made without a reset (AT07 after the sample).
+test("the page of an assessment imports another bundle, and opens it", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  press(page, LOAD_SAMPLE);
+  await shows(page, SAMPLE_SUMMARY);
+
+  page.setNow("2026-12-12T03:01:00.000Z");
+  await importFromThePage(page, tighteningBundle("Synthetic tightening"));
+
+  await opens(page, "Synthetic tightening");
+  // The modal is closed, and the page has the assessment that was imported.
+  expect(textsOf(page.doc())).not.toContain(IMPORT_WARNING);
+  expect(textsOf(page.doc())).toContain("Specification 1.0.0 → 2.0.0");
+  expect(rowsOf(page).map((cells) => cells.slice(0, 2))).toEqual([["x", "MedicationRequest.dosageInstruction"]]);
+  expect(page.invoked.filter((handler) => handler === "importBundle")).toHaveLength(1);
+  await vi.waitFor(() => {
+    expect(OptionsSchema.parse(selectOf(page, "assessment-shown").props.options).map((option) => option.label)).toEqual([
+      "Synthetic tightening · 2026-12-12T03:01:00.000Z",
+      "Meridian sample migration · 2026-12-12T03:00:00.000Z",
+    ]);
+  });
+  // The page of the second assessment can import a third.
+  expect(textsOf(page.doc(), "Button")).toContain("Import assessment bundle");
+});
+
+// limits: a project holds 10 assessments, and the text of the limit is the
+// resolver's.
+test("the eleventh import is refused in the modal with the text of the limit", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  for (let count = 1; count <= 10; count += 1) {
+    page.setNow(`2026-12-12T03:${String(count).padStart(2, "0")}:00.000Z`);
+    await importFromThePage(page, tighteningBundle(`Synthetic tightening ${String(count)}`));
+    await opens(page, `Synthetic tightening ${String(count)}`);
+    await vi.waitFor(() => {
+      expect(textsOf(page.doc())).not.toContain(IMPORT_WARNING);
+    });
+  }
+
+  await importFromThePage(page, tighteningBundle("Synthetic tightening 11"));
+
+  await shows(page, "Limit reached. Reset demo data to continue.");
+  expect(textsOf(page.doc())).toContain(IMPORT_WARNING);
+  expect(textsOf(page.doc(), "Heading")[0]).toBe("Synthetic tightening 10");
+  expect(OptionsSchema.parse(selectOf(page, "assessment-shown").props.options)).toHaveLength(10);
+}, 60_000);

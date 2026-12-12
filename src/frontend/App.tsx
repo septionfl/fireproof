@@ -1,169 +1,115 @@
-import {
-  Button,
-  DynamicTable,
-  Label,
-  Lozenge,
-  Modal,
-  ModalBody,
-  ModalFooter,
-  ModalHeader,
-  ModalTitle,
-  ModalTransition,
-  SectionMessage,
-  Select,
-  Spinner,
-  Stack,
-  Text,
-  TextArea,
-} from "@forge/react";
+import { Button, ButtonGroup, Inline, Label, SectionMessage, Select, Spinner, Stack, Text } from "@forge/react";
 import { useEffect, useState } from "react";
 
-import type { Result } from "../resolvers/result";
-import { call } from "./api";
+import type { AssessmentListItem } from "../resolvers/views";
+import { load, type Loaded } from "./api";
 import { DevPanel } from "./DevPanel";
 import { SHOW_DEV_PANEL } from "./flags";
+import { chosenValue, newestFirst } from "./labels";
+import { AssessmentDetail } from "./screens/AssessmentDetail";
+import { ImportBundle, Onboarding } from "./screens/Onboarding";
 
-type Ping = { pong: true };
-
-type PingState =
-  | { status: "loading" }
-  | { status: "answered"; ping: Result<Ping> }
-  | { status: "rejected"; reason: string };
+// home is the assessment that was created last, and assessment
+// is one that was chosen or has just been imported.
+export type View = { name: "home" } | { name: "assessment"; id: string } | { name: "finding"; id: string; assessmentId: string } | { name: "settings" };
 
 export function App() {
-  const [pingState, setPingState] = useState<PingState>({ status: "loading" });
-
-  useEffect(() => {
-    call<Ping>("ping").then(
-      (ping) => {
-        setPingState({ status: "answered", ping });
-      },
-      (reason: unknown) => {
-        setPingState({ status: "rejected", reason: String(reason) });
-      },
-    );
-  }, []);
+  const [view, setView] = useState<View>({ name: "home" });
 
   return (
-    <Stack space="space.200">
-      <PingStatus state={pingState} />
+    <Stack space="space.300">
+      <ButtonGroup>
+        <Button
+          isSelected={view.name === "home" || view.name === "assessment"}
+          onClick={() => {
+            setView({ name: "home" });
+          }}
+        >
+          Assessments
+        </Button>
+        <Button
+          isSelected={view.name === "settings"}
+          onClick={() => {
+            setView({ name: "settings" });
+          }}
+        >
+          Settings
+        </Button>
+      </ButtonGroup>
+      {/* The screens of a finding and of Settings come later. Until then their views show nothing. */}
+      {(view.name === "home" || view.name === "assessment") && <Assessments openId={view.name === "assessment" ? view.id : undefined} onNavigate={setView} />}
       {SHOW_DEV_PANEL && <DevPanel />}
-      <UiKitSamples />
     </Stack>
   );
 }
 
-function PingStatus({ state }: { state: PingState }) {
-  if (state.status === "loading") {
+// There is no screen with the list. Home opens the newest assessment, and a Select changes
+// to another one; a project holds at most 10.
+function Assessments({ openId, onNavigate }: { openId: string | undefined; onNavigate: (view: View) => void }) {
+  const [list, setList] = useState<Loaded<AssessmentListItem[]>>({ status: "loading" });
+  // Counts the imports of this screen, so that the list is read again after each.
+  const [imports, setImports] = useState(0);
+
+  useEffect(() => {
+    let isCurrent = true;
+    load<AssessmentListItem[]>("listAssessments", undefined, (settled) => {
+      if (isCurrent) {
+        setList(settled);
+      }
+    });
+    return () => {
+      isCurrent = false;
+    };
+  }, [imports]);
+
+  if (list.status === "loading") {
     return <Spinner />;
   }
-  if (state.status === "rejected") {
-    // Step 10 of the plan reads the runtime's own message to find a missing scope, so it is shown as is.
+  if (list.status === "failed") {
     return (
       <SectionMessage appearance="error">
-        <Text>{state.reason}</Text>
+        <Text>{list.message}</Text>
       </SectionMessage>
     );
   }
-  if (!state.ping.ok) {
-    return (
-      <SectionMessage appearance="error">
-        <Text>{state.ping.error.message}</Text>
-      </SectionMessage>
-    );
+  const options = newestFirst(list.data).map((item) => ({ label: `${item.name} · ${item.createdAt}`, value: item.id }));
+  const shownId = openId ?? options.at(0)?.value;
+  const openImported = (assessmentId: string): void => {
+    setImports((count) => count + 1);
+    onNavigate({ name: "assessment", id: assessmentId });
+  };
+  if (shownId === undefined) {
+    return <Onboarding onOpened={openImported} />;
   }
-  // Ping answers with a fixed value, so there is no project or storage to name.
-  return <Text>ContextGuard is running</Text>;
-}
-
-const ASSESSMENT_LIST_HEAD = {
-  cells: [
-    { key: "name", content: "Name" },
-    { key: "specification", content: "Specification" },
-    { key: "created", content: "Created" },
-    { key: "evidenceStillValid", content: "Evidence still valid" },
-    { key: "needsAction", content: "Needs action" },
-    { key: "needsContext", content: "Needs context" },
-    { key: "open" },
-  ],
-};
-
-const FINDING_FILTER_OPTIONS = [
-  { label: "All", value: "ALL" },
-  { label: "Needs action", value: "NEEDS_ACTION" },
-  { label: "Needs context", value: "NEEDS_CONTEXT" },
-];
-
-// Temporary: one example of each UI Kit component the plan uses,
-// built the way the screen will use it, so a rendering problem shows up at G01. The screen replaces it.
-function UiKitSamples() {
-  const [isImportOpen, setIsImportOpen] = useState(false);
-
-  const sampleAssessmentRows = [
-    {
-      key: "sample",
-      cells: [
-        { key: "name", content: "Meridian Health Integration" },
-        { key: "specification", content: "US Core 3.1.1 → 6.1.0" },
-        { key: "created", content: "2026-12-08" },
-        { key: "evidenceStillValid", content: "3" },
-        { key: "needsAction", content: "3" },
-        { key: "needsContext", content: "1" },
-        { key: "open", content: <Button>Open</Button> },
-      ],
-    },
-  ];
-
   return (
     <Stack space="space.200">
-      <SectionMessage appearance="information">
-        <Text>
-          Sample data is synthetic. Specifications are published HL7 US Core profiles, plus any synthetic
-          specification marked as such.
-        </Text>
-      </SectionMessage>
-      <Lozenge appearance="removed">Confirmed conflict</Lozenge>
-      <DynamicTable head={ASSESSMENT_LIST_HEAD} rows={sampleAssessmentRows} />
-      <Select options={FINDING_FILTER_OPTIONS} />
-      <Button
-        onClick={() => {
-          setIsImportOpen(true);
-        }}
-      >
-        Import assessment bundle
-      </Button>
-      <ModalTransition>
-        {isImportOpen && (
-          <Modal
-            onClose={() => {
-              setIsImportOpen(false);
+      {/* A second assessment is imported from here, without a reset. */}
+      <Inline>
+        <ImportBundle isDisabled={false} onOpened={openImported} />
+      </Inline>
+      {options.length > 1 && (
+        <Stack space="space.050">
+          <Label labelFor="assessment-shown">Assessments</Label>
+          <Select
+            inputId="assessment-shown"
+            options={options}
+            value={options.find((option) => option.value === shownId)}
+            onChange={(chosen: unknown) => {
+              const id = chosenValue(options, chosen);
+              if (id !== undefined) {
+                onNavigate({ name: "assessment", id });
+              }
             }}
-          >
-            <ModalHeader>
-              <ModalTitle>Import assessment bundle</ModalTitle>
-            </ModalHeader>
-            <ModalBody>
-              <Stack space="space.100">
-                <SectionMessage appearance="warning">
-                  <Text>Use synthetic test data only. Do not paste patient data.</Text>
-                </SectionMessage>
-                <Label labelFor="assessment-bundle">Assessment bundle (JSON)</Label>
-                <TextArea id="assessment-bundle" name="assessmentBundle" />
-              </Stack>
-            </ModalBody>
-            <ModalFooter>
-              <Button
-                appearance="primary"
-                onClick={() => {
-                  setIsImportOpen(false);
-                }}
-              >
-                Import
-              </Button>
-            </ModalFooter>
-          </Modal>
-        )}
-      </ModalTransition>
+          />
+        </Stack>
+      )}
+      <AssessmentDetail
+        key={shownId}
+        assessmentId={shownId}
+        onInspect={(findingId) => {
+          onNavigate({ name: "finding", id: findingId, assessmentId: shownId });
+        }}
+      />
     </Stack>
   );
 }
