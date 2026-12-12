@@ -68,28 +68,11 @@ export function Onboarding({ onOpened, onImportFailedUnseen }: { onOpened: (asse
   );
 }
 
-// What the resolver refused of an import whose modal
-// was closed before the answer came. It stays until it is dismissed or the next import is sent.
-// App shows it, because the user may have left the screen of the import by then.
-export function UnseenImportFailure({ message, onDismiss }: { message: string | undefined; onDismiss: () => void }) {
-  if (message === undefined) {
-    return null;
-  }
-  return (
-    <SectionMessage appearance="error">
-      <Stack space="space.100" alignInline="start">
-        <Text>{message}</Text>
-        <Button onClick={onDismiss}>Dismiss</Button>
-      </Stack>
-    </SectionMessage>
-  );
-}
-
 type ImportBundleProps = {
   isDisabled: boolean;
   onOpened: (assessmentId: string) => void;
   // The text of a failure that the modal can no longer show, and undefined when the
-  // next import is sent.
+  // next import is sent. App shows it.
   onFailedUnseen: (message: string | undefined) => void;
 };
 

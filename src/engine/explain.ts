@@ -1,4 +1,4 @@
-import type { ReasonCode, ReconcileResult, Verdict } from "./types";
+import type { Constraint, Proven, ReasonCode, ReconcileResult, Verdict } from "./types";
 
 // The frontend takes the labels and the explanations from this module,
 // so it imports nothing but types.
@@ -67,3 +67,27 @@ export const BASE_LIMITATIONS: readonly string[] = [
   "Does not establish full US Core or FHIR conformance.",
   "Evidence applies to this artifact revision only.",
 ];
+
+// Copy: how the screen of a finding words a rule and an observation.
+export function describeConstraint(constraint: Constraint): string {
+  if (constraint.kind === "UNSUPPORTED") {
+    return `Not evaluated: ${constraint.detail}`;
+  }
+  const cardinality = `${String(constraint.min)}..${String(constraint.max)}`;
+  const { conditional } = constraint;
+  return conditional === undefined
+    ? cardinality
+    : `${cardinality}; required when ${conditional.field} is one of: ${conditional.values.join(", ")} (${conditional.invariantKey})`;
+}
+
+// The plan gives an interval no intent, and a shape that cannot be read no detail.
+export function describeProven(proven: Proven): string {
+  switch (proven.kind) {
+    case "EXACT":
+      return `Observed count ${String(proven.count)}${proven.intent === undefined ? "" : `, intent ${proven.intent}`}`;
+    case "INTERVAL":
+      return `Proven range ${String(proven.min)}..${String(proven.max)}`;
+    case "INVALID_SHAPE":
+      return "Unreadable value shape";
+  }
+}

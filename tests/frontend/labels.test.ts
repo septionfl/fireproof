@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import type { Remediation } from "../../src/app/types";
+import type { EvidenceProvenance, EvidenceRecord, Remediation } from "../../src/app/types";
 import type { Change } from "../../src/engine/types";
 import {
   BASIS_SHORT,
@@ -9,7 +9,9 @@ import {
   VERDICT_APPEARANCE,
   chosenValue,
   describeChange,
+  evidenceSourceLabel,
   isTooLargeToImport,
+  isTooLargeToRevalidate,
   newestFirst,
   recoveryActions,
   specHeading,
@@ -212,4 +214,51 @@ test.each<{ name: string; chosen: unknown; value: string | undefined }>([
   { name: "a list of options", chosen: [{ label: "All", value: "ALL" }], value: undefined },
 ])("the chosen value of $name is $value", ({ chosen, value }) => {
   expect(chosenValue(FILTERS, chosen)).toBe(value);
+});
+
+function evidenceFrom(provenance: EvidenceProvenance): EvidenceRecord {
+  return {
+    id: "e".repeat(64),
+    assessmentId: "a".repeat(64),
+    artifactName: "case-t",
+    profileCanonical: "https://example.org/fhir/StructureDefinition/meridian-synthetic-medicationrequest",
+    elementId: "MedicationRequest.dosageInstruction",
+    artifactHash: "1".repeat(64),
+    specHash: "2".repeat(64),
+    constraintHash: "3".repeat(64),
+    proven: { kind: "EXACT", count: 0 },
+    evaluator: { name: "contextguard-cardinality", version: "1.0.0" },
+    provenance,
+    createdAt: "2026-12-12T03:00:00.000Z",
+    createdBy: "synthetic-account-1",
+  };
+}
+
+const EXTERNAL_RUN = { executionRef: "synthetic-run-1", executedAt: "2026-12-01T00:00:00.000Z" };
+
+// An attestation that nobody approved is not called attested.
+test.each<{ name: string; provenance: EvidenceProvenance; label: string }>([
+  { name: "a check of the server", provenance: { origin: "SERVER_CHECK" }, label: "Server check" },
+  {
+    name: "an attestation that an admin approved",
+    provenance: { origin: "ADMIN_ATTESTED", approvedBy: "synthetic-account-2", ...EXTERNAL_RUN },
+    label: "Admin-attested external evidence",
+  },
+  { name: "an attestation that nobody approved", provenance: { origin: "ADMIN_ATTESTED", ...EXTERNAL_RUN }, label: "Unapproved external evidence" },
+  { name: "simulated evidence", provenance: { origin: "SIMULATED", ...EXTERNAL_RUN }, label: "Simulated external evidence" },
+])("the source of $name is named as the plan names it", ({ provenance, label }) => {
+  expect(evidenceSourceLabel(evidenceFrom(provenance))).toBe(label);
+});
+
+// The limit is on the envelope that is sent, { findingId, revisionJson }, and not on the
+// text of the revision. The id of a finding has 34 characters, so the envelope adds 68 bytes to an ASCII text.
+test.each([
+  { name: "an envelope of exactly 110,000 bytes", revisionJson: "x".repeat(109_932), isTooLarge: false },
+  { name: "an envelope of 110,001 bytes", revisionJson: "x".repeat(109_933), isTooLarge: true },
+  { name: "a text below the limit whose quotes are escaped in the envelope", revisionJson: '"'.repeat(60_000), isTooLarge: true },
+  { name: "a text below the limit in characters and above it in bytes", revisionJson: "é".repeat(60_000), isTooLarge: true },
+])("a revision in $name is too large to revalidate: $isTooLarge", ({ revisionJson, isTooLarge }) => {
+  const findingId = `f_${"0".repeat(32)}`;
+  expect(utf8Bytes(JSON.stringify({ findingId, revisionJson })) > 110_000).toBe(isTooLarge);
+  expect(isTooLargeToRevalidate(findingId, revisionJson)).toBe(isTooLarge);
 });

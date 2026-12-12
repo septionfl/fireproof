@@ -1,4 +1,4 @@
-import type { SpecLabel } from "../app/types";
+import type { EvidenceRecord, SpecLabel } from "../app/types";
 import type { Card, Change, ChangeClass, EvidenceOrigin, Verdict } from "../engine/types";
 import type { AssessmentListItem, Recovery, WorkItemView } from "../resolvers/views";
 
@@ -21,9 +21,14 @@ export const SPEC_LOZENGES: Record<SpecLabel, string> = {
   CUSTOM: "Custom specification (source not verified)",
 };
 
+// A version is named with "US Core" only where the specification is the
+// published one.
+export function specPrefix(label: SpecLabel): "US Core" | "Specification" {
+  return label === "PUBLISHED" ? "US Core" : "Specification";
+}
+
 export function specHeading(spec: { label: SpecLabel; sourceVersion: string; targetVersion: string }): string {
-  const prefix = spec.label === "PUBLISHED" ? "US Core" : "Specification";
-  return `${prefix} ${spec.sourceVersion} → ${spec.targetVersion}`;
+  return `${specPrefix(spec.label)} ${spec.sourceVersion} → ${spec.targetVersion}`;
 }
 
 export const BASIS_SHORT: Record<EvidenceOrigin, string> = {
@@ -87,6 +92,25 @@ export function utf8Bytes(text: string): number {
 // and not the text alone, where JSON escapes add bytes.
 export function isTooLargeToImport(bundleJson: string): boolean {
   return utf8Bytes(JSON.stringify({ bundleJson })) > 400_000;
+}
+
+// The same for a revision, whose envelope has the id of the finding too.
+export function isTooLargeToRevalidate(findingId: string, revisionJson: string): boolean {
+  return utf8Bytes(JSON.stringify({ findingId, revisionJson })) > 110_000;
+}
+
+// An attestation that nobody approved is not called attested.
+export function evidenceSourceLabel(
+  evidence: EvidenceRecord,
+): "Server check" | "Admin-attested external evidence" | "Unapproved external evidence" | "Simulated external evidence" {
+  switch (evidence.provenance.origin) {
+    case "SERVER_CHECK":
+      return "Server check";
+    case "ADMIN_ATTESTED":
+      return evidence.provenance.approvedBy === undefined ? "Unapproved external evidence" : "Admin-attested external evidence";
+    case "SIMULATED":
+      return "Simulated external evidence";
+  }
 }
 
 export type RecoveryAction = "CHECK_AGAIN" | "CREATE_ANYWAY";

@@ -5,8 +5,10 @@ import { z } from "zod";
 
 import { JiraError, type Permission } from "../../src/adapters/jira";
 import { openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-repo";
+import { hashJson } from "../../src/engine/canonical";
 import { App } from "../../src/frontend/App";
 import { HANDLERS, type HandlerDeps } from "../../src/resolvers/handlers";
+import { CASE_T } from "../../src/sample/case-t";
 import { buildMaxBundle } from "../../src/sample/max-bundle";
 import syntheticV1 from "../../src/sample/specs/synthetic/synthetic-v1.json";
 import syntheticV2 from "../../src/sample/specs/synthetic/synthetic-v2.json";
@@ -181,6 +183,9 @@ async function shows(page: Page, text: string): Promise<void> {
   );
 }
 
+// Settings, with the dev panel below every screen until the UI update.
+const SETTINGS_HEADINGS = ["Settings", "Supported claims", "Not evaluated", "Versions", "Dev panel"];
+
 const SAMPLE_SUMMARY = "Evidence still valid 3 · Needs action 3 · Needs context 1 · Excluded by approved scope 0";
 const LOAD_SAMPLE = "Load sample migration (US Core 3.1.1 → 6.1.0)";
 
@@ -311,7 +316,7 @@ test("Home opens the newest assessment, and the Select opens another one", async
   );
   press(page, "Settings");
   await vi.waitFor(() => {
-    expect(textsOf(page.doc(), "Heading")).toEqual(["Dev panel"]);
+    expect(textsOf(page.doc(), "Heading")).toEqual(SETTINGS_HEADINGS);
   });
   press(page, "Assessments");
   await vi.waitFor(
@@ -452,19 +457,19 @@ test("Cancel closes the import modal without an import", async () => {
   expect(textsOf(page.doc(), "Heading")[0]).toBe("ContextGuard");
 });
 
-// Keeps the answer to the next importBundle until release is called.
-function holdImport(): { release: () => void } {
+// Keeps the answer to the next call of the handler until release is called.
+function holdNext(functionKey: string): { release: () => void } {
   const answer = host.command;
   const held = {
     release: (): void => {
-      throw new Error("no import is held");
+      throw new Error(`no ${functionKey} is held`);
     },
   };
   host.command = (name, data) => {
-    if (name !== "invoke" || InvokeSchema.parse(data).functionKey !== "importBundle") {
+    if (name !== "invoke" || InvokeSchema.parse(data).functionKey !== functionKey) {
       return answer(name, data);
     }
-    // The next one only: an import after it is answered at once, or held by a call of its own.
+    // The next one only: a call after it is answered at once, or held by a hold of its own.
     host.command = answer;
     return new Promise((resolve) => {
       held.release = () => {
@@ -480,7 +485,7 @@ function holdImport(): { release: () => void } {
 test("Cancel is disabled while an import is under way", async () => {
   const page = openApp(ADMIN);
   await shows(page, "Import assessment bundle");
-  const held = holdImport();
+  const held = holdNext("importBundle");
   await importFromThePage(page, tighteningBundle("Synthetic tightening"));
 
   await vi.waitFor(() => {
@@ -528,7 +533,7 @@ function errorsOf(page: Page): string[] {
 test("an import that fails after its modal was closed shows what the resolver refuses on the page, until it is dismissed", async () => {
   const page = openApp(ADMIN);
   await shows(page, "Import assessment bundle");
-  const held = holdImport();
+  const held = holdNext("importBundle");
   await importFromThePage(page, '{ "synthetic-marker": ');
   await vi.waitFor(() => {
     expect(buttonOf(page, "Import").props.isDisabled).toBe(true);
@@ -541,7 +546,7 @@ test("an import that fails after its modal was closed shows what the resolver re
   // The user has gone to another view when the answer comes, and the text is there all the same.
   press(page, "Settings");
   await vi.waitFor(() => {
-    expect(textsOf(page.doc(), "Heading")).toEqual(["Dev panel"]);
+    expect(textsOf(page.doc(), "Heading")).toEqual(SETTINGS_HEADINGS);
   });
 
   held.release();
@@ -565,7 +570,7 @@ test("an import that fails after its modal was closed shows what the resolver re
 test("the text of an import that failed after its modal was closed goes when the next import is sent", async () => {
   const page = openApp(ADMIN);
   await shows(page, "Import assessment bundle");
-  const first = holdImport();
+  const first = holdNext("importBundle");
   await importFromThePage(page, "{");
   await vi.waitFor(() => {
     expect(buttonOf(page, "Import").props.isDisabled).toBe(true);
@@ -576,7 +581,7 @@ test("the text of an import that failed after its modal was closed goes when the
     expect(errorsOf(page)).toEqual(["The input failed validation."]);
   });
 
-  const second = holdImport();
+  const second = holdNext("importBundle");
   await importFromThePage(page, tighteningBundle("Synthetic tightening"));
   await vi.waitFor(() => {
     expect(errorsOf(page)).toEqual([]);
@@ -622,4 +627,397 @@ test("Check again of a dev panel that is out of date creates no second issue aft
   expect(answersToCreate().at(1)).toMatch(/ createRemediation took \d+ ms: CONFLICT: Another change was saved at the same time\. Refresh and try again\.$/);
   expect(page.jira.calls.filter((call) => call.startsWith("createIssue "))).toHaveLength(1);
   expect(page.jira.created.map((issue) => issue.key)).toEqual(["MHI-1"]);
+});
+
+
+
+type Table = { head: string[]; rows: ForgeDoc[][] };
+
+// The tables of the screen, each with the texts of its head and the cells of its rows.
+function tablesOf(page: Page): Table[] {
+  return elementsOf(page.doc(), "DynamicTable").map((table) => {
+    const rows = elementsOf(table, "Row").map((row) => elementsOf(row, "Cell"));
+    const cellsInRows = rows.flat();
+    return { head: elementsOf(table, "Cell").filter((cell) => !cellsInRows.includes(cell)).map((cell) => everyText(cell)), rows };
+  });
+}
+
+function tableWithHead(page: Page, firstHeadCell: string): Table {
+  const table = tablesOf(page).find((candidate) => candidate.head.at(0) === firstHeadCell);
+  if (table === undefined) {
+    throw new Error(`there is no table whose head begins with "${firstHeadCell}"`);
+  }
+  return table;
+}
+
+function textRowsOf(table: Table): string[][] {
+  return table.rows.map((cells) => cells.map((cell) => everyText(cell)));
+}
+
+function pressIn(element: ForgeDoc, text: string): void {
+  const button = elementsOf(element, "Button").find((candidate) => ownText(candidate) === text);
+  if (button === undefined) {
+    throw new Error(`there is no button "${text}" in the ${element.type}`);
+  }
+  expect(button.props.isDisabled).not.toBe(true);
+  propFunctionOf(button, "onClick")();
+}
+
+const CASE_T_HEADING = "case-t · MedicationRequest.dosageInstruction";
+const MISSING_12 = hashJson(CASE_T.artifactMissing).slice(0, 12);
+const FIXED_12 = hashJson(CASE_T.artifactFixed).slice(0, 12);
+const LOADED_AT = "2026-12-12T03:00:00.000Z";
+
+// Loads the sample and presses Inspect in the row of the artifact.
+async function inspects(page: Page, artifactName: string): Promise<void> {
+  await shows(page, "Import assessment bundle");
+  press(page, LOAD_SAMPLE);
+  await shows(page, SAMPLE_SUMMARY);
+  const row = elementsOf(page.doc(), "Row").find((candidate) => everyText(elementsOf(candidate, "Cell")[0] ?? candidate) === artifactName);
+  if (row === undefined) {
+    throw new Error(`there is no row of ${artifactName}`);
+  }
+  pressIn(row, "Inspect");
+}
+
+async function showsVerdict(page: Page, label: string): Promise<void> {
+  await vi.waitFor(
+    () => {
+      expect(textsOf(page.doc(), "Lozenge")).toEqual([label]);
+    },
+    { timeout: 10_000 },
+  );
+}
+
+// FindingDetail, for case-t as the sample has it:
+// REVALIDATE on the simulated run of a partner, against the synthetic pair.
+test("the finding of case-t shows its claim, both rules, its evidence, the scope and its history", async () => {
+  const page = openApp(ADMIN);
+  await inspects(page, "case-t");
+  await shows(page, CASE_T_HEADING);
+
+  expect(textsOf(page.doc(), "Heading")).toEqual([CASE_T_HEADING, "Claim", "Rule", "Evidence", "Scope and limitations", "History", "Dev panel"]);
+  expect(textsOf(page.doc(), "Lozenge")).toEqual(["Revalidation required"]);
+  expect(elementsOf(page.doc(), "Lozenge").map((lozenge) => lozenge.props.appearance)).toEqual(["moved"]);
+  const texts = textsOf(page.doc());
+  expect(texts).toContain(
+    "The recorded evidence does not prove the target rule for this artifact revision. The specification may have tightened. " +
+      "Based on simulated evidence included with the demo data.",
+  );
+  expect(texts).toContain(`MedicationRequest.dosageInstruction on artifact revision ${MISSING_12}`);
+  expect(texts).toContain("Specification 1.0.0: 0..*");
+  expect(texts).toContain("Specification 2.0.0: 1..*");
+  expect(texts).toContain("Single synthetic resource revision; selected constraint only.");
+  expect(textsOf(page.doc(), "ListItem")).toEqual([
+    "Checks cardinality and selected invariants only.",
+    "Does not establish full US Core or FHIR conformance.",
+    "Evidence applies to this artifact revision only.",
+  ]);
+  // The verdict is the stored one, so nothing says that it was recalculated.
+  expect(elementsOf(page.doc(), "SectionMessage")).toEqual([]);
+
+  const evidence = tableWithHead(page, "Source");
+  expect(evidence.head).toEqual(["Source", "Observation", "Artifact revision", "Rule version", "Evaluator", "Recorded"]);
+  expect(textRowsOf(evidence)).toEqual([["Simulated external evidence", "Proven range 0..*", MISSING_12, "source", "partner-test-harness 2.3", LOADED_AT]]);
+
+  const history = tableWithHead(page, "When");
+  expect(history.head).toEqual(["When", "Who", "Change", "Basis", "Artifact revision"]);
+  expect(textRowsOf(history)).toEqual([[LOADED_AT, "", "Revalidation required", "Simulated", MISSING_12]]);
+  expect(elementsOf(page.doc(), "User").map((user) => user.props.accountId)).toEqual(["synthetic-account-1"]);
+
+  expect(textsOf(page.doc(), "Button")).toEqual(expect.arrayContaining(["Run check", "Update artifact and revalidate"]));
+  expect(page.invoked).toEqual(["listAssessments", "loadSample", "listAssessments", "getAssessment", "getFinding"]);
+});
+
+const REVALIDATE_LABEL = "Artifact revision (JSON)";
+
+// The verdicts and the three rows are the
+// plan's.
+test("Run check on case-t is a confirmed conflict, and the fixed artifact passes with three rows of history", async () => {
+  const page = openApp(ADMIN);
+  await inspects(page, "case-t");
+  await showsVerdict(page, "Revalidation required");
+
+  page.setNow("2026-12-12T03:01:00.000Z");
+  press(page, "Run check");
+  await showsVerdict(page, "Confirmed conflict");
+  expect(textsOf(page.doc())).toContain("ContextGuard ran the selected check against the target specification on this artifact revision, and it failed.");
+  expect(textRowsOf(tableWithHead(page, "Source"))).toEqual([
+    ["Simulated external evidence", "Proven range 0..*", MISSING_12, "source", "partner-test-harness 2.3", LOADED_AT],
+    // The check records the intent of the artifact with the count; both fixtures of case-t have "order".
+    ["Server check", "Observed count 0, intent order", MISSING_12, "target", "contextguard-targeted-check 1.0.0", "2026-12-12T03:01:00.000Z"],
+  ]);
+  expect(textRowsOf(tableWithHead(page, "When"))).toEqual([
+    ["2026-12-12T03:01:00.000Z", "", "Revalidation required → Confirmed conflict", "Server check", MISSING_12],
+    [LOADED_AT, "", "Revalidation required", "Simulated", MISSING_12],
+  ]);
+
+  press(page, "Update artifact and revalidate");
+  await shows(page, REVALIDATE_LABEL);
+  expect(textsOf(page.doc(), "ModalTitle")).toEqual(["Update artifact and revalidate"]);
+  expect(textsOf(modalOf(page))).toContain(IMPORT_WARNING);
+  expect(elementsOf(page.doc(), "ModalFooter").map((footer) => textsOf(footer, "Button"))).toEqual([["Cancel", "Revalidate"]]);
+  // The field starts with the artifact as it is stored.
+  expect(textAreaOf(page).props.defaultValue).toBe(JSON.stringify(CASE_T.artifactMissing, null, 2));
+
+  page.setNow("2026-12-12T03:02:00.000Z");
+  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: JSON.stringify(CASE_T.artifactFixed) } });
+  press(page, "Revalidate");
+  await showsVerdict(page, "Selected check passed");
+
+  expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+  expect(textsOf(page.doc())).toContain(`MedicationRequest.dosageInstruction on artifact revision ${FIXED_12}`);
+  expect(textRowsOf(tableWithHead(page, "When"))).toEqual([
+    ["2026-12-12T03:02:00.000Z", "", "Confirmed conflict → Selected check passed", "Server check", FIXED_12],
+    ["2026-12-12T03:01:00.000Z", "", "Revalidation required → Confirmed conflict", "Server check", MISSING_12],
+    [LOADED_AT, "", "Revalidation required", "Simulated", MISSING_12],
+  ]);
+  expect(textRowsOf(tableWithHead(page, "Source")).at(2)).toEqual([
+    "Server check",
+    "Observed count 1, intent order",
+    FIXED_12,
+    "target",
+    "contextguard-targeted-check 1.0.0",
+    "2026-12-12T03:02:00.000Z",
+  ]);
+  expect(page.invoked.slice(4)).toEqual(["getFinding", "runCheck", "getFinding", "runCheck", "getFinding"]);
+});
+
+// The limit is on the envelope { findingId, revisionJson }, 110,000 bytes, and a revision
+// above it is not sent. The id of a finding has 34 characters, so the envelope adds 68 bytes.
+test("Revalidate refuses a revision above the limit without a call, and shows what the resolver refuses", async () => {
+  const page = openApp(ADMIN);
+  await inspects(page, "case-t");
+  await showsVerdict(page, "Revalidation required");
+  press(page, "Update artifact and revalidate");
+  await shows(page, REVALIDATE_LABEL);
+
+  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: "x".repeat(109_933) } });
+  press(page, "Revalidate");
+  await shows(page, "Too large. The limit is 100 KB.");
+  expect(page.invoked).not.toContain("runCheck");
+
+  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: "x".repeat(109_932) } });
+  press(page, "Revalidate");
+  await shows(page, "The input failed validation.");
+  expect(textsOf(page.doc())).not.toContain("Too large. The limit is 100 KB.");
+  expect(page.invoked.filter((handler) => handler === "runCheck")).toHaveLength(1);
+  // Nothing changed: the modal is open, and the verdict is the one from before.
+  expect(textsOf(page.doc(), "ModalTitle")).toEqual(["Update artifact and revalidate"]);
+  expect(textsOf(page.doc(), "Lozenge")).toEqual(["Revalidation required"]);
+});
+
+// "Run check" and "Update artifact and revalidate" are for a user who can edit
+// (IMP-10: ADMINISTER_PROJECTS).
+test("a user who cannot administer the project sees the finding without the two buttons", async () => {
+  const permissions = [...ADMIN];
+  const page = openApp(permissions);
+  await shows(page, "Import assessment bundle");
+  press(page, LOAD_SAMPLE);
+  await shows(page, SAMPLE_SUMMARY);
+  // The fake Jira reads the list at every call.
+  permissions.splice(0, permissions.length, "BROWSE_PROJECTS");
+
+  const row = elementsOf(page.doc(), "Row").find((candidate) => everyText(candidate).startsWith("case-t"));
+  if (row === undefined) {
+    throw new Error("there is no row of case-t");
+  }
+  pressIn(row, "Inspect");
+  await shows(page, CASE_T_HEADING);
+
+  expect(textsOf(page.doc(), "Button")).not.toContain("Run check");
+  expect(textsOf(page.doc(), "Button")).not.toContain("Update artifact and revalidate");
+  expect(tableWithHead(page, "Source").rows).toHaveLength(1);
+});
+
+// A check never claims a success for a project that was reset meanwhile. The
+// finding of this view is gone with the reset of another tab, and the page says what the resolver
+// answers.
+test("what the resolver refuses of Run check is shown on the page", async () => {
+  const page = openApp(ADMIN);
+  await inspects(page, "case-t");
+  await showsVerdict(page, "Revalidation required");
+  expect(await host.command("invoke", { functionKey: "resetDemo", payload: { confirm: true } })).toEqual({ ok: true, data: { reset: true } });
+
+  press(page, "Run check");
+
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual(["This item could not be found."]);
+  });
+  expect(textsOf(page.doc(), "Lozenge")).toEqual(["Revalidation required"]);
+});
+
+// For the second modal that sends a document: Esc closes it while the check is
+// under way, and what the resolver then refuses is shown by the page, as for an import.
+test("a revalidation that fails after its modal was closed shows what the resolver refuses on the page", async () => {
+  const page = openApp(ADMIN);
+  await inspects(page, "case-t");
+  await showsVerdict(page, "Revalidation required");
+  press(page, "Update artifact and revalidate");
+  await shows(page, REVALIDATE_LABEL);
+  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: '{ "synthetic-marker": ' } });
+  const held = holdNext("runCheck");
+  press(page, "Revalidate");
+  // The check is under way: its button waits.
+  await vi.waitFor(() => {
+    expect(buttonOf(page, "Revalidate").props.isDisabled).toBe(true);
+  });
+
+  propFunctionOf(modalOf(page), "onClose")();
+  await vi.waitFor(() => {
+    expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+  });
+  expect(errorsOf(page)).toEqual([]);
+  // The user has left the finding when the answer comes.
+  press(page, "Settings");
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc(), "Heading")).toEqual(SETTINGS_HEADINGS);
+  });
+
+  held.release();
+
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual(["The input failed validation."]);
+  });
+  expect(JSON.stringify(page.doc())).not.toContain("synthetic-marker");
+  press(page, "Dismiss");
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual([]);
+  });
+});
+
+// The plan has no button that goes back. "Assessments" opens the assessment of the finding that
+// is shown, which need not be the newest one.
+test("Assessments goes back from a finding to the assessment of that finding", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  press(page, LOAD_SAMPLE);
+  await shows(page, SAMPLE_SUMMARY);
+  page.setNow("2026-12-12T03:01:00.000Z");
+  await importFromThePage(page, tighteningBundle("Synthetic tightening"));
+  await opens(page, "Synthetic tightening");
+  choose(page, "assessment-shown", `Meridian sample migration · ${LOADED_AT}`);
+  await shows(page, SAMPLE_SUMMARY);
+
+  const row = elementsOf(page.doc(), "Row").find((candidate) => everyText(candidate).startsWith("case-t"));
+  if (row === undefined) {
+    throw new Error("there is no row of case-t");
+  }
+  pressIn(row, "Inspect");
+  await shows(page, CASE_T_HEADING);
+
+  press(page, "Assessments");
+
+  await shows(page, SAMPLE_SUMMARY);
+  expect(textsOf(page.doc(), "Heading")[0]).toBe("Meridian sample migration");
+});
+
+const RESET_QUESTION = "Starts a fresh dataset; previous demo records are no longer shown. Jira work items are not deleted.";
+
+// Settings: every text is the plan's, and the versions are those of
+// src/engine/versions.ts.
+test("Settings shows the supported claims, what is not evaluated, and the versions", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+
+  press(page, "Settings");
+
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc(), "Heading")).toEqual(SETTINGS_HEADINGS);
+  });
+  const texts = textsOf(page.doc(), "Text");
+  expect(texts.slice(0, texts.indexOf("case-t: not shown"))).toEqual([
+    "MedicationRequest.requester",
+    "MedicationRequest.dosageInstruction",
+    "us-core-21 (exact published expression)",
+    "Slicing, choice elements, terminology bindings, Must Support, general FHIRPath",
+    "Engine 0.1.0 · Evaluator 1.0.0 · Normalization 1.0.0 · Registry 1.0.0",
+  ]);
+  expect(buttonOf(page, "Reset demo data").props.appearance).toBe("danger");
+  // Settings reads nothing from the resolver.
+  expect(page.invoked).toEqual(["listAssessments"]);
+});
+
+// resetDemo takes { confirm: true } and nothing else, and the screen sends it only
+// after the user confirmed in the modal. Then the app is at Onboarding again.
+test("Reset demo data asks first, and a confirmed reset goes back to Onboarding", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  press(page, LOAD_SAMPLE);
+  await shows(page, SAMPLE_SUMMARY);
+  press(page, "Settings");
+  await shows(page, "Reset demo data");
+
+  press(page, "Reset demo data");
+  await shows(page, RESET_QUESTION);
+  expect(textsOf(page.doc(), "ModalTitle")).toEqual(["Reset demo data"]);
+  expect(elementsOf(page.doc(), "ModalFooter").map((footer) => textsOf(footer, "Button"))).toEqual([["Cancel", "Reset demo data"]]);
+  pressIn(modalOf(page), "Cancel");
+  await vi.waitFor(() => {
+    expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+  });
+  expect(page.invoked).not.toContain("resetDemo");
+
+  press(page, "Reset demo data");
+  await shows(page, RESET_QUESTION);
+  const sent: unknown[] = [];
+  const answer = host.command;
+  host.command = (name, data) => {
+    if (name === "invoke") {
+      sent.push(data);
+    }
+    return answer(name, data);
+  };
+  pressIn(elementsOf(page.doc(), "ModalFooter")[0] ?? modalOf(page), "Reset demo data");
+
+  await shows(page, "Find out which verification evidence still holds when a FHIR specification changes.");
+  expect(sent.at(0)).toEqual({ functionKey: "resetDemo", payload: { confirm: true } });
+  expect(textsOf(page.doc(), "Heading")).toEqual(["ContextGuard", "Dev panel"]);
+  expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+  // The list is read again after the reset, and it is empty.
+  expect(page.invoked.slice(-2)).toEqual(["resetDemo", "listAssessments"]);
+});
+
+test("what the resolver refuses of a reset is shown in its modal", async () => {
+  const page = openApp(["BROWSE_PROJECTS"]);
+  await shows(page, "Import assessment bundle");
+  press(page, "Settings");
+  await shows(page, "Reset demo data");
+  press(page, "Reset demo data");
+  await shows(page, RESET_QUESTION);
+
+  pressIn(elementsOf(page.doc(), "ModalFooter")[0] ?? modalOf(page), "Reset demo data");
+
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual(["You need the ADMINISTER_PROJECTS permission in this project."]);
+  });
+  expect(textsOf(page.doc(), "ModalTitle")).toEqual(["Reset demo data"]);
+  expect(textsOf(page.doc(), "Heading")).toEqual(SETTINGS_HEADINGS);
+});
+
+// For the modal of the reset: Esc closes it while the reset is under way.
+test("a reset that fails after its modal was closed shows what the resolver refuses on the page", async () => {
+  const page = openApp(["BROWSE_PROJECTS"]);
+  await shows(page, "Import assessment bundle");
+  press(page, "Settings");
+  await shows(page, "Reset demo data");
+  press(page, "Reset demo data");
+  await shows(page, RESET_QUESTION);
+  const held = holdNext("resetDemo");
+  pressIn(elementsOf(page.doc(), "ModalFooter")[0] ?? modalOf(page), "Reset demo data");
+  // The reset is under way: Cancel waits.
+  await vi.waitFor(() => {
+    expect(buttonOf(page, "Cancel").props.isDisabled).toBe(true);
+  });
+
+  propFunctionOf(modalOf(page), "onClose")();
+  await vi.waitFor(() => {
+    expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+  });
+  held.release();
+
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual(["You need the ADMINISTER_PROJECTS permission in this project."]);
+  });
+  expect(textsOf(page.doc(), "Heading")).toEqual(SETTINGS_HEADINGS);
 });
