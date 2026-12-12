@@ -80,13 +80,22 @@ export const PENDING_TIMEOUT_MS = 60_000;
 export const RETRY_NOT_BEFORE_MS = 60_000;
 
 // rejectionStatuses: the statuses with which Jira is known to have created nothing.
-export type RemediationDeps = AppDeps & { jira: JiraClient; newKey: () => string; rejectionStatuses?: ReadonlySet<number> };
+// noteUnsavedOutcome: Told the failure of a write that the caller does not get,
+// because the error that asks for access leaves in its place. The resolver logs it.
+export type RemediationDeps = AppDeps & {
+  jira: JiraClient;
+  newKey: () => string;
+  rejectionStatuses?: ReadonlySet<number>;
+  noteUnsavedOutcome: (failure: unknown) => void;
+};
 
 // Every text below is the plan's, including the recovery text.
 // A text that the user is shown names the label of a work item and never an issue.
 const ALREADY_BEING_CREATED = "A work item is already being created for this finding.";
 const CHANGED_MEANWHILE = "The finding changed while the work item was being prepared. Reload and try again.";
 const OTHER_RULES = "Re-import this assessment to use the current rules.";
+// For the log only: the resolver shows a ConcurrencyError with the concurrency message.
+const NO_WORK_ITEM_TO_CHECK = "This finding has no work item to check again.";
 
 // The outcome of a create is not known, no issue of it was found, or its issue is not linked yet.
 // The resolver shows the message as CONFLICT. cause: the failure that left the outcome open.
@@ -131,13 +140,16 @@ function openAgain(earlier: { correlationKey: string; forArtifactHash: string },
 // The issue is given when CREATED is stored, and only then.
 // Every path whose last write was stored asks at its end whether the project was
 // reset meanwhile. So does the path that gives an issue and writes nothing.
+// "Check again" asks with recoverOnly, and such a
+// call never asks Jira to create. It gives the issue that is stored or that the search finds, and
+// refuses a finding that has no work item: the view that offered the check is out of date.
 // actor is in the signature of the plan; no record of a work item names who asked for it.
 export async function createRemediation(
   deps: RemediationDeps,
   projectId: string,
   findingId: string,
   actor: Actor,
-  opts?: { confirmCreateAnyway?: boolean },
+  opts?: { confirmCreateAnyway?: boolean; recoverOnly?: boolean },
 ): Promise<IssueRef> {
   const { repo, jira } = deps;
   const found = await getFindingState(deps, findingId);
@@ -173,8 +185,12 @@ export async function createRemediation(
     );
   }
 
+  const recoverOnly = opts?.recoverOnly === true;
   let correlationKey: string;
   if (stored === undefined) {
+    if (recoverOnly) {
+      throw new ConcurrencyError(key, NO_WORK_ITEM_TO_CHECK);
+    }
     correlationKey = deps.newKey();
   } else {
     // The create may have made an issue: the one whose property holds what that create wrote.
@@ -194,7 +210,7 @@ export async function createRemediation(
       await repo.assertGenerationIsActive();
       return issue;
     }
-    if (opts?.confirmCreateAnyway !== true) {
+    if (recoverOnly || opts?.confirmCreateAnyway !== true) {
       throw new UncertainOutcomeError(`No work item with label ${label} was found. If you are sure none was created, choose Create anyway.`, stored.correlationKey);
     }
     // The label of the first try, so that an issue of that try stays findable beside the new one.
@@ -250,12 +266,20 @@ export async function createRemediation(
     const since = deps.now();
     const open = openAgain(stored !== undefined && wasRejected ? stored : { correlationKey, forArtifactHash }, since);
     const { retryNotBefore } = open;
-    await repo.putFinding({ ...pending, remediation: open }, pending.revision);
-    await repo.assertGenerationIsActive();
-    // The outcome is stored as open, and Forge still gets the error that asks for access.
+    // Forge gets the error that asks for
+    // access, whatever the storage does. The write of the open outcome is still tried; when it
+    // fails, PENDING_CREATE keeps the key, and the failure is noted, not thrown. The generation is
+    // not asked about: this path claims no success, and that read can fail too.
     if (isNeedsAuthenticationError(error)) {
+      try {
+        await repo.putFinding({ ...pending, remediation: open }, pending.revision);
+      } catch (unsaved: unknown) {
+        deps.noteUnsavedOutcome(unsaved);
+      }
       throw error;
     }
+    await repo.putFinding({ ...pending, remediation: open }, pending.revision);
+    await repo.assertGenerationIsActive();
     throw new UncertainOutcomeError(`We could not confirm whether a work item was created. Check again after ${retryNotBefore}.`, correlationKey, retryNotBefore);
   }
   // The time at which Jira had answered. A change of the artifact during the create leaves

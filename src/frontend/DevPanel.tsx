@@ -134,7 +134,8 @@ export function DevPanel() {
         <Button
           isDisabled={needsCaseT || !isCheckAgainOffered(caseT?.finding?.recovery)}
           onClick={() => {
-            run(() => timed("createRemediation", { findingId }));
+            // This view can be out of date, so the call may recover and not create.
+            run(() => timed("createRemediation", { findingId, recoverOnly: true }));
           }}
         >
           Check again

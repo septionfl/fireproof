@@ -893,6 +893,89 @@ test("createRemediation is rejected with the error of Forge when it meets the cr
   expect(logged).toEqual([]);
 });
 
+const GENERATION_KEY = "v1:p:10000:generation";
+const THROTTLED = new Error("synthetic throttling of the KVS");
+
+function holdsUncertain(value: unknown): boolean {
+  return JSON.stringify(value).includes('"state":"UNCERTAIN"');
+}
+
+// The error that asks for access wins over what the
+// storage does after it. The path claims no success, so it does not ask about the generation.
+test("createRemediation is rejected with the error of Forge when the generation cannot be read after UNCERTAIN was stored", async () => {
+  const { at, findingId } = await conflictOfCaseT();
+  const issueTypes = { total: 1, issueTypes: [{ id: "10005", name: "Task", subtask: false }] };
+  const unconsented = jiraThatAnswersOnly(NOT_AN_ADMIN, (path) => (path === "/rest/api/3/issue/createmeta/10000/issuetypes" ? issueTypes : undefined), NEEDS_ACCESS);
+  let isUncertainStored = false;
+  const throttled: KvLike = {
+    get: (key) => (isUncertainStored && key === GENERATION_KEY ? Promise.reject(THROTTLED) : at.kv.get(key)),
+    async set(key, value, opts) {
+      await at.kv.set(key, value, opts);
+      isUncertainStored = isUncertainStored || holdsUncertain(value);
+    },
+    delete: (key) => at.kv.delete(key),
+  };
+  const deps: HandlerDeps = { ...at.as(NOT_AN_ADMIN, unconsented.client), repoFor: (projectId) => openKvsRepository(throttled, projectId, seqGen()) };
+
+  await expect(HANDLERS.createRemediation(deps, request({ findingId }))).rejects.toBe(NEEDS_ACCESS);
+
+  expect(isUncertainStored).toBe(true);
+  expect((await (await repoOf(at.kv)).getFinding(findingId))?.remediation).toMatchObject({ state: "UNCERTAIN", correlationKey: "000000000000" });
+  expect(logged).toEqual([]);
+});
+
+// The write that fails is logged, once, with the name of its error and its key, and with no code:
+// the caller is answered with no Result. PENDING_CREATE keeps the key of the try.
+test("createRemediation is rejected with the error of Forge when UNCERTAIN cannot be stored, and logs the failure of the write", async () => {
+  const { at, findingId } = await conflictOfCaseT();
+  const issueTypes = { total: 1, issueTypes: [{ id: "10005", name: "Task", subtask: false }] };
+  const unconsented = jiraThatAnswersOnly(NOT_AN_ADMIN, (path) => (path === "/rest/api/3/issue/createmeta/10000/issuetypes" ? issueTypes : undefined), NEEDS_ACCESS);
+  const refused: string[] = [];
+  const throttled: KvLike = {
+    get: (key) => at.kv.get(key),
+    set(key, value, opts) {
+      if (holdsUncertain(value)) {
+        refused.push(key);
+        return Promise.reject(THROTTLED);
+      }
+      return at.kv.set(key, value, opts);
+    },
+    delete: (key) => at.kv.delete(key),
+  };
+  const deps: HandlerDeps = { ...at.as(NOT_AN_ADMIN, unconsented.client), repoFor: (projectId) => openKvsRepository(throttled, projectId, seqGen()) };
+
+  await expect(HANDLERS.createRemediation(deps, request({ findingId }))).rejects.toBe(NEEDS_ACCESS);
+
+  expect(unconsented.paths).toEqual([PERMISSIONS_PATH, "/rest/api/3/issue/createmeta/10000/issuetypes", "/rest/api/3/issue"]);
+  expect(refused).toHaveLength(1);
+  expect((await (await repoOf(at.kv)).getFinding(findingId))?.remediation).toMatchObject({ state: "PENDING_CREATE", correlationKey: "000000000000" });
+  expect(logged).toEqual([[JSON.stringify({ handler: "createRemediation", error: "StorageError", key: refused.at(0) })]]);
+});
+
+// The first try made
+// MHI-1 and was answered with 504, so the panel shows a recovery. Another tab then resets the
+// project and loads the sample, both to their end. "Check again" of the first tab asks with
+// recoverOnly for a finding that has the same id and no work item: nothing is created.
+test("createRemediation with recoverOnly creates no issue for a finding whose work item a reset took away, and answers CONFLICT", async () => {
+  const { at, jira, findingId } = await conflictOfCaseT();
+  jira.failNextCreateAfterItStored(new JiraError(504, "synthetic gateway timeout"));
+  expect(await HANDLERS.createRemediation(at.as(ADMIN, jira.client), request({ findingId }))).toEqual(failure("CONFLICT", notConfirmed("2026-12-11T03:01:00.000Z")));
+  expect(await HANDLERS.getFinding(at.as(ADMIN, jira.client), request({ findingId }))).toMatchObject({ ok: true, data: { recovery: { state: "UNCERTAIN" } } });
+
+  expect(await HANDLERS.resetDemo(at.as(ADMIN), request({ confirm: true }))).toEqual({ ok: true, data: { reset: true } });
+  expect(await HANDLERS.loadSample(at.as(ADMIN), request({}))).toMatchObject({ ok: true, data: { created: true } });
+  at.setNow("2026-12-11T03:01:01.000Z");
+  jira.calls.length = 0;
+  logged = [];
+
+  expect(await HANDLERS.createRemediation(at.as(ADMIN, jira.client), request({ findingId, recoverOnly: true }))).toEqual(failure("CONFLICT", SAVED_AT_THE_SAME_TIME));
+
+  expect(jira.calls).toEqual(["myPermissions 10000"]);
+  expect(jira.created.map((issue) => issue.key)).toEqual(["MHI-1"]);
+  expect(logged).toEqual([[JSON.stringify({ handler: "createRemediation", code: "CONFLICT", error: "ConcurrencyError", key: `finding:${findingId}` })]]);
+  expect(await HANDLERS.getFinding(at.as(ADMIN, jira.client), request({ findingId }))).toMatchObject({ ok: true, data: { row: { id: findingId, workItem: "NONE" } } });
+});
+
 // Handler: what a view shows of the finding does not depend on Jira.
 test("getFinding gives the finding, with its work item UNAVAILABLE and no key, when Jira does not answer the request for the status", async () => {
   const { at, jira, findingId } = await conflictOfCaseT();

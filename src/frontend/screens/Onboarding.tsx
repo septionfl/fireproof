@@ -25,7 +25,7 @@ type Imported = { assessmentId: string; created: boolean };
 
 // Onboarding: the screen of a project that has no assessment. Every text is the
 // plan's.
-export function Onboarding({ onOpened }: { onOpened: (assessmentId: string) => void }) {
+export function Onboarding({ onOpened, onImportFailedUnseen }: { onOpened: (assessmentId: string) => void; onImportFailedUnseen: (message: string | undefined) => void }) {
   const [isLoadingSample, setIsLoadingSample] = useState(false);
   const [sampleFailure, setSampleFailure] = useState<string | undefined>(undefined);
 
@@ -61,18 +61,46 @@ export function Onboarding({ onOpened }: { onOpened: (assessmentId: string) => v
         <Button appearance="primary" isDisabled={isLoadingSample} onClick={loadSample}>
           Load sample migration (US Core 3.1.1 → 6.1.0)
         </Button>
-        <ImportBundle isDisabled={isLoadingSample} onOpened={onOpened} />
+        <ImportBundle isDisabled={isLoadingSample} onOpened={onOpened} onFailedUnseen={onImportFailedUnseen} />
         {isLoadingSample && <Spinner />}
       </Inline>
     </Stack>
   );
 }
 
+// What the resolver refused of an import whose modal
+// was closed before the answer came. It stays until it is dismissed or the next import is sent.
+// App shows it, because the user may have left the screen of the import by then.
+export function UnseenImportFailure({ message, onDismiss }: { message: string | undefined; onDismiss: () => void }) {
+  if (message === undefined) {
+    return null;
+  }
+  return (
+    <SectionMessage appearance="error">
+      <Stack space="space.100" alignInline="start">
+        <Text>{message}</Text>
+        <Button onClick={onDismiss}>Dismiss</Button>
+      </Stack>
+    </SectionMessage>
+  );
+}
+
+type ImportBundleProps = {
+  isDisabled: boolean;
+  onOpened: (assessmentId: string) => void;
+  // The text of a failure that the modal can no longer show, and undefined when the
+  // next import is sent.
+  onFailedUnseen: (message: string | undefined) => void;
+};
+
 // Onboarding: the button "Import assessment bundle" and its modal.
 // The page of an assessment has them too, so that a second assessment
 // is made without a reset.
-export function ImportBundle({ isDisabled, onOpened }: { isDisabled: boolean; onOpened: (assessmentId: string) => void }) {
+export function ImportBundle({ isDisabled, onOpened, onFailedUnseen }: ImportBundleProps) {
   const [isOpen, setIsOpen] = useState(false);
+  // Whether the modal is open when an answer comes, which the state of the render that sent the
+  // import does not say.
+  const isOpenNow = useRef(false);
   const [isImporting, setIsImporting] = useState(false);
   const [failure, setFailure] = useState<string | undefined>(undefined);
   // The text is read when Import is pressed and is not given back to the field as its value: a
@@ -86,16 +114,24 @@ export function ImportBundle({ isDisabled, onOpened }: { isDisabled: boolean; on
       return;
     }
     setFailure(undefined);
+    onFailedUnseen(undefined);
     setIsImporting(true);
     load<Imported>("importBundle", { bundleJson: bundleJson.current }, (settled) => {
       setIsImporting(false);
       if (settled.status === "loaded") {
-        setIsOpen(false);
+        show(false);
         onOpened(settled.data.assessmentId);
-      } else {
+      } else if (isOpenNow.current) {
         setFailure(settled.message);
+      } else {
+        onFailedUnseen(settled.message);
       }
     });
+  }
+
+  function show(isShown: boolean): void {
+    isOpenNow.current = isShown;
+    setIsOpen(isShown);
   }
 
   return (
@@ -105,7 +141,7 @@ export function ImportBundle({ isDisabled, onOpened }: { isDisabled: boolean; on
         onClick={() => {
           bundleJson.current = "";
           setFailure(undefined);
-          setIsOpen(true);
+          show(true);
         }}
       >
         Import assessment bundle
@@ -114,7 +150,7 @@ export function ImportBundle({ isDisabled, onOpened }: { isDisabled: boolean; on
         {isOpen && (
           <Modal
             onClose={() => {
-              setIsOpen(false);
+              show(false);
             }}
           >
             <ModalHeader>
@@ -153,7 +189,7 @@ export function ImportBundle({ isDisabled, onOpened }: { isDisabled: boolean; on
                 appearance="subtle"
                 isDisabled={isImporting}
                 onClick={() => {
-                  setIsOpen(false);
+                  show(false);
                 }}
               >
                 Cancel

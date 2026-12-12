@@ -7,7 +7,7 @@ import { DevPanel } from "./DevPanel";
 import { SHOW_DEV_PANEL } from "./flags";
 import { chosenValue, newestFirst } from "./labels";
 import { AssessmentDetail } from "./screens/AssessmentDetail";
-import { ImportBundle, Onboarding } from "./screens/Onboarding";
+import { ImportBundle, Onboarding, UnseenImportFailure } from "./screens/Onboarding";
 
 // home is the assessment that was created last, and assessment
 // is one that was chosen or has just been imported.
@@ -15,6 +15,7 @@ export type View = { name: "home" } | { name: "assessment"; id: string } | { nam
 
 export function App() {
   const [view, setView] = useState<View>({ name: "home" });
+  const [unseenImportFailure, setUnseenImportFailure] = useState<string | undefined>(undefined);
 
   return (
     <Stack space="space.300">
@@ -37,7 +38,15 @@ export function App() {
         </Button>
       </ButtonGroup>
       {/* The screens of a finding and of Settings come later. Until then their views show nothing. */}
-      {(view.name === "home" || view.name === "assessment") && <Assessments openId={view.name === "assessment" ? view.id : undefined} onNavigate={setView} />}
+      <UnseenImportFailure
+        message={unseenImportFailure}
+        onDismiss={() => {
+          setUnseenImportFailure(undefined);
+        }}
+      />
+      {(view.name === "home" || view.name === "assessment") && (
+        <Assessments openId={view.name === "assessment" ? view.id : undefined} onNavigate={setView} onImportFailedUnseen={setUnseenImportFailure} />
+      )}
       {SHOW_DEV_PANEL && <DevPanel />}
     </Stack>
   );
@@ -45,7 +54,9 @@ export function App() {
 
 // There is no screen with the list. Home opens the newest assessment, and a Select changes
 // to another one; a project holds at most 10.
-function Assessments({ openId, onNavigate }: { openId: string | undefined; onNavigate: (view: View) => void }) {
+type AssessmentsProps = { openId: string | undefined; onNavigate: (view: View) => void; onImportFailedUnseen: (message: string | undefined) => void };
+
+function Assessments({ openId, onNavigate, onImportFailedUnseen }: AssessmentsProps) {
   const [list, setList] = useState<Loaded<AssessmentListItem[]>>({ status: "loading" });
   // Counts the imports of this screen, so that the list is read again after each.
   const [imports, setImports] = useState(0);
@@ -79,13 +90,13 @@ function Assessments({ openId, onNavigate }: { openId: string | undefined; onNav
     onNavigate({ name: "assessment", id: assessmentId });
   };
   if (shownId === undefined) {
-    return <Onboarding onOpened={openImported} />;
+    return <Onboarding onOpened={openImported} onImportFailedUnseen={onImportFailedUnseen} />;
   }
   return (
     <Stack space="space.200">
       {/* A second assessment is imported from here, without a reset. */}
       <Inline>
-        <ImportBundle isDisabled={false} onOpened={openImported} />
+        <ImportBundle isDisabled={false} onOpened={openImported} onFailedUnseen={onImportFailedUnseen} />
       </Inline>
       {options.length > 1 && (
         <Stack space="space.050">

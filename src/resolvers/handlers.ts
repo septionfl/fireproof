@@ -138,9 +138,19 @@ async function answerTo<P>(deps: HandlerDeps, req: RequestLike, rules: Rules<P>,
   return run({ deps, caller: caller.data, payload: payload.data });
 }
 
-// Errors are mapped to a Result here and nowhere else.
-// Every failure is logged once, with the name of the error and the key of a repository error, and
-// never with anything of the payload or of a stored value.
+// Logging, with what the log says of an error is its name and, for
+// an error of the repository, its key. Nothing of the payload or of a stored value.
+function namedOf(error: unknown): { error: string; key: string | undefined } {
+  return { error: error instanceof Error ? error.name : typeof error, key: error instanceof RepositoryError ? error.key : undefined };
+}
+
+// The one place that writes to the log. code: the code of the Result that the caller gets; a line
+// without one is a failure that the caller was not answered with.
+function logFailure(line: { handler: HandlerName; code?: ErrorCode; error: string | undefined; key: string | undefined }): void {
+  console.error(JSON.stringify(line));
+}
+
+// Errors are mapped to a Result here and nowhere else. Every failure is logged once.
 function handlerOf<P>(name: HandlerName, rules: Rules<P>, run: (call: Call<P>) => Promise<Result<unknown>>): Handler {
   return async (deps, req) => {
     let failure: { code: ErrorCode; message: string };
@@ -158,9 +168,9 @@ function handlerOf<P>(name: HandlerName, rules: Rules<P>, run: (call: Call<P>) =
         throw error;
       }
       failure = failureOf(error);
-      thrown = { error: error instanceof Error ? error.name : typeof error, key: error instanceof RepositoryError ? error.key : undefined };
+      thrown = namedOf(error);
     }
-    console.error(JSON.stringify({ handler: name, code: failure.code, error: thrown?.error, key: thrown?.key }));
+    logFailure({ handler: name, code: failure.code, error: thrown?.error, key: thrown?.key });
     return fail(failure.code, failure.message);
   };
 }
@@ -381,12 +391,18 @@ export const HANDLERS: Record<HandlerName, Handler> = {
     {
       needs: ["BROWSE_PROJECTS", "CREATE_ISSUES"],
       ...SMALL_ENVELOPE,
-      payload: z.strictObject({ findingId: FindingIdSchema, confirmCreateAnyway: z.boolean().optional() }),
+      // "Check again" sends recoverOnly, and "Create anyway" confirmCreateAnyway.
+      payload: z.strictObject({ findingId: FindingIdSchema, confirmCreateAnyway: z.boolean().optional(), recoverOnly: z.boolean().optional() }),
     },
     async ({ deps, caller, payload }) => {
       const app = await appOf(deps, caller);
-      await createRemediation({ ...app, jira: deps.jira, newKey: deps.newKey }, caller.projectId, payload.findingId, caller.actor, {
+      // The error that asks for access left in the place of this failure.
+      const noteUnsavedOutcome = (failure: unknown): void => {
+        logFailure({ handler: "createRemediation", ...namedOf(failure) });
+      };
+      await createRemediation({ ...app, jira: deps.jira, newKey: deps.newKey, noteUnsavedOutcome }, caller.projectId, payload.findingId, caller.actor, {
         confirmCreateAnyway: payload.confirmCreateAnyway,
+        recoverOnly: payload.recoverOnly,
       });
       const stored = await getFindingState(app, payload.findingId);
       if (stored === undefined) {

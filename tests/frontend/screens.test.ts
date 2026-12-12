@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { expect, test, vi } from "vitest";
 import { z } from "zod";
 
-import type { Permission } from "../../src/adapters/jira";
+import { JiraError, type Permission } from "../../src/adapters/jira";
 import { openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-repo";
 import { App } from "../../src/frontend/App";
 import { HANDLERS, type HandlerDeps } from "../../src/resolvers/handlers";
@@ -11,7 +11,7 @@ import { buildMaxBundle } from "../../src/sample/max-bundle";
 import syntheticV1 from "../../src/sample/specs/synthetic/synthetic-v1.json";
 import syntheticV2 from "../../src/sample/specs/synthetic/synthetic-v2.json";
 import { DOSAGE, SYNTHETIC, checkSeed, mapping, medicationRequest } from "../helpers/bundles";
-import { fakeJira } from "../helpers/fake-jira";
+import { fakeJira, type FakeJira } from "../helpers/fake-jira";
 import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
 
@@ -38,7 +38,7 @@ const InvokeSchema = z.looseObject({ functionKey: z.string(), payload: z.unknown
 
 const ADMIN: Permission[] = ["BROWSE_PROJECTS", "ADMINISTER_PROJECTS", "CREATE_ISSUES"];
 
-type Page = { doc: () => ForgeDoc; invoked: string[]; setNow: (now: string) => void };
+type Page = { doc: () => ForgeDoc; invoked: string[]; jira: FakeJira; setNow: (now: string) => void };
 
 // One user who opens the app in project 10000. invoke is what the resolver would answer, or the
 // rejection that is given.
@@ -46,10 +46,11 @@ function openApp(permissions: Permission[], rejection?: Error): Page {
   const kv = fakeKv();
   const newGeneration = seqGen();
   let now = "2026-12-12T03:00:00.000Z";
+  const jira = fakeJira({ permissions });
   const deps: HandlerDeps = {
     repoFor: (projectId) => openKvsRepository(kv, projectId, newGeneration),
     resetProject: (projectId) => resetKvsRepository(kv, projectId, newGeneration),
-    jira: fakeJira({ permissions }).client,
+    jira: jira.client,
     now: () => now,
     newKey: () => "000000000000",
   };
@@ -80,6 +81,7 @@ function openApp(permissions: Permission[], rejection?: Error): Page {
   return {
     doc: () => ForgeDocSchema.parse(sent),
     invoked,
+    jira,
     setNow: (next) => {
       now = next;
     },
@@ -462,6 +464,8 @@ function holdImport(): { release: () => void } {
     if (name !== "invoke" || InvokeSchema.parse(data).functionKey !== "importBundle") {
       return answer(name, data);
     }
+    // The next one only: an import after it is answered at once, or held by a call of its own.
+    host.command = answer;
     return new Promise((resolve) => {
       held.release = () => {
         resolve(answer(name, data));
@@ -502,4 +506,120 @@ test("the column of the artifact has a width of its own, and no column cuts its 
   expect(head.map((cell) => cell.props.width)).toEqual([15, undefined, undefined, undefined, undefined, undefined, undefined]);
   expect(head.filter((cell) => cell.props.shouldTruncate === true)).toEqual([]);
   expect(rowsOf(page).map((cells) => cells.at(0))).toContain("integration-f");
+});
+
+function modalOf(page: Page): ForgeDoc {
+  const modal = elementsOf(page.doc(), "Modal").at(0);
+  if (modal === undefined) {
+    throw new Error("there is no Modal");
+  }
+  return modal;
+}
+
+function errorsOf(page: Page): string[] {
+  return elementsOf(page.doc(), "SectionMessage")
+    .filter((candidate) => candidate.props.appearance === "error")
+    .map((message) => textsOf(message, "Text").join(" | "));
+}
+
+// Esc closes the modal while an import is under way.
+// When the resolver then refuses the import, the modal is no place for its text any more, so the
+// page shows it, until it is dismissed.
+test("an import that fails after its modal was closed shows what the resolver refuses on the page, until it is dismissed", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  const held = holdImport();
+  await importFromThePage(page, '{ "synthetic-marker": ');
+  await vi.waitFor(() => {
+    expect(buttonOf(page, "Import").props.isDisabled).toBe(true);
+  });
+  propFunctionOf(modalOf(page), "onClose")();
+  await vi.waitFor(() => {
+    expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+  });
+  expect(errorsOf(page)).toEqual([]);
+  // The user has gone to another view when the answer comes, and the text is there all the same.
+  press(page, "Settings");
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc(), "Heading")).toEqual(["Dev panel"]);
+  });
+
+  held.release();
+
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual(["The input failed validation."]);
+  });
+  expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+  expect(JSON.stringify(page.doc())).not.toContain("synthetic-marker");
+  press(page, "Assessments");
+  await shows(page, "Import assessment bundle");
+  expect(errorsOf(page)).toEqual(["The input failed validation."]);
+
+  press(page, "Dismiss");
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual([]);
+  });
+});
+
+// The text stays until the next import: it goes when that import is sent, not when it is answered.
+test("the text of an import that failed after its modal was closed goes when the next import is sent", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  const first = holdImport();
+  await importFromThePage(page, "{");
+  await vi.waitFor(() => {
+    expect(buttonOf(page, "Import").props.isDisabled).toBe(true);
+  });
+  propFunctionOf(modalOf(page), "onClose")();
+  first.release();
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual(["The input failed validation."]);
+  });
+
+  const second = holdImport();
+  await importFromThePage(page, tighteningBundle("Synthetic tightening"));
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual([]);
+  });
+  expect(page.invoked.filter((handler) => handler === "importBundle")).toHaveLength(1);
+
+  second.release();
+  await opens(page, "Synthetic tightening");
+});
+
+function devLogOf(page: Page): string[] {
+  const log = elementsOf(page.doc(), "CodeBlock").find((block) => block.props.language === "text");
+  return String(log?.props.text).split("\n");
+}
+
+// The
+// first try made MHI-1 and was answered with 504, so the panel offers "Check again". Another tab
+// then resets the project and loads the sample, both to their end. The panel of the first tab is
+// out of date; its "Check again" asks only for a recovery, and nothing is created.
+test("Check again of a dev panel that is out of date creates no second issue after a reset", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  press(page, "Load sample");
+  await shows(page, "verdict: REVALIDATE");
+  page.jira.failNextCreateAfterItStored(new JiraError(504, "synthetic gateway timeout"));
+  press(page, "Create work item case-t");
+  await vi.waitFor(() => {
+    expect(buttonOf(page, "Check again").props.isDisabled).toBe(false);
+  });
+  expect(page.jira.created.map((issue) => issue.key)).toEqual(["MHI-1"]);
+
+  expect(await host.command("invoke", { functionKey: "resetDemo", payload: { confirm: true } })).toEqual({ ok: true, data: { reset: true } });
+  expect(await host.command("invoke", { functionKey: "loadSample", payload: {} })).toMatchObject({ ok: true, data: { created: true } });
+  page.setNow("2026-12-12T03:01:01.000Z");
+  const answersToCreate = (): string[] => devLogOf(page).filter((line) => line.includes(" createRemediation took "));
+  expect(answersToCreate()).toHaveLength(1);
+
+  press(page, "Check again");
+
+  await vi.waitFor(() => {
+    expect(answersToCreate()).toHaveLength(2);
+  });
+  expect(answersToCreate().at(1)).toMatch(/ createRemediation took \d+ ms: CONFLICT: Another change was saved at the same time\. Refresh and try again\.$/);
+  expect(page.jira.calls.filter((call) => call.startsWith("createIssue "))).toHaveLength(1);
+  expect(page.jira.created.map((issue) => issue.key)).toEqual(["MHI-1"]);
 });

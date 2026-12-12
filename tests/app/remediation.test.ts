@@ -35,6 +35,8 @@ const ALREADY_BEING_CREATED = "A work item is already being created for this fin
 const CHANGED_MEANWHILE = "The finding changed while the work item was being prepared. Reload and try again.";
 const NEEDS_NO_ACTION = "Only findings that need action can get a work item.";
 const OTHER_RULES = "Re-import this assessment to use the current rules.";
+// For the log only; the resolver answers CONFLICT with the concurrency message.
+const NO_WORK_ITEM_TO_CHECK = "This finding has no work item to check again.";
 const stillWaiting = (retryNotBefore: string): string => `ContextGuard is still waiting for Jira search to catch up. Check again after ${retryNotBefore}.`;
 const notConfirmed = (retryNotBefore: string): string => `We could not confirm whether a work item was created. Check again after ${retryNotBefore}.`;
 const createdButNotLinked = (label: string, retryNotBefore: string): string =>
@@ -94,6 +96,10 @@ async function sampleIn(repo: Repository, versions = CURRENT_VERSIONS): Promise<
     newKey: () => {
       keys += 1;
       return String(keys).padStart(12, "0");
+    },
+    // This case is tested through the resolver, which logs what is noted here.
+    noteUnsavedOutcome: (failure) => {
+      throw new Error(`no test of this file leaves an outcome unsaved: ${String(failure)}`);
     },
   };
   const { assessmentId } = await importBundle({ ...deps, versions }, buildSampleBundle(), ACTOR, "BUNDLED");
@@ -783,6 +789,89 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
       expect(jira.calls).toEqual([]);
       expect(await repo.getFinding(findingId)).toEqual(stored);
     }
+  });
+
+  // "Check again" asks with recoverOnly. Such a call
+  // never creates an issue, whatever else it says: a finding that has no work item is refused, as
+  // one that changed under the caller is.
+  test.each([{ recoverOnly: true }, { recoverOnly: true, confirmCreateAnyway: true }])(
+    "a call that only recovers refuses a finding without a work item, and asks Jira for nothing ($confirmCreateAnyway)",
+    async (opts) => {
+      const scene = await conflictOfCaseT(open);
+      const { jira, deps, findingId } = scene;
+
+      const refusal = await rejectionOf(createRemediation(deps, PROJECT_ID, findingId, ACTOR, opts));
+
+      expect(concurrencyMessageOf(refusal)).toBe(NO_WORK_ITEM_TO_CHECK);
+      expect(refusal).toHaveProperty("key", `finding:${findingId}`);
+      expect(jira.calls).toEqual([]);
+      expect(await remediationOf(scene)).toBeUndefined();
+    },
+  );
+
+  test("a call that only recovers gives the issue of a work item that is stored", async () => {
+    const scene = await conflictOfCaseT(open);
+    const { jira, deps, findingId } = scene;
+    const created = await createRemediation(deps, PROJECT_ID, findingId, ACTOR);
+    const stored = await remediationOf(scene);
+
+    forgetCalls(jira);
+    expect(await createRemediation(deps, PROJECT_ID, findingId, ACTOR, { recoverOnly: true })).toEqual(created);
+    expect(jira.calls).toEqual([]);
+    expect(await remediationOf(scene)).toEqual(stored);
+  });
+
+  const OPEN_OUTCOMES: { name: string; earlier: Remediation }[] = [
+    {
+      name: "a work item whose outcome is not known",
+      earlier: { state: "UNCERTAIN", correlationKey: "0123456789ab", since: "2026-12-12T02:58:00.000Z", retryNotBefore: "2026-12-12T02:59:00.000Z", forArtifactHash: MISSING_HASH },
+    },
+    { name: "a create that stopped", earlier: { state: "PENDING_CREATE", correlationKey: "0123456789ab", startedAt: "2026-12-12T02:58:00.000Z", forArtifactHash: MISSING_HASH } },
+  ];
+
+  test.each(OPEN_OUTCOMES)("a call that only recovers links the one issue of $name", async ({ earlier }) => {
+    const scene = await conflictOfCaseT(open);
+    const { jira, deps, findingId } = scene;
+    await withRemediation(scene, earlier);
+    await issueInJira(scene, "0123456789ab");
+
+    expect(await createRemediation(deps, PROJECT_ID, findingId, ACTOR, { recoverOnly: true })).toEqual({ id: "10000", key: "MHI-1" });
+
+    expect(jira.calls).toEqual(["findIssuesByLabel 10000 cg-0123456789ab"]);
+    expect(await remediationOf(scene)).toMatchObject({ state: "CREATED", correlationKey: "0123456789ab", issueKey: "MHI-1" });
+  });
+
+  // "Create anyway" is another call, without recoverOnly. A call that says both creates nothing.
+  test.each(OPEN_OUTCOMES.flatMap((outcome) => [{ ...outcome, confirmCreateAnyway: false }, { ...outcome, confirmCreateAnyway: true }]))(
+    "a call that only recovers creates nothing for $name when no issue is found ($confirmCreateAnyway)",
+    async ({ earlier, confirmCreateAnyway }) => {
+      const scene = await conflictOfCaseT(open);
+      const { jira, deps, findingId } = scene;
+      await withRemediation(scene, earlier);
+
+      const refusal = await rejectionOf(createRemediation(deps, PROJECT_ID, findingId, ACTOR, { recoverOnly: true, confirmCreateAnyway }));
+
+      expect(uncertainOf(refusal)).toEqual({ message: noneFound("cg-0123456789ab"), correlationKey: "0123456789ab", retryNotBefore: undefined });
+      expect(jira.calls).toEqual(["findIssuesByLabel 10000 cg-0123456789ab"]);
+      expect(jira.created).toEqual([]);
+      expect(await remediationOf(scene)).toEqual(earlier);
+    },
+  );
+
+  test.each(OPEN_OUTCOMES)("a call that only recovers links none of two issues of $name", async ({ earlier }) => {
+    const scene = await conflictOfCaseT(open);
+    const { jira, deps, findingId } = scene;
+    await withRemediation(scene, earlier);
+    await issueInJira(scene, "0123456789ab");
+    await issueInJira(scene, "0123456789ab");
+
+    const refusal = await rejectionOf(createRemediation(deps, PROJECT_ID, findingId, ACTOR, { recoverOnly: true }));
+
+    expect(refusal).toBeInstanceOf(MultipleMatchesError);
+    expect(refusal).toHaveProperty("message", moreThanOne("cg-0123456789ab"));
+    expect(jira.calls).toEqual(["findIssuesByLabel 10000 cg-0123456789ab"]);
+    expect(await remediationOf(scene)).toEqual(earlier);
+    expect(jira.created).toHaveLength(2);
   });
 
 
