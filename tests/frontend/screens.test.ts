@@ -119,11 +119,16 @@ function propFunctionOf(element: ForgeDoc, name: string): Callback {
   return prop;
 }
 
-function press(page: Page, text: string): void {
+function buttonOf(page: Page, text: string): ForgeDoc {
   const button = elementsOf(page.doc(), "Button").find((candidate) => ownText(candidate) === text);
   if (button === undefined) {
     throw new Error(`there is no button "${text}"`);
   }
+  return button;
+}
+
+function press(page: Page, text: string): void {
+  const button = buttonOf(page, text);
   expect(button.props.isDisabled).not.toBe(true);
   propFunctionOf(button, "onClick")();
 }
@@ -154,13 +159,15 @@ function rowsOf(page: Page): string[][] {
   return elementsOf(page.doc(), "Row").map((row) => elementsOf(row, "Cell").map((cell) => everyText(cell)));
 }
 
-function headOf(page: Page): string[] {
+function headCellsOf(page: Page): ForgeDoc[] {
   // One reading of the document: every reading gives new objects.
   const doc = page.doc();
   const cellsInRows = elementsOf(doc, "Row").flatMap((row) => elementsOf(row, "Cell"));
-  return elementsOf(doc, "Cell")
-    .filter((cell) => !cellsInRows.includes(cell))
-    .map((cell) => everyText(cell));
+  return elementsOf(doc, "Cell").filter((cell) => !cellsInRows.includes(cell));
+}
+
+function headOf(page: Page): string[] {
+  return headCellsOf(page).map((cell) => everyText(cell));
 }
 
 async function shows(page: Page, text: string): Promise<void> {
@@ -422,3 +429,77 @@ test("the eleventh import is refused in the modal with the text of the limit", a
   expect(textsOf(page.doc(), "Heading")[0]).toBe("Synthetic tightening 10");
   expect(OptionsSchema.parse(selectOf(page, "assessment-shown").props.options)).toHaveLength(10);
 }, 60_000);
+
+// The modal closed on Esc only, which a mouse does not
+// have. "Cancel" stands beside "Import" and closes the modal without an import.
+test("Cancel closes the import modal without an import", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  press(page, "Import assessment bundle");
+  await shows(page, IMPORT_WARNING);
+  expect(elementsOf(page.doc(), "ModalFooter").map((footer) => textsOf(footer, "Button"))).toEqual([["Cancel", "Import"]]);
+
+  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: tighteningBundle("Synthetic tightening") } });
+  press(page, "Cancel");
+
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc())).not.toContain(IMPORT_WARNING);
+  });
+  expect(page.invoked).toEqual(["listAssessments"]);
+  // Onboarding is still the screen: nothing was imported.
+  expect(textsOf(page.doc(), "Heading")[0]).toBe("ContextGuard");
+});
+
+// Keeps the answer to the next importBundle until release is called.
+function holdImport(): { release: () => void } {
+  const answer = host.command;
+  const held = {
+    release: (): void => {
+      throw new Error("no import is held");
+    },
+  };
+  host.command = (name, data) => {
+    if (name !== "invoke" || InvokeSchema.parse(data).functionKey !== "importBundle") {
+      return answer(name, data);
+    }
+    return new Promise((resolve) => {
+      held.release = () => {
+        resolve(answer(name, data));
+      };
+    });
+  };
+  return held;
+}
+
+// An import that is under way cannot be called back, so Cancel waits for its answer as Import
+// does.
+test("Cancel is disabled while an import is under way", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  const held = holdImport();
+  await importFromThePage(page, tighteningBundle("Synthetic tightening"));
+
+  await vi.waitFor(() => {
+    expect(buttonOf(page, "Import").props.isDisabled).toBe(true);
+  });
+  expect(buttonOf(page, "Cancel").props.isDisabled).toBe(true);
+
+  held.release();
+  await opens(page, "Synthetic tightening");
+});
+
+// "integration-f" wrapped onto two lines, because the
+// table gave the room to the long reasons. The column of the artifact has a width of its own, as a
+// percentage of the table, and no column cuts its text.
+test("the column of the artifact has a width of its own, and no column cuts its text", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  press(page, LOAD_SAMPLE);
+  await shows(page, SAMPLE_SUMMARY);
+
+  const head = headCellsOf(page);
+  expect(head.map((cell) => everyText(cell)).at(0)).toBe("Artifact");
+  expect(head.map((cell) => cell.props.width)).toEqual([15, undefined, undefined, undefined, undefined, undefined, undefined]);
+  expect(head.filter((cell) => cell.props.shouldTruncate === true)).toEqual([]);
+  expect(rowsOf(page).map((cells) => cells.at(0))).toContain("integration-f");
+});

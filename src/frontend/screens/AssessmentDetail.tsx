@@ -23,7 +23,9 @@ const FILTER_OPTIONS: readonly { label: string; value: Filter }[] = [
 
 const FINDINGS_HEAD = {
   cells: [
-    { key: "artifact", content: "Artifact" },
+    // Coordinator, 12 Dec (Step 5): the table gave the room to the reasons, and "integration-f"
+    // wrapped. The width is a percentage of the table; a long name still wraps, and none is cut.
+    { key: "artifact", content: "Artifact", width: 15 },
     { key: "claim", content: "Claim" },
     { key: "verdict", content: "Verdict" },
     { key: "basis", content: "Basis" },

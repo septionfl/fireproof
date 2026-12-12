@@ -147,6 +147,17 @@ export function ImportBundle({ isDisabled, onOpened }: { isDisabled: boolean; on
             </ModalBody>
             <ModalFooter>
               {isImporting && <Spinner />}
+              {/* Coordinator, 12 Dec (Step 5): without it the modal closes on Esc only. An import that
+                  is under way cannot be called back, so the button waits for its answer. */}
+              <Button
+                appearance="subtle"
+                isDisabled={isImporting}
+                onClick={() => {
+                  setIsOpen(false);
+                }}
+              >
+                Cancel
+              </Button>
               <Button appearance="primary" isDisabled={isImporting} onClick={importBundle}>
                 Import
               </Button>
