@@ -1,17 +1,20 @@
 import { z } from "zod";
 
-import type { JiraClient, Permission } from "../adapters/jira";
+import { JiraError, type IssueStatus, type JiraClient, type Permission } from "../adapters/jira";
 import { StoredValueError } from "../adapters/kvs-repo";
 import { InputError, NotFoundError, getAssessmentView, importBundle, type AppDeps } from "../app/assessment";
+import { MultipleMatchesError, PENDING_TIMEOUT_MS, UncertainOutcomeError, createRemediation } from "../app/remediation";
+import { remediationLabel } from "../app/remediation-label";
 import { ConcurrencyError, ImmutableRecordError, LimitError, RepositoryError, type Repository } from "../app/repository";
 import { closedByCheckAfterWorkItem, getFindingState, runCheck } from "../app/revalidate";
-import type { Assessment, AssessmentView } from "../app/types";
+import type { Assessment, AssessmentView, FindingState } from "../app/types";
 import { CheckInputError } from "../engine/check";
+import { verdictGroup } from "../engine/group";
 import { SpecValidationError, assertJsonComplexity } from "../engine/snapshot";
 import { buildSampleBundle } from "../sample/sample-bundle";
 import { resolveCaller, type Caller } from "./auth";
 import { fail, ok, type ErrorCode, type Result } from "./result";
-import { recoveryOf, toFindingRow, type AssessmentListItem, type AssessmentPage, type FindingView } from "./views";
+import { recoveryOf, toFindingRow, type AssessmentListItem, type AssessmentPage, type FindingRow, type FindingView, type JiraLookup } from "./views";
 
 export type RequestLike = {
   payload: unknown;
@@ -90,6 +93,11 @@ function failureOf(error: unknown): { code: ErrorCode; message: string } {
   }
   if (error instanceof ConcurrencyError) {
     return { code: "CONFLICT", message: SAVED_AT_THE_SAME_TIME };
+  }
+  // The two outcomes of a create that is open have texts of the plan, which name
+  // the label of the work item and never an issue. They are shown as they are.
+  if (error instanceof UncertainOutcomeError || error instanceof MultipleMatchesError) {
+    return { code: "CONFLICT", message: error.message };
   }
   if (error instanceof ImmutableRecordError) {
     return { code: "CONFLICT", message: RECORD_DOES_NOT_MATCH };
@@ -205,46 +213,91 @@ async function listOf(app: AppDeps): Promise<AssessmentListItem[]> {
   return items.sort(newestFirst);
 }
 
-// At this stage no handler asks Jira about work items, so a created work item is UNAVAILABLE and
-// its key stays on the server (plan refinement 31).
-const JIRA_NOT_ASKED = undefined;
+// One search gives the work items that Jira shows this caller. When Jira cannot be
+// asked, the page is given without them, and says so (plan refinement 31): what the page shows of
+// the assessment does not depend on Jira.
+async function remediationIssuesOf(jira: JiraClient, projectId: string): Promise<JiraLookup> {
+  try {
+    return await jira.listRemediationIssues(projectId);
+  } catch (error: unknown) {
+    if (error instanceof JiraError) {
+      return "UNAVAILABLE";
+    }
+    throw error;
+  }
+}
 
-async function pageOf(app: AppDeps, assessmentId: string): Promise<AssessmentPage | undefined> {
-  const view = await getAssessmentView(app, assessmentId);
+// Done in Jira is no verdict. A work item for an earlier revision of the
+// artifact is not counted: neither is one that has duplicates, which has no status.
+function isDoneAndNotVerified(state: FindingState, row: FindingRow): boolean {
+  const { workItem } = row;
+  return verdictGroup(state.live.verdict) === "NEEDS_ACTION" && typeof workItem === "object" && workItem.forCurrentRevision && workItem.status.category === "done";
+}
+
+// The view and the search do not depend on each other.
+async function pageOf(app: AppDeps, jira: JiraClient, projectId: string, assessmentId: string): Promise<AssessmentPage | undefined> {
+  const [view, issues] = await Promise.all([getAssessmentView(app, assessmentId), remediationIssuesOf(jira, projectId)]);
   if (view === undefined) {
     return undefined;
   }
+  const rows = view.findings.map((state) => ({ state, row: toFindingRow(state, issues) }));
   return {
     assessment: view.assessment,
     summary: view.summary,
     specs: view.specs,
     changeGroups: view.changeGroups,
-    findings: view.findings.map((state) => toFindingRow(state, JIRA_NOT_ASKED)),
-    jiraDoneNotVerified: "UNAVAILABLE",
+    findings: rows.map(({ row }) => row),
+    jiraDoneNotVerified: issues === "UNAVAILABLE" ? "UNAVAILABLE" : rows.filter(({ state, row }) => isDoneAndNotVerified(state, row)).length,
   };
 }
 
+// Jira is asked, as the caller, about the stored issue of a created work
+// item. What it shows is given in the form of the search, with the binding that the create of
+// that issue wrote, so that a row is made in one way. A status that Jira does not give, for any
+// reason, is UNAVAILABLE, and the key stays on the server.
+async function issueOfWorkItem(jira: JiraClient, state: FindingState): Promise<JiraLookup> {
+  const { remediation } = state.finding;
+  if (remediation?.state !== "CREATED") {
+    return undefined;
+  }
+  let status: IssueStatus | "UNAVAILABLE";
+  try {
+    status = await jira.getIssueStatus(remediation.issueId);
+  } catch (error: unknown) {
+    if (error instanceof JiraError) {
+      return "UNAVAILABLE";
+    }
+    throw error;
+  }
+  if (status === "UNAVAILABLE") {
+    return "UNAVAILABLE";
+  }
+  const binding = { findingId: state.finding.id, correlationKey: remediation.correlationKey, artifactHash: remediation.forArtifactHash };
+  return new Map([[remediationLabel(remediation.correlationKey), [{ id: remediation.issueId, key: remediation.issueKey, status, binding }]]]);
+}
+
 // The view is formed from what is stored, and it reads only.
-async function findingViewOf(app: AppDeps, caller: Caller, findingId: string): Promise<FindingView | undefined> {
+async function findingViewOf(app: AppDeps, jira: JiraClient, caller: Caller, findingId: string): Promise<FindingView | undefined> {
   const found = await getFindingState(app, findingId);
   if (found === undefined) {
     return undefined;
   }
   const { state, assessment, mapping, source, target } = found;
   const pair = assessment.specPairs.find((candidate) => candidate.profileCanonical === mapping.profileCanonical);
-  const [artifact, evidence, checkRuns] = await Promise.all([
+  const [artifact, evidence, checkRuns, issue] = await Promise.all([
     app.repo.getArtifact(state.live.artifactHash),
     app.repo.listEvidence(assessment.id, mapping.artifactName),
     app.repo.listCheckRuns(findingId),
+    issueOfWorkItem(jira, state),
   ]);
   if (pair === undefined || artifact === undefined) {
     return undefined;
   }
   const { remediation } = state.finding;
-  const recovery = recoveryOf(remediation);
+  const recovery = recoveryOf(remediation, PENDING_TIMEOUT_MS);
   const lastCheck = checkRuns.at(-1);
   return {
-    row: toFindingRow(state, JIRA_NOT_ASKED),
+    row: toFindingRow(state, issue),
     live: state.live,
     history: state.finding.history.slice(-20).reverse(),
     // The evidence of this claim, as evaluateFinding selects it.
@@ -283,7 +336,7 @@ export const HANDLERS: Record<HandlerName, Handler> = {
     "getAssessment",
     { needs: ["BROWSE_PROJECTS"], ...SMALL_ENVELOPE, payload: z.strictObject({ assessmentId: AssessmentIdSchema }) },
     async ({ deps, caller, payload }) => {
-      const page = await pageOf(await appOf(deps, caller), payload.assessmentId);
+      const page = await pageOf(await appOf(deps, caller), deps.jira, caller.projectId, payload.assessmentId);
       return page === undefined ? fail("NOT_FOUND", NOT_FOUND) : ok(page);
     },
   ),
@@ -292,7 +345,7 @@ export const HANDLERS: Record<HandlerName, Handler> = {
     "getFinding",
     { needs: ["BROWSE_PROJECTS"], ...SMALL_ENVELOPE, payload: z.strictObject({ findingId: FindingIdSchema }) },
     async ({ deps, caller, payload }) => {
-      const view = await findingViewOf(await appOf(deps, caller), caller, payload.findingId);
+      const view = await findingViewOf(await appOf(deps, caller), deps.jira, caller, payload.findingId);
       return view === undefined ? fail("NOT_FOUND", NOT_FOUND) : ok(view);
     },
   ),
@@ -314,7 +367,9 @@ export const HANDLERS: Record<HandlerName, Handler> = {
     },
   ),
 
-  // The next change writes this one. Its permissions and its payload hold already.
+  // The stored reference never leaves the server. Whichever way the work item came to be
+  // known, the answer is what Jira shows this caller of it. It is formed from the
+  // state that is stored after the call.
   createRemediation: handlerOf(
     "createRemediation",
     {
@@ -322,7 +377,17 @@ export const HANDLERS: Record<HandlerName, Handler> = {
       ...SMALL_ENVELOPE,
       payload: z.strictObject({ findingId: FindingIdSchema, confirmCreateAnyway: z.boolean().optional() }),
     },
-    () => Promise.resolve(fail("INPUT_INVALID", "Not implemented")),
+    async ({ deps, caller, payload }) => {
+      const app = await appOf(deps, caller);
+      await createRemediation({ ...app, jira: deps.jira, newKey: deps.newKey }, caller.projectId, payload.findingId, caller.actor, {
+        confirmCreateAnyway: payload.confirmCreateAnyway,
+      });
+      const stored = await getFindingState(app, payload.findingId);
+      if (stored === undefined) {
+        return fail("NOT_FOUND", NOT_FOUND);
+      }
+      return ok({ workItem: toFindingRow(stored.state, await issueOfWorkItem(deps.jira, stored.state)).workItem });
+    },
   ),
 
   resetDemo: handlerOf("resetDemo", { needs: ["ADMINISTER_PROJECTS"], ...SMALL_ENVELOPE, payload: ConfirmedSchema }, async ({ deps, caller }) => {

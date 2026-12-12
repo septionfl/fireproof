@@ -20,6 +20,8 @@ import { useEffect, useState } from "react";
 
 import type { Result } from "../resolvers/result";
 import { call } from "./api";
+import { DevPanel } from "./DevPanel";
+import { SHOW_DEV_PANEL } from "./flags";
 
 type Ping = { pong: true };
 
@@ -45,6 +47,7 @@ export function App() {
   return (
     <Stack space="space.200">
       <PingStatus state={pingState} />
+      {SHOW_DEV_PANEL && <DevPanel />}
       <UiKitSamples />
     </Stack>
   );

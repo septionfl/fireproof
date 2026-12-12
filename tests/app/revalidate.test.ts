@@ -456,9 +456,9 @@ const LIMITS_BEFORE_THE_FIRST_WRITE: {
   key: (setup: LimitSetup) => string;
 }[] = [
   {
-    name: "the 26th evidence record of the artifact",
+    name: "the 11th evidence record of the artifact",
     fill: async ({ repo, assessmentId }) => {
-      for (let count = 1; count <= 24; count += 1) {
+      for (let count = 1; count <= 9; count += 1) {
         await repo.putEvidence(evidenceRecord(`e_earlier-${String(count)}`, { assessmentId, artifactName: "case-t" }));
       }
     },
@@ -771,23 +771,23 @@ test.each([
   expect(reassessed?.finding.recorded.verdict).toBe("REVALIDATE");
 });
 
-// The evidence log of an artifact has 50 slots for 25
-// records. The import took one, and each check whose evidence could not be written keeps
-// one more: after 49 of them the log has one record and no slot.
+// The evidence log of an artifact has 20 slots for 10
+// records. The import took one, and each check whose evidence could not be written
+// keeps one more: after 19 of them the log has one record and no slot.
 test("a check is refused before its first write when every slot of the evidence log is taken by checks that failed", async () => {
   const { store, now, assessmentId, findingOf } = await importedSampleOverKvs();
   const caseT = findingOf("case-t");
   const failingAtTheEvidence = failingAt(store, /:evidence:e_[0-9a-f]{32}$/);
   const revisionOf = (attempt: number): Record<string, unknown> =>
     medicationRequest({ intent: "order", dosageInstruction: [{ text: `Synthetic: attempt ${String(attempt)}` }] });
-  for (let attempt = 1; attempt <= 49; attempt += 1) {
+  for (let attempt = 1; attempt <= 19; attempt += 1) {
     const failed = runCheck({ repo: await openRequest(failingAtTheEvidence), now }, caseT, ACTOR, revisionOf(attempt));
     await expect(failed).rejects.toHaveProperty("cause.message", "synthetic crash");
   }
   expect(await (await openRequest(store)).listEvidence(assessmentId, "case-t")).toHaveLength(1);
 
   const observed = observedKv(store);
-  const rejection = await rejectionOf(runCheck({ repo: await openRequest(observed.kv), now }, caseT, ACTOR, revisionOf(50)));
+  const rejection = await rejectionOf(runCheck({ repo: await openRequest(observed.kv), now }, caseT, ACTOR, revisionOf(20)));
 
   expect(rejection).toBeInstanceOf(LimitError);
   expect(rejection).toHaveProperty("message", "Limit reached. Reset demo data to continue.");
@@ -795,27 +795,25 @@ test("a check is refused before its first write when every slot of the evidence 
   expect(observed.sets).toHaveLength(0);
 });
 
-// One instant, written in 25 ways: with and without a
-// fraction of a second, in UTC and in five other zones.
-const ONE_INSTANT_IN_25_SPELLINGS = [
-  ...[
-    ["2025-11-03T00:00:00", "Z"],
-    ["2025-11-03T00:00:00", "+00:00"],
-    ["2025-11-03T00:00:00", "-00:00"],
-    ["2025-11-03T07:00:00", "+07:00"],
-    ["2025-11-02T19:00:00", "-05:00"],
-    ["2025-11-03T05:30:00", "+05:30"],
-  ].flatMap(([time, zone]) => ["", ".0", ".00", ".000"].map((fraction) => `${time}${fraction}${zone}`)),
+// One instant, written in 10 ways: with and without a
+// fraction of a second, in UTC and in four other zones. An artifact takes 10 seeds.
+const ONE_INSTANT_IN_10_SPELLINGS = [
+  ...["", ".0", ".00", ".000"].map((fraction) => `2025-11-03T00:00:00${fraction}Z`),
+  "2025-11-03T00:00:00+00:00",
+  "2025-11-03T00:00:00.000-00:00",
+  "2025-11-03T07:00:00+07:00",
+  "2025-11-02T19:00:00.0-05:00",
+  "2025-11-03T05:30:00.00+05:30",
   "2025-11-03T12:00:00+12:00",
 ];
 
-test("25 seeds that give one run with its time in 25 spellings are one evidence record, and a check can follow", async () => {
-  expect(new Set(ONE_INSTANT_IN_25_SPELLINGS).size).toBe(25);
+test("10 seeds that give one run with its time in 10 spellings are one evidence record, and a check can follow", async () => {
+  expect(new Set(ONE_INSTANT_IN_10_SPELLINGS).size).toBe(10);
   const bundle = {
-    name: "Synthetic one run in 25 spellings",
+    name: "Synthetic one run in 10 spellings",
     specPairs: [syntheticPair()],
     artifacts: [{ name: "y", revisions: [medicationRequest({ intent: "order" })] }],
-    evidence: ONE_INSTANT_IN_25_SPELLINGS.map((executedAt) => ({
+    evidence: ONE_INSTANT_IN_10_SPELLINGS.map((executedAt) => ({
       kind: "IMPORT",
       artifactName: "y",
       revision: 0,

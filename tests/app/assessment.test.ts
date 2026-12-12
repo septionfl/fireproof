@@ -416,11 +416,14 @@ const INVALID_BUNDLES: { name: string; bundle: unknown; message?: RegExp }[] = [
   },
   { name: "a bundle that is nested 30 levels deep", bundle: xOnly({ artifacts: [{ name: "x", revisions: [deeplyNested(30)] }] }), message: /nested too deeply/ },
   { name: "a StructureDefinition without a snapshot", bundle: tighteningWith({ specPairs: [{ ...syntheticPair(), target: { structureDefinition: { ...syntheticV2, snapshot: undefined }, sourceUrl: "synthetic" } }] }), message: /has no snapshot/ },
+  // An artifact takes 10 seeds, as many as the evidence records that the repository keeps
+  // for it, so the eleventh seed is the one that is refused.
   {
     name: "more evidence for one artifact than the repository keeps",
     bundle: tighteningWith({
-      evidence: Array.from({ length: 26 }, (_, index) => importSeed("y", SYNTHETIC, DOSAGE, { executionRef: `sample:partner-run-${String(index)}` })),
+      evidence: Array.from({ length: 11 }, (_, index) => importSeed("y", SYNTHETIC, DOSAGE, { executionRef: `sample:partner-run-${String(index)}` })),
     }),
+    message: /^The bundle is not valid at evidence\.10\.$/,
   },
   // The id of evidence does not say who approved it, so a run that a bundle gives
   // once as approved and once as not would be one record with two contents.
@@ -460,9 +463,38 @@ test.each(INVALID_BUNDLES)("a bundle with $name is rejected before any write", a
   expect(observed.writes).toEqual([]);
 });
 
+// A bundle takes 8 artifacts, 16 mappings and 32 evidence seeds. A bundle of the three rows
+// below is over one of these and within the other two, and none of its artifacts has more than
+// the 10 seeds that one artifact takes.
+const NINE_NAMES = Array.from({ length: 9 }, (_, index) => `sized-${String(index + 1)}`);
+const EIGHT_NAMES = NINE_NAMES.slice(0, 8);
+
+function sizedBundle(names: string[], mappings: Record<string, unknown>[], evidence: Record<string, unknown>[]): Record<string, unknown> {
+  return { name: "Synthetic sized bundle", specPairs: [syntheticPair()], artifacts: names.map((name) => ({ name, revisions: [X_REVISION] })), evidence, mappings };
+}
+
+function dosageMappings(names: string[]): Record<string, unknown>[] {
+  return names.map((name) => mapping(name, SYNTHETIC, DOSAGE));
+}
+
+function attestedRuns(artifactName: string, count: number): Record<string, unknown>[] {
+  return Array.from({ length: count }, (_, index) => importSeed(artifactName, SYNTHETIC, DOSAGE, { executionRef: `sample:${artifactName}:run-${String(index)}` }));
+}
+
 // The error of a bundle that fails its schema names the path of the first
 // field that is wrong, and nothing that the bundle holds.
 test.each([
+  { name: "nine artifacts", bundle: sizedBundle(NINE_NAMES, dosageMappings(NINE_NAMES), []), path: "artifacts" },
+  {
+    name: "17 mappings",
+    bundle: sizedBundle(EIGHT_NAMES, [...dosageMappings(EIGHT_NAMES), ...EIGHT_NAMES.map((name) => mapping(name, SYNTHETIC, "MedicationRequest.intent")), mapping("sized-1", SYNTHETIC, REQUESTER)], []),
+    path: "mappings",
+  },
+  {
+    name: "33 seeds, at most five of them for one artifact",
+    bundle: sizedBundle(EIGHT_NAMES, dosageMappings(EIGHT_NAMES), [...EIGHT_NAMES.flatMap((name) => attestedRuns(name, 4)), importSeed("sized-1", SYNTHETIC, DOSAGE, { executionRef: "sample:sized-1:run-4" })]),
+    path: "evidence",
+  },
   { name: "a seed property that is not allowed", bundle: tighteningWith({ evidence: [{ ...checkSeed("x", "SOURCE", SYNTHETIC, DOSAGE), trusted: true }] }), path: "evidence.0" },
   { name: "a wrong artifact name", bundle: xOnly({ artifacts: [{ name: "Order D", revisions: [X_REVISION] }] }), path: "artifacts.0.name" },
   { name: "no mapping", bundle: tighteningWith({ mappings: [] }), path: "mappings" },
@@ -904,12 +936,12 @@ test("the eleventh import is refused before its first write", async () => {
 });
 
 // For the evidence of one artifact: what is stored already counts with what the
-// import would add. The 25 records stand for what an import by another version of the app left.
+// import would add. The 10 records stand for what an import by another version of the app left.
 test("an import that would leave an artifact with more evidence than the repository keeps is refused before its first write", async () => {
   const store = fakeKv();
   const assessmentId = assessmentIdFor(AssessmentBundleSchema.parse(attestedBundle(1)), "CUSTOM", CURRENT_VERSIONS);
   const earlier = await openRequest(store);
-  for (let count = 1; count <= 25; count += 1) {
+  for (let count = 1; count <= 10; count += 1) {
     await earlier.putEvidence(evidenceRecord(`e_earlier-${String(count)}`, { assessmentId, artifactName: "y" }));
   }
 
@@ -959,7 +991,7 @@ function runOf(record: EvidenceRecord): { executionRef: string | undefined; appr
     : { executionRef: undefined, approvedBy: undefined };
 }
 
-test.each([{ seeds: 25 }, { seeds: 1 }])(
+test.each([{ seeds: 10 }, { seeds: 1 }])(
   "an import of $seeds attested runs that a second admin repeats after the first one failed keeps one record for each run, with the first approver",
   async ({ seeds }) => {
     const store = fakeKv();

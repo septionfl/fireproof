@@ -7,14 +7,15 @@ import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
 import { repositoryContract } from "./repository.contract";
 
-// Produces. The read budget lowers the evidence of one artifact from 200 to 25, and the limit allows
-// the 200 check runs of one finding.
-test("the limits are those of the plan, D-11 and D-04", () => {
+// Produces. The limits specify what a bundle takes and the evidence of one artifact (10,
+// where the plan has 200 and the previous cap was 25), and the limit allows the 200 check runs of one finding.
+test("the limits are those of the plan, D-42 and D-04", () => {
   expect(LIMITS).toEqual({
     maxAssessments: 10,
-    maxArtifactsPerBundle: 20,
-    maxMappingsPerBundle: 50,
-    maxEvidencePerArtifact: 25,
+    maxArtifactsPerBundle: 8,
+    maxMappingsPerBundle: 16,
+    maxSeedsPerBundle: 32,
+    maxEvidencePerArtifact: 10,
     maxHistory: 200,
     maxRevisionsPerRecord: 300,
     maxCheckRunsPerFinding: 200,

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { canonicalInstantOf, isCalendarDate } from "../../src/app/instant";
+import { InstantArithmeticError, canonicalInstantOf, instantAfter, isCalendarDate } from "../../src/app/instant";
 
 // The canonical form of a time is the one that Date.prototype.toISOString() writes: UTC, with
 // exactly three digits of milliseconds. An ISO instant with a zone and at most three digits of a
@@ -103,4 +103,30 @@ test.each([
   ["an empty text", ""],
 ])("%s is no calendar date", (_, text) => {
   expect(isCalendarDate(text)).toBe(false);
+});
+
+// A create that is under way, and one whose outcome is not known, may be tried again
+// a number of milliseconds after a stored time. Both times are in the canonical form.
+test.each<[canonical: string, milliseconds: number, later: string]>([
+  ["2026-12-12T03:00:00.000Z", 0, "2026-12-12T03:00:00.000Z"],
+  ["2026-12-12T03:00:00.000Z", 60_000, "2026-12-12T03:01:00.000Z"],
+  ["2026-12-12T03:00:00.999Z", 1, "2026-12-12T03:00:01.000Z"],
+  ["2026-12-12T03:59:59.500Z", 60_000, "2026-12-12T04:00:59.500Z"],
+  ["2026-12-31T23:59:30.500Z", 60_000, "2027-01-01T00:00:30.500Z"],
+  ["2024-02-28T23:59:59.999Z", 1, "2024-02-29T00:00:00.000Z"],
+  ["2025-02-28T23:59:59.999Z", 1, "2025-03-01T00:00:00.000Z"],
+  ["2026-12-12T00:00:00.000Z", 172_800_000, "2026-12-14T00:00:00.000Z"],
+])("%s and %i milliseconds is %s", (canonical, milliseconds, later) => {
+  expect(instantAfter(canonical, milliseconds)).toBe(later);
+  expect(new Date(Date.parse(canonical) + milliseconds).toISOString()).toBe(later);
+});
+
+test.each<[name: string, text: string, milliseconds: number]>([
+  ["an instant that is not in the canonical form", "2026-12-12T03:00:00Z", 60_000],
+  ["a text that is no instant", "soon", 60_000],
+  ["a negative number of milliseconds", "2026-12-12T03:00:00.000Z", -1],
+  ["half a millisecond", "2026-12-12T03:00:00.000Z", 0.5],
+  ["a time after the year 9999", "9999-12-31T23:59:59.999Z", 1],
+])("no later instant is given for %s", (_, text, milliseconds) => {
+  expect(() => instantAfter(text, milliseconds)).toThrow(InstantArithmeticError);
 });

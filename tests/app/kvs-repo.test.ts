@@ -355,17 +355,18 @@ test("the assessment log takes 20 slots and no more, and slots without a record 
   expect((await repo.listAssessments()).map((stored) => stored.id)).toEqual(["a_1"]);
 });
 
-test("the evidence log of one artifact takes 50 slots and no more", async () => {
+// An artifact keeps 10 evidence records, so its log has 20 slots.
+test("the evidence log of one artifact takes 20 slots and no more", async () => {
   const kv = fakeKv();
-  for (let slot = 1; slot <= 49; slot += 1) {
+  for (let slot = 1; slot <= 19; slot += 1) {
     await kv.set(`${INITIAL}log:evidence:a_1:order-d:${String(slot)}`, `e_crashed-${String(slot)}`);
   }
   const repo = await openRequest(kv);
   await repo.putEvidence(evidenceRecord("e_1"));
-  expect(await kv.get(`${INITIAL}log:evidence:a_1:order-d:50`)).toBe("e_1");
+  expect(await kv.get(`${INITIAL}log:evidence:a_1:order-d:20`)).toBe("e_1");
 
   await expectLimitError(repo.putEvidence(evidenceRecord("e_2")), LIMIT_REACHED);
-  expect(await kv.get(`${INITIAL}log:evidence:a_1:order-d:51`)).toBeUndefined();
+  expect(await kv.get(`${INITIAL}log:evidence:a_1:order-d:21`)).toBeUndefined();
   expect((await repo.listEvidence("a_1", "order-d")).map((record) => record.id)).toEqual(["e_1"]);
 });
 
@@ -473,12 +474,17 @@ test("a record that was absent earlier in the request is found once another requ
 });
 
 const EVIDENCE_LOG = `${INITIAL}log:evidence:a_1:order-d`;
-const TWENTY_FIVE_IDS = Array.from({ length: 25 }, (_, index) => `e_${String(index + 1)}`);
+const TEN_IDS = Array.from({ length: 10 }, (_, index) => `e_${String(index + 1)}`);
 
-async function storeWithAnEvidenceLogOf25(): Promise<KvLike> {
+// An artifact keeps 10 evidence records, and its log has 20 slots. Ten writers that
+// crashed took the first ten slots, so this log is as long as a log of evidence gets.
+async function storeWithAFullEvidenceLog(): Promise<KvLike> {
   const store = fakeKv();
+  for (let slot = 1; slot <= 10; slot += 1) {
+    await store.set(`${EVIDENCE_LOG}:${String(slot)}`, `e_crashed-${String(slot)}`);
+  }
   const writer = await openRequest(store);
-  for (const id of TWENTY_FIVE_IDS) {
+  for (const id of TEN_IDS) {
     await writer.putEvidence(evidenceRecord(id));
   }
   return store;
@@ -489,13 +495,13 @@ function isEvidenceLogSlot(key: string): boolean {
 }
 
 // The slots of a log are read ten at a time. The head says how long the log is, so a log
-// of 25 entries costs 26 slot reads: one more shows that the log ends there.
-test("D-11: a log of 25 entries is read in groups of ten, with one slot read past its head", async () => {
-  const observed = observedKv(await storeWithAnEvidenceLogOf25(), isEvidenceLogSlot);
+// of 20 entries costs 21 slot reads: one more shows that the log ends there.
+test("D-11: a log of 20 entries is read in groups of ten, with one slot read past its head", async () => {
+  const observed = observedKv(await storeWithAFullEvidenceLog(), isEvidenceLogSlot);
   const request = await openRequest(observed.kv);
-  expect((await request.listEvidence("a_1", "order-d")).map((record) => record.id)).toEqual(TWENTY_FIVE_IDS);
+  expect((await request.listEvidence("a_1", "order-d")).map((record) => record.id)).toEqual(TEN_IDS);
   expect(observed.mostWatchedGetsAtOnce()).toBe(10);
-  expect(observed.gets.filter(isEvidenceLogSlot)).toHaveLength(26);
+  expect(observed.gets.filter(isEvidenceLogSlot)).toHaveLength(21);
 });
 
 // The head is a hint that a slow or crashed writer can leave behind. Readers go on past it.
@@ -503,9 +509,9 @@ test.each([
   { name: "is missing", head: undefined },
   { name: "points at slot 1", head: 1 },
   { name: "points at slot 12", head: 12 },
-  { name: "points at slot 24", head: 24 },
+  { name: "points at slot 19", head: 19 },
 ])("a log whose head $name is still read to its end, ten slots at a time at most", async ({ head }) => {
-  const store = await storeWithAnEvidenceLogOf25();
+  const store = await storeWithAFullEvidenceLog();
   if (head === undefined) {
     await store.delete(`${EVIDENCE_LOG}:head`);
   } else {
@@ -513,7 +519,7 @@ test.each([
   }
   const observed = observedKv(store, isEvidenceLogSlot);
   const request = await openRequest(observed.kv);
-  expect((await request.listEvidence("a_1", "order-d")).map((record) => record.id)).toEqual(TWENTY_FIVE_IDS);
+  expect((await request.listEvidence("a_1", "order-d")).map((record) => record.id)).toEqual(TEN_IDS);
   expect(observed.mostWatchedGetsAtOnce()).toBeLessThanOrEqual(10);
   expect(observed.sets).toEqual([]);
 });
@@ -609,11 +615,11 @@ test("a log entry whose evidence belongs to another artifact uses no capacity", 
   await kv.set(`${INITIAL}log:evidence:a_1:plan-a:1`, "e_other");
 
   const repo = await openRequest(kv);
-  for (let count = 1; count <= 25; count += 1) {
+  for (let count = 1; count <= 10; count += 1) {
     await repo.putEvidence(evidenceRecord(`e_${String(count)}`, { artifactName: "plan-a" }));
   }
-  expect(await repo.listEvidence("a_1", "plan-a")).toHaveLength(25);
-  await expectLimitError(repo.putEvidence(evidenceRecord("e_26", { artifactName: "plan-a" })), LIMIT_REACHED);
+  expect(await repo.listEvidence("a_1", "plan-a")).toHaveLength(10);
+  await expectLimitError(repo.putEvidence(evidenceRecord("e_11", { artifactName: "plan-a" })), LIMIT_REACHED);
 });
 
 test("a log entry whose finding belongs to another assessment uses no capacity", async () => {
@@ -622,11 +628,11 @@ test("a log entry whose finding belongs to another assessment uses no capacity",
   await kv.set(`${INITIAL}log:findings:a_2:1`, "f_other");
 
   const repo = await openRequest(kv);
-  for (let count = 1; count <= 50; count += 1) {
+  for (let count = 1; count <= 16; count += 1) {
     await repo.putFinding(finding(`f_${String(count)}`, { assessmentId: "a_2" }), null);
   }
-  expect(await repo.listFindings("a_2")).toHaveLength(50);
-  await expectLimitError(repo.putFinding(finding("f_51", { assessmentId: "a_2" }), null), LIMIT_REACHED);
+  expect(await repo.listFindings("a_2")).toHaveLength(16);
+  await expectLimitError(repo.putFinding(finding("f_17", { assessmentId: "a_2" }), null), LIMIT_REACHED);
 });
 
 // An operation works in the generation that was active when it
@@ -683,7 +689,7 @@ test("a reset that comes while a finding is being created leaves its log entry, 
 // other slot, also when no other slot is left.
 test("two requests that put the same evidence when one slot is left both get the record", async () => {
   const kv = fakeKv();
-  for (let slot = 1; slot <= 49; slot += 1) {
+  for (let slot = 1; slot <= 19; slot += 1) {
     await kv.set(`${EVIDENCE_LOG}:${String(slot)}`, `e_crashed-${String(slot)}`);
   }
   const [first, second] = await Promise.all([openRequest(kv), openRequest(kv)]);
@@ -693,8 +699,8 @@ test("two requests that put the same evidence when one slot is left both get the
     { status: "fulfilled", value: evidenceRecord("e_1") },
     { status: "fulfilled", value: evidenceRecord("e_1") },
   ]);
-  expect(await kv.get(`${EVIDENCE_LOG}:50`)).toBe("e_1");
-  expect(await kv.get(`${EVIDENCE_LOG}:51`)).toBeUndefined();
+  expect(await kv.get(`${EVIDENCE_LOG}:20`)).toBe("e_1");
+  expect(await kv.get(`${EVIDENCE_LOG}:21`)).toBeUndefined();
   expect((await (await openRequest(kv)).listEvidence("a_1", "order-d")).map((record) => record.id)).toEqual(["e_1"]);
 });
 
@@ -1160,7 +1166,7 @@ test("an assessment whose id a failed write left in the log needs no slot, and o
 });
 
 test("there is room for as much evidence as the log has slots left, also when the records are far from their limit", async () => {
-  const observed = observedKv(await storeWithEvidenceSlotsTaken(49));
+  const observed = observedKv(await storeWithEvidenceSlotsTaken(19));
   const repo = await openRequest(observed.kv);
   expect(await repo.listEvidence("a_1", "order-d")).toEqual([]);
 

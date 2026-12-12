@@ -89,3 +89,36 @@ export function isCalendarDate(text: string): boolean {
   const [year, month, day] = match.slice(1, 4).map(Number);
   return month >= 1 && month <= 12 && day >= 1 && day <= daysIn(year, month);
 }
+
+const MILLISECONDS_IN_A_DAY = 86_400_000;
+
+// A time that is stored is in the canonical form, and a wait is a whole number of milliseconds, so
+// anything else is a fault of the caller.
+export class InstantArithmeticError extends Error {
+  constructor() {
+    super("A later instant is counted from an instant in the canonical form, by whole milliseconds that are not negative, and up to the year 9999.");
+    this.name = "InstantArithmeticError";
+  }
+}
+
+// The time from which a create may be tried again is a number of milliseconds after
+// a stored time. Both are in the canonical form, where a later instant is a greater text.
+export function instantAfter(canonical: string, milliseconds: number): string {
+  const match = isCanonicalInstant(canonical) ? ISO_INSTANT.exec(canonical) : null;
+  if (match === null || !Number.isInteger(milliseconds) || milliseconds < 0) {
+    throw new InstantArithmeticError();
+  }
+  const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number);
+  const [fraction] = match.slice(7, 8);
+  const sinceMidnight = ((hour * 60 + minute) * 60 + second) * 1000 + Number(fraction.slice(1)) + milliseconds;
+  let date: Day = { year, month, day };
+  for (let days = Math.floor(sinceMidnight / MILLISECONDS_IN_A_DAY); days > 0; days -= 1) {
+    date = dayAfter(date);
+  }
+  if (date.year > 9999) {
+    throw new InstantArithmeticError();
+  }
+  const ofTheDay = sinceMidnight % MILLISECONDS_IN_A_DAY;
+  const time = `${digits(Math.floor(ofTheDay / 3_600_000), 2)}:${digits(Math.floor(ofTheDay / 60_000) % 60, 2)}:${digits(Math.floor(ofTheDay / 1000) % 60, 2)}`;
+  return `${digits(date.year, 4)}-${digits(date.month, 2)}-${digits(date.day, 2)}T${time}.${digits(ofTheDay % 1000, 3)}Z`;
+}

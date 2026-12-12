@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 
+import type { RemediationIssue } from "../../src/adapters/jira";
 import type { FindingState, Remediation } from "../../src/app/types";
 import { recoveryOf, toFindingRow, type JiraLookup } from "../../src/resolvers/views";
 import { DOSAGE, SYNTHETIC } from "../helpers/bundles";
@@ -48,7 +49,12 @@ function stateWith(remediation: Remediation | undefined, artifactHash = "artifac
   };
 }
 
-const VISIBLE: JiraLookup = new Map([["cg-0123456789ab", { id: "10007", key: "MHI-7", status: { statusName: "To Do", category: "new" as const } }]]);
+const TO_DO = { statusName: "To Do", category: "new" as const };
+// What createIssue wrote into the issue property of the work item of CREATED.
+const BINDING = { findingId: "f_1", correlationKey: "0123456789ab", artifactHash: "artifact-1" };
+const THE_ISSUE: RemediationIssue = { id: "10007", key: "MHI-7", status: TO_DO, binding: BINDING };
+
+const VISIBLE: JiraLookup = new Map([["cg-0123456789ab", [THE_ISSUE]]]);
 
 // FindingRow: the verdict of the row is the one that is computed now.
 test("a row has the claim, the live verdict with its explanation, and whether the stored verdict is behind", () => {
@@ -66,16 +72,26 @@ test("a row has the claim, the live verdict with its explanation, and whether th
 });
 
 // Plan refinement 31: the key of a work item is given only when Jira showed the issue to this
-// caller, that is, when its label is in the lookup.
+// caller. A label can be put on any issue, so the issue is the one whose property holds the
+// three values of the stored work item, and whose id is the stored one.
 test.each<{ name: string; jira: JiraLookup }>([
   { name: "Jira was not asked", jira: undefined },
   { name: "Jira could not be asked", jira: "UNAVAILABLE" },
   { name: "Jira showed the caller no issue with the label", jira: new Map() },
-  { name: "Jira showed the caller an issue with another label", jira: new Map([["cg-ba9876543210", { id: "10007", key: "MHI-7", status: { statusName: "To Do", category: "new" } }]]) },
+  { name: "Jira showed the caller an issue with another label", jira: new Map([["cg-ba9876543210", [THE_ISSUE]]]) },
+  { name: "the issue with the label has no property", jira: new Map([["cg-0123456789ab", [{ ...THE_ISSUE, binding: undefined }]]]) },
+  { name: "the issue with the label is bound to another finding", jira: new Map([["cg-0123456789ab", [{ ...THE_ISSUE, binding: { ...BINDING, findingId: "f_2" } }]]]) },
+  { name: "the issue with the label is bound to another key", jira: new Map([["cg-0123456789ab", [{ ...THE_ISSUE, binding: { ...BINDING, correlationKey: "ba9876543210" } }]]]) },
+  {
+    name: "the issue with the label is bound to another artifact revision",
+    jira: new Map([["cg-0123456789ab", [{ ...THE_ISSUE, binding: { ...BINDING, artifactHash: "artifact-0" } }]]]),
+  },
+  { name: "the issue with the label and the binding is not the stored one", jira: new Map([["cg-0123456789ab", [{ ...THE_ISSUE, id: "10008", key: "MHI-8" }]]]) },
 ])("a created work item is UNAVAILABLE when $name", ({ jira }) => {
   const row = toFindingRow(stateWith(CREATED), jira);
   expect(row.workItem).toBe("UNAVAILABLE");
   expect(JSON.stringify(row)).not.toContain("MHI-7");
+  expect(JSON.stringify(row)).not.toContain("MHI-8");
   expect(JSON.stringify(row)).not.toContain("10007");
 });
 
@@ -88,6 +104,25 @@ test("a created work item that Jira showed to the caller has its key, its status
   });
 });
 
+// Two issues that are bound to the work item are never told apart by the app.
+test("a created work item is DUPLICATE when Jira showed two issues with its label and its binding, and no key is given", () => {
+  const twice: JiraLookup = new Map([["cg-0123456789ab", [THE_ISSUE, { ...THE_ISSUE, id: "10008", key: "MHI-8" }]]]);
+
+  const row = toFindingRow(stateWith(CREATED), twice);
+
+  expect(row.workItem).toBe("DUPLICATE");
+  expect(JSON.stringify(row)).not.toContain("MHI-7");
+  expect(JSON.stringify(row)).not.toContain("MHI-8");
+});
+
+test("an issue that has the label of a work item and not its binding makes no duplicate", () => {
+  const withAnother: JiraLookup = new Map([
+    ["cg-0123456789ab", [{ id: "10008", key: "MHI-8", status: TO_DO, binding: undefined }, THE_ISSUE, { ...THE_ISSUE, id: "10009", key: "MHI-9", binding: { ...BINDING, findingId: "f_2" } }]],
+  ]);
+
+  expect(toFindingRow(stateWith(CREATED), withAnother).workItem).toEqual({ key: "MHI-7", status: TO_DO, forCurrentRevision: true });
+});
+
 test.each<{ remediation: Remediation; workItem: string }>([
   { remediation: { state: "PENDING_CREATE", correlationKey: "0123456789ab", startedAt: "2026-12-11T03:00:00.000Z", forArtifactHash: "artifact-1" }, workItem: "PENDING" },
   {
@@ -98,8 +133,8 @@ test.each<{ remediation: Remediation; workItem: string }>([
   expect(toFindingRow(stateWith(remediation), VISIBLE).workItem).toBe(workItem);
 });
 
-// For a create that is under way, the time is 60 seconds after it began,
-// in the canonical form.
+// For a create that is under way, the time is the timeout of a pending create after it
+// began, in the canonical form. The timeout is 60 seconds (PENDING_TIMEOUT_MS).
 test.each<{ name: string; remediation: Remediation | undefined; recovery: unknown }>([
   { name: "no work item", remediation: undefined, recovery: undefined },
   { name: "a created work item", remediation: CREATED, recovery: undefined },
@@ -114,5 +149,5 @@ test.each<{ name: string; remediation: Remediation | undefined; recovery: unknow
     recovery: { state: "UNCERTAIN", label: "cg-0123456789ab", retryNotBefore: "2026-12-11T03:01:00.000Z" },
   },
 ])("the recovery of $name", ({ remediation, recovery }) => {
-  expect(recoveryOf(remediation)).toEqual(recovery);
+  expect(recoveryOf(remediation, 60_000)).toEqual(recovery);
 });

@@ -772,27 +772,27 @@ export function repositoryContract(name: string, makeRepository: () => Promise<R
       expect((await repo.putAssessment(assessment("a_10"), 1)).revision).toBe(2);
     });
 
-    // 25 evidence records for one artifact, not 200.
-    test("the twenty-sixth evidence record of one artifact is refused, and another artifact is not affected", async () => {
+    // 10 evidence records for one artifact, where the plan has 200.
+    test("the eleventh evidence record of one artifact is refused, and another artifact is not affected", async () => {
       const repo = await makeRepository();
-      for (let count = 1; count <= 25; count += 1) {
+      for (let count = 1; count <= 10; count += 1) {
         await repo.putEvidence(evidenceRecord(`e_${String(count)}`));
       }
-      await expectLimitReached(repo.putEvidence(evidenceRecord("e_26")));
-      expect(await repo.listEvidence("a_1", "order-d")).toHaveLength(25);
+      await expectLimitReached(repo.putEvidence(evidenceRecord("e_11")));
+      expect(await repo.listEvidence("a_1", "order-d")).toHaveLength(10);
       expect(await repo.putEvidence(evidenceRecord("e_1"))).toEqual(evidenceRecord("e_1"));
       await repo.putEvidence(evidenceRecord("e_plan-a", { artifactName: "plan-a" }));
       expect(await repo.listEvidence("a_1", "plan-a")).toHaveLength(1);
     });
 
-    // One finding for each mapping, and a bundle has at most 50 mappings.
-    test("the fifty-first finding of one assessment is refused", async () => {
+    // One finding for each mapping, and a bundle has at most 16 mappings.
+    test("the seventeenth finding of one assessment is refused", async () => {
       const repo = await makeRepository();
-      for (let count = 1; count <= 50; count += 1) {
+      for (let count = 1; count <= 16; count += 1) {
         await repo.putFinding(finding(`f_${String(count)}`), null);
       }
-      await expectLimitReached(repo.putFinding(finding("f_51"), null));
-      expect(await repo.listFindings("a_1")).toHaveLength(50);
+      await expectLimitReached(repo.putFinding(finding("f_17"), null));
+      expect(await repo.listFindings("a_1")).toHaveLength(16);
       expect((await repo.putFinding(finding("f_other", { assessmentId: "a_2" }), null)).revision).toBe(1);
     });
 
@@ -930,22 +930,22 @@ export function repositoryContract(name: string, makeRepository: () => Promise<R
       expect(await repo.listAssessments()).toHaveLength(10);
     });
 
-    test("there is room for the evidence that brings an artifact to 25 records, and none for one more", async () => {
+    test("there is room for the evidence that brings an artifact to 10 records, and none for one more", async () => {
       const repo = await makeRepository();
-      for (let count = 1; count <= 23; count += 1) {
+      for (let count = 1; count <= 8; count += 1) {
         await repo.putEvidence(evidenceRecord(`e_${String(count)}`));
       }
-      await expect(repo.assertRoomForEvidence("a_1", "order-d", ["e_24", "e_25"])).resolves.toBeUndefined();
+      await expect(repo.assertRoomForEvidence("a_1", "order-d", ["e_9", "e_10"])).resolves.toBeUndefined();
       // An id that is stored needs no room, and an id that is named twice needs it once.
-      await expect(repo.assertRoomForEvidence("a_1", "order-d", ["e_1", "e_24", "e_24", "e_25"])).resolves.toBeUndefined();
+      await expect(repo.assertRoomForEvidence("a_1", "order-d", ["e_1", "e_9", "e_9", "e_10"])).resolves.toBeUndefined();
 
-      const rejection = await rejectionOf(repo.assertRoomForEvidence("a_1", "order-d", ["e_24", "e_25", "e_26"]));
+      const rejection = await rejectionOf(repo.assertRoomForEvidence("a_1", "order-d", ["e_9", "e_10", "e_11"]));
       expect(rejection).toBeInstanceOf(LimitError);
       expect(rejection).toHaveProperty("message", "Limit reached. Reset demo data to continue.");
       expect(rejection).toHaveProperty("key", "log:evidence:a_1:order-d");
       // Another artifact has a list of its own, and asking wrote nothing.
-      await expect(repo.assertRoomForEvidence("a_1", "plan-a", ["e_24", "e_25", "e_26"])).resolves.toBeUndefined();
-      expect(await repo.listEvidence("a_1", "order-d")).toHaveLength(23);
+      await expect(repo.assertRoomForEvidence("a_1", "plan-a", ["e_9", "e_10", "e_11"])).resolves.toBeUndefined();
+      expect(await repo.listEvidence("a_1", "order-d")).toHaveLength(8);
       expect(await repo.listEvidence("a_1", "plan-a")).toEqual([]);
     });
   });

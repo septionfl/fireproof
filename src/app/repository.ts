@@ -51,13 +51,15 @@ export class LimitError extends RepositoryError {
   }
 }
 
-// 25 evidence records for one artifact, where the plan has 200. 200 check runs for one
-// finding.
+// A bundle takes what one import can write within the time of an invocation (8 artifacts, 16
+// mappings, 32 evidence seeds), and an artifact keeps 10 evidence records, its seeds and the
+// results of its checks together, where the plan has 200. 200 check runs for one finding.
 export const LIMITS = {
   maxAssessments: 10,
-  maxArtifactsPerBundle: 20,
-  maxMappingsPerBundle: 50,
-  maxEvidencePerArtifact: 25,
+  maxArtifactsPerBundle: 8,
+  maxMappingsPerBundle: 16,
+  maxSeedsPerBundle: 32,
+  maxEvidencePerArtifact: 10,
   maxHistory: 200,
   maxRevisionsPerRecord: 300,
   maxCheckRunsPerFinding: 200,

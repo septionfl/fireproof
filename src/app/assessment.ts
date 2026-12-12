@@ -99,10 +99,6 @@ const SpecSideSchema = z.strictObject({
   accessedAt: z.string().refine(isCalendarDate).optional(),
 });
 
-// An artifact keeps 25 evidence records, and its test bundle (R13) has 20 artifacts with 25
-// each, so the bundle takes that many seeds, where the plan has 200.
-const MAX_SEEDS = LIMITS.maxArtifactsPerBundle * LIMITS.maxEvidencePerArtifact;
-
 // The time of a run is a valid ISO instant, with Z or with a zone, that
 // is no finer than a millisecond. The parsed bundle has it in the canonical form, so the ids that
 // are made of the bundle and what is stored do not depend on how the instant was written.
@@ -147,7 +143,9 @@ export const AssessmentBundleSchema: z.ZodType<AssessmentBundle> = z.strictObjec
         }),
       ]),
     )
-    .max(MAX_SEEDS),
+    // The seeds of a bundle have a limit of their own, because they are what an import costs;
+    // it is not the number of artifacts times the evidence that one artifact keeps.
+    .max(LIMITS.maxSeedsPerBundle),
   mappings: z
     .array(
       z.strictObject({
@@ -325,7 +323,7 @@ function runsOf(bundle: AssessmentBundle, pairs: SpecPair[], revisions: Map<stri
     if (revision === undefined) {
       throw invalidAt("evidence", seedIndex, "revision");
     }
-    // The repository keeps 25 evidence records for an artifact. A bundle with more would be
+    // The repository keeps 10 evidence records for an artifact. A bundle with more would be
     // refused in the middle of the writes, so it is refused here.
     const seedCount = (seedsOfArtifact.get(seed.artifactName) ?? 0) + 1;
     if (seedCount > LIMITS.maxEvidencePerArtifact) {

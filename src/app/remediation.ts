@@ -1,9 +1,13 @@
-import type { AdfDoc, IssueBinding } from "../adapters/jira";
+import { DEFINITE_REJECTION_STATUSES, JiraError, type AdfDoc, type IssueBinding, type IssueRef, type JiraClient } from "../adapters/jira";
 import { VERDICT_LABELS } from "../engine/explain";
 import { verdictGroup } from "../engine/group";
-import { InputError } from "./assessment";
+import { InputError, NotFoundError, type Actor, type AppDeps } from "./assessment";
+import { wasMadeUnderTheCurrentRules } from "./evaluate";
+import { instantAfter } from "./instant";
 import { remediationLabel } from "./remediation-label";
-import type { FindingState, SpecLabel } from "./types";
+import { ConcurrencyError, KEYS, LIMITS, assertBelowLimit } from "./repository";
+import { getFindingState } from "./revalidate";
+import type { FindingState, Remediation, SpecLabel } from "./types";
 
 type SpecContext = { label: SpecLabel; sourceVersion: string; targetVersion: string };
 
@@ -67,4 +71,181 @@ export function buildRemediationIssue(
     // What the issue property says, so that a label alone binds no issue to this finding.
     binding: { findingId: finding.id, correlationKey, artifactHash: live.artifactHash },
   };
+}
+
+// Produces. A create that began this long ago is no longer taken to be under way,
+// and a create whose outcome is not known is searched for by its label after this long. The spike
+//  found a new issue by its label within a second ("Hasil spike"), so both stay a minute.
+export const PENDING_TIMEOUT_MS = 60_000;
+export const RETRY_NOT_BEFORE_MS = 60_000;
+
+// rejectionStatuses: the statuses with which Jira is known to have created nothing.
+export type RemediationDeps = AppDeps & { jira: JiraClient; newKey: () => string; rejectionStatuses?: ReadonlySet<number> };
+
+// Every text below is the plan's, including the recovery text.
+// A text that the user is shown names the label of a work item and never an issue.
+const ALREADY_BEING_CREATED = "A work item is already being created for this finding.";
+const CHANGED_MEANWHILE = "The finding changed while the work item was being prepared. Reload and try again.";
+const OTHER_RULES = "Re-import this assessment to use the current rules.";
+
+// The outcome of a create is not known, no issue of it was found, or its issue is not linked yet.
+// The resolver shows the message as CONFLICT. cause: the failure that left the outcome open.
+export class UncertainOutcomeError extends Error {
+  readonly correlationKey: string;
+  readonly retryNotBefore?: string;
+
+  constructor(message: string, correlationKey: string, retryNotBefore?: string, cause?: unknown) {
+    super(message, cause === undefined ? undefined : { cause });
+    this.name = "UncertainOutcomeError";
+    this.correlationKey = correlationKey;
+    this.retryNotBefore = retryNotBefore;
+  }
+}
+
+// More than one issue is bound to the work item, and the app links none of them.
+export class MultipleMatchesError extends Error {
+  readonly label: string;
+
+  constructor(label: string) {
+    super(`More than one work item has label ${label}. Delete the duplicates in Jira, then choose Check again.`);
+    this.name = "MultipleMatchesError";
+    this.label = label;
+  }
+}
+
+// No create is promised to happen exactly once. A create
+// whose outcome is open is looked for by its label, and made again only when the caller says so.
+// The issue is given when CREATED is stored, and only then.
+// Every path whose last write was stored asks at its end whether the project was
+// reset meanwhile.
+// actor is in the signature of the plan; no record of a work item names who asked for it.
+export async function createRemediation(
+  deps: RemediationDeps,
+  projectId: string,
+  findingId: string,
+  actor: Actor,
+  opts?: { confirmCreateAnyway?: boolean },
+): Promise<IssueRef> {
+  const { repo, jira } = deps;
+  const found = await getFindingState(deps, findingId);
+  if (found === undefined) {
+    throw new NotFoundError(`Finding ${findingId} is not stored.`);
+  }
+  const { state, assessment, mapping, source, target } = found;
+  // The work item would describe a verdict of rules that this assessment was not made with.
+  if (!wasMadeUnderTheCurrentRules(assessment.versions)) {
+    throw new InputError(OTHER_RULES);
+  }
+  const { finding } = state;
+  const stored = finding.remediation;
+  const now = deps.now();
+  const key = KEYS.finding(findingId);
+
+  if (stored?.state === "CREATED") {
+    return { id: stored.issueId, key: stored.issueKey };
+  }
+  // Stored times are in the canonical form, where an earlier instant is a smaller text.
+  if (stored?.state === "PENDING_CREATE" && now < instantAfter(stored.startedAt, PENDING_TIMEOUT_MS)) {
+    throw new ConcurrencyError(key, ALREADY_BEING_CREATED);
+  }
+  if (stored?.state === "UNCERTAIN" && now < stored.retryNotBefore) {
+    throw new UncertainOutcomeError(
+      `ContextGuard is still waiting for Jira search to catch up. Check again after ${stored.retryNotBefore}.`,
+      stored.correlationKey,
+      stored.retryNotBefore,
+    );
+  }
+
+  let correlationKey: string;
+  if (stored === undefined) {
+    correlationKey = deps.newKey();
+  } else {
+    // The create may have made an issue: the one whose property holds what that create wrote.
+    // A search that Jira could not answer in full fails, and nothing is
+    // linked or created.
+    const label = remediationLabel(stored.correlationKey);
+    const issues = await jira.findIssuesByLabel(projectId, label, { findingId, correlationKey: stored.correlationKey, artifactHash: stored.forArtifactHash });
+    if (issues.length > 1) {
+      throw new MultipleMatchesError(label);
+    }
+    const issue = issues.at(0);
+    if (issue !== undefined) {
+      // The time at which the app came to know the issue, so that no check before it counts as a
+      // check after the work item.
+      const linked: Remediation = { state: "CREATED", correlationKey: stored.correlationKey, issueId: issue.id, issueKey: issue.key, createdAt: now, forArtifactHash: stored.forArtifactHash };
+      await repo.putFinding({ ...finding, remediation: linked }, finding.revision);
+      await repo.assertGenerationIsActive();
+      return issue;
+    }
+    if (opts?.confirmCreateAnyway !== true) {
+      throw new UncertainOutcomeError(`No work item with label ${label} was found. If you are sure none was created, choose Create anyway.`, stored.correlationKey);
+    }
+    // The label of the first try, so that an issue of that try stays findable beside the new one.
+    correlationKey = stored.correlationKey;
+  }
+
+  const pair = assessment.specPairs.find((candidate) => candidate.profileCanonical === mapping.profileCanonical);
+  if (pair === undefined) {
+    throw new NotFoundError(`The specification pair of finding ${findingId} is not stored.`);
+  }
+  // The live verdict is checked here, before anything is written or sent: buildRemediationIssue
+  // refuses a finding that needs no action.
+  const content = buildRemediationIssue(state, { spec: { label: pair.label, sourceVersion: source.version, targetVersion: target.version } }, correlationKey);
+  // a create writes the finding twice, so both revisions have to be free before the
+  // first is taken. Otherwise the issue would exist and the finding could never name it.
+  assertBelowLimit(key, finding.revision + 1, LIMITS.maxRevisionsPerRecord);
+  const forArtifactHash = state.live.artifactHash;
+  // Of two calls that got here together, the repository lets one write (ConcurrencyError).
+  const pending = await repo.putFinding({ ...finding, remediation: { state: "PENDING_CREATE", correlationKey, startedAt: now, forArtifactHash } }, finding.revision);
+
+  // Jira and the repository share no transaction, so the finding is read again before Jira
+  // is asked for anything. A new revision takes the work item away; no revision is deleted.
+  const again = await getFindingState(deps, findingId);
+  if (again === undefined || again.state.live.artifactHash !== forArtifactHash || verdictGroup(again.state.live.verdict) !== "NEEDS_ACTION") {
+    await repo.putFinding({ ...pending, remediation: undefined }, pending.revision);
+    await repo.assertGenerationIsActive();
+    throw new ConcurrencyError(key, CHANGED_MEANWHILE);
+  }
+
+  let issue: IssueRef;
+  try {
+    issue = await jira.createIssue({ projectId, issueTypeId: await jira.pickIssueTypeId(projectId), ...content });
+  } catch (error: unknown) {
+    // A definite rejection: Jira created nothing, so the next call starts clean.
+    if (error instanceof JiraError && (deps.rejectionStatuses ?? DEFINITE_REJECTION_STATUSES).has(error.status)) {
+      await repo.putFinding({ ...pending, remediation: undefined }, pending.revision);
+      await repo.assertGenerationIsActive();
+      throw error;
+    }
+    // Anything else says nothing about whether an issue exists.
+    const since = deps.now();
+    const retryNotBefore = instantAfter(since, RETRY_NOT_BEFORE_MS);
+    await repo.putFinding({ ...pending, remediation: { state: "UNCERTAIN", correlationKey, since, retryNotBefore, forArtifactHash } }, pending.revision);
+    await repo.assertGenerationIsActive();
+    throw new UncertainOutcomeError(`We could not confirm whether a work item was created. Check again after ${retryNotBefore}.`, correlationKey, retryNotBefore);
+  }
+  // The time at which Jira had answered. A change of the artifact during the create leaves
+  // the work item with the revision that it was prepared for.
+  const created: Remediation = { state: "CREATED", correlationKey, issueId: issue.id, issueKey: issue.key, createdAt: deps.now(), forArtifactHash };
+  try {
+    await repo.putFinding({ ...pending, remediation: created }, pending.revision);
+  } catch (error: unknown) {
+    // Decided 12 Dec: the issue exists and the
+    // finding does not name it, so the call gives neither the issue nor the failure of the write.
+    // The state stays PENDING_CREATE, and the label links the issue once the create is no longer
+    // taken to be under way: the time at which it began and the timeout.
+    // Who creates an issue cannot always see it (issue security), so the text names the
+    // label and never the key. The generation is not asked about: a storage that refused this
+    // write may refuse that read too, and its failure would take the place of what the caller
+    // has to be told.
+    const retryNotBefore = instantAfter(now, PENDING_TIMEOUT_MS);
+    throw new UncertainOutcomeError(
+      `A work item with label ${remediationLabel(correlationKey)} was created, but ContextGuard could not save the link yet. Choose Check again after ${retryNotBefore}.`,
+      correlationKey,
+      retryNotBefore,
+      error,
+    );
+  }
+  await repo.assertGenerationIsActive();
+  return issue;
 }
