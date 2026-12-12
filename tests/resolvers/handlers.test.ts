@@ -1,3 +1,4 @@
+import { NeedsAuthenticationError } from "@forge/api";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 
@@ -825,15 +826,72 @@ const PERMISSIONS_PATH = "/rest/api/3/mypermissions?projectId=10000&permissions=
 // The client of the adapter over a transport that
 // answers the permissions of the caller, and whatever else bodyOf has a body for, with 200. For
 // any other request it rejects the promise, as fetch does when Jira cannot be reached.
-function jiraThatAnswersOnly(permissions: Permission[], bodyOf: (path: string) => unknown = () => undefined): { client: JiraClient; paths: string[] } {
+function jiraThatAnswersOnly(
+  permissions: Permission[],
+  bodyOf: (path: string) => unknown = () => undefined,
+  rejection: Error = new TypeError("fetch failed"),
+): { client: JiraClient; paths: string[] } {
   const paths: string[] = [];
   const request: RequestJira = (path) => {
     paths.push(path);
     const body = path === PERMISSIONS_PATH ? { permissions: Object.fromEntries(permissions.map((permission) => [permission, { havePermission: true }])) } : bodyOf(path);
-    return body === undefined ? Promise.reject(new TypeError("fetch failed")) : Promise.resolve({ status: 200, json: () => Promise.resolve(body) });
+    return body === undefined ? Promise.reject(rejection) : Promise.resolve({ status: 200, json: () => Promise.resolve(body) });
   };
   return { client: createJiraClient(request), paths };
 }
+
+// What asUser().requestJira of @forge/api 8.6.0 rejects with when the user has not allowed
+// access (out/api/fetch.js). Forge shows "Allow access" when this error leaves the resolver, so a
+// handler is rejected with it, the same error, and makes no Result and no log line of it.
+const NEEDS_ACCESS = new NeedsAuthenticationError("Authentication Required", "atlassian-token-service-key");
+
+test.each<{ handler: HandlerName; payload: unknown }>([
+  { handler: "loadSample", payload: {} },
+  { handler: "importBundle", payload: { bundleJson: "{}" } },
+  { handler: "listAssessments", payload: {} },
+  { handler: "getAssessment", payload: { assessmentId: `a_${"0".repeat(32)}` } },
+  { handler: "getFinding", payload: { findingId: `f_${"0".repeat(32)}` } },
+  { handler: "runCheck", payload: { findingId: `f_${"0".repeat(32)}` } },
+  { handler: "createRemediation", payload: { findingId: `f_${"0".repeat(32)}` } },
+  { handler: "resetDemo", payload: { confirm: true } },
+])("$handler is rejected with the error of Forge when the user has not allowed access", async ({ handler, payload }) => {
+  const at = site();
+  const unconsented = createJiraClient(() => Promise.reject(NEEDS_ACCESS));
+
+  await expect(HANDLERS[handler](at.as([], unconsented), request(payload))).rejects.toBe(NEEDS_ACCESS);
+  expect(logged).toEqual([]);
+});
+
+test("getFinding is rejected with the error of Forge when it meets the request for the status", async () => {
+  const { at, jira, findingId } = await conflictOfCaseT();
+  await HANDLERS.createRemediation(at.as(ADMIN, jira.client), request({ findingId }));
+  const unconsented = jiraThatAnswersOnly(BROWSE_ONLY, () => undefined, NEEDS_ACCESS);
+
+  await expect(HANDLERS.getFinding(at.as(BROWSE_ONLY, unconsented.client), request({ findingId }))).rejects.toBe(NEEDS_ACCESS);
+  expect(unconsented.paths).toEqual([PERMISSIONS_PATH, "/rest/api/3/issue/10000?fields=status"]);
+  expect(logged).toEqual([]);
+});
+
+test("getAssessment is rejected with the error of Forge when it meets the search", async () => {
+  const { at, assessmentId } = await conflictOfCaseT();
+  const unconsented = jiraThatAnswersOnly(BROWSE_ONLY, () => undefined, NEEDS_ACCESS);
+
+  await expect(HANDLERS.getAssessment(at.as(BROWSE_ONLY, unconsented.client), request({ assessmentId }))).rejects.toBe(NEEDS_ACCESS);
+  expect(logged).toEqual([]);
+});
+
+// The request for the create was not answered by Jira, so the outcome is
+// stored as open before the error leaves.
+test("createRemediation is rejected with the error of Forge when it meets the create, and leaves the work item UNCERTAIN", async () => {
+  const { at, findingId } = await conflictOfCaseT();
+  const issueTypes = { total: 1, issueTypes: [{ id: "10005", name: "Task", subtask: false }] };
+  const unconsented = jiraThatAnswersOnly(NOT_AN_ADMIN, (path) => (path === "/rest/api/3/issue/createmeta/10000/issuetypes" ? issueTypes : undefined), NEEDS_ACCESS);
+
+  await expect(HANDLERS.createRemediation(at.as(NOT_AN_ADMIN, unconsented.client), request({ findingId }))).rejects.toBe(NEEDS_ACCESS);
+  expect(unconsented.paths).toEqual([PERMISSIONS_PATH, "/rest/api/3/issue/createmeta/10000/issuetypes", "/rest/api/3/issue"]);
+  expect((await (await repoOf(at.kv)).getFinding(findingId))?.remediation).toMatchObject({ state: "UNCERTAIN", correlationKey: "000000000000" });
+  expect(logged).toEqual([]);
+});
 
 // Handler: what a view shows of the finding does not depend on Jira.
 test("getFinding gives the finding, with its work item UNAVAILABLE and no key, when Jira does not answer the request for the status", async () => {

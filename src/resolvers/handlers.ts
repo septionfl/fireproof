@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { JiraError, type IssueStatus, type JiraClient, type Permission } from "../adapters/jira";
+import { JiraError, isNeedsAuthenticationError, type IssueStatus, type JiraClient, type Permission } from "../adapters/jira";
 import { StoredValueError } from "../adapters/kvs-repo";
 import { InputError, NotFoundError, getAssessmentView, importBundle, type AppDeps } from "../app/assessment";
 import { MultipleMatchesError, PENDING_TIMEOUT_MS, UncertainOutcomeError, createRemediation } from "../app/remediation";
@@ -152,6 +152,11 @@ function handlerOf<P>(name: HandlerName, rules: Rules<P>, run: (call: Call<P>) =
       }
       failure = answer.error;
     } catch (error: unknown) {
+      // Forge asks the user to allow access when this error leaves the resolver. It is no
+      // failure of the app, so it gets no Result and no log line.
+      if (isNeedsAuthenticationError(error)) {
+        throw error;
+      }
       failure = failureOf(error);
       thrown = { error: error instanceof Error ? error.name : typeof error, key: error instanceof RepositoryError ? error.key : undefined };
     }

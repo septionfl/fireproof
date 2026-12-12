@@ -18,6 +18,14 @@ export class JiraError extends Error {
   }
 }
 
+// What asUser().requestJira rejects with when the user has not allowed the app access.
+// Forge asks for that access when the error leaves the resolver, so it is never made into
+// another error or into a Result. It is known by its name, as isForgePlatformError of @forge/api
+// 8.6.0 knows it (out/api/errors.js).
+export function isNeedsAuthenticationError(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "name" in error && error.name === "NEEDS_AUTHENTICATION_ERR";
+}
+
 // The route is built from text without validation, so a
 // value goes into a path only after it passed its pattern.
 export class JiraPathError extends Error {
@@ -183,10 +191,14 @@ export function createJiraClient(requestJira: RequestJira): JiraClient {
   // A request whose promise is rejected was not
   // answered, so it has no status, and gets 0, which no answer has. What the transport threw is
   // not kept as a cause: its message can name the path, and with it the id of an issue.
+  // The one rejection that is passed on as it is asks the user to allow access.
   const request: RequestJira = async (path, init) => {
     try {
       return await requestJira(path, init);
-    } catch {
+    } catch (error: unknown) {
+      if (isNeedsAuthenticationError(error)) {
+        throw error;
+      }
       throw new JiraError(0, "Jira did not answer the request.");
     }
   };

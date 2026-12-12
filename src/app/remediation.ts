@@ -1,4 +1,4 @@
-import { DEFINITE_REJECTION_STATUSES, JiraError, LONGEST_ISSUE_REF, type AdfDoc, type IssueBinding, type IssueRef, type JiraClient } from "../adapters/jira";
+import { DEFINITE_REJECTION_STATUSES, JiraError, LONGEST_ISSUE_REF, isNeedsAuthenticationError, type AdfDoc, type IssueBinding, type IssueRef, type JiraClient } from "../adapters/jira";
 import { VERDICT_LABELS } from "../engine/explain";
 import { verdictGroup } from "../engine/group";
 import { InputError, NotFoundError, type Actor, type AppDeps } from "./assessment";
@@ -113,6 +113,19 @@ export class MultipleMatchesError extends Error {
   }
 }
 
+// What a try with the key of an earlier one leaves when it
+// made no issue. The earlier try may have made one, which is bound to the revision that the
+// artifact had then, so the key and that revision stay, and the outcome is open from now.
+function openAgain(earlier: { correlationKey: string; forArtifactHash: string }, since: string): Extract<Remediation, { state: "UNCERTAIN" }> {
+  return {
+    state: "UNCERTAIN",
+    correlationKey: earlier.correlationKey,
+    since,
+    retryNotBefore: instantAfter(since, RETRY_NOT_BEFORE_MS),
+    forArtifactHash: earlier.forArtifactHash,
+  };
+}
+
 // No create is promised to happen exactly once. A create
 // whose outcome is open is looked for by its label, and made again only when the caller says so.
 // The issue is given when CREATED is stored, and only then.
@@ -209,10 +222,11 @@ export async function createRemediation(
   const pending = await repo.putFinding({ ...finding, remediation: { state: "PENDING_CREATE", correlationKey, startedAt: now, forArtifactHash } }, finding.revision);
 
   // Jira and the repository share no transaction, so the finding is read again before Jira
-  // is asked for anything. A new revision takes the work item away; no revision is deleted.
+  // is asked for anything. A new revision takes the work item of a first try away; no revision
+  // is deleted. A try with the key of an earlier one leaves that key.
   const again = await getFindingState(deps, findingId);
   if (again === undefined || again.state.live.artifactHash !== forArtifactHash || verdictGroup(again.state.live.verdict) !== "NEEDS_ACTION") {
-    await repo.putFinding({ ...pending, remediation: undefined }, pending.revision);
+    await repo.putFinding({ ...pending, remediation: stored === undefined ? undefined : openAgain(stored, deps.now()) }, pending.revision);
     await repo.assertGenerationIsActive();
     throw new ConcurrencyError(key, CHANGED_MEANWHILE);
   }
@@ -225,16 +239,23 @@ export async function createRemediation(
     // The next call starts clean only when the key was new. A try with the key of an earlier
     // one says nothing about that one, whose issue may exist where this caller cannot see it, so
     // the key stays and the outcome stays open.
-    if (stored === undefined && error instanceof JiraError && (deps.rejectionStatuses ?? DEFINITE_REJECTION_STATUSES).has(error.status)) {
+    const wasRejected = error instanceof JiraError && (deps.rejectionStatuses ?? DEFINITE_REJECTION_STATUSES).has(error.status);
+    if (stored === undefined && wasRejected) {
       await repo.putFinding({ ...pending, remediation: undefined }, pending.revision);
       await repo.assertGenerationIsActive();
       throw error;
     }
-    // Anything else says nothing about whether an issue exists.
+    // After a rejection the open question is the earlier try, with its revision. Anything else
+    // says nothing about whether this try made an issue, for the revision of now.
     const since = deps.now();
-    const retryNotBefore = instantAfter(since, RETRY_NOT_BEFORE_MS);
-    await repo.putFinding({ ...pending, remediation: { state: "UNCERTAIN", correlationKey, since, retryNotBefore, forArtifactHash } }, pending.revision);
+    const open = openAgain(stored !== undefined && wasRejected ? stored : { correlationKey, forArtifactHash }, since);
+    const { retryNotBefore } = open;
+    await repo.putFinding({ ...pending, remediation: open }, pending.revision);
     await repo.assertGenerationIsActive();
+    // The outcome is stored as open, and Forge still gets the error that asks for access.
+    if (isNeedsAuthenticationError(error)) {
+      throw error;
+    }
     throw new UncertainOutcomeError(`We could not confirm whether a work item was created. Check again after ${retryNotBefore}.`, correlationKey, retryNotBefore);
   }
   // The time at which Jira had answered. A change of the artifact during the create leaves

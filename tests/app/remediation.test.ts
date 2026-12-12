@@ -162,6 +162,9 @@ function forgetCalls(jira: FakeJira): void {
 // What a check of the fixed revision leaves when it stops before it writes the finding (R03): the
 // artifact, the run, the evidence and the assessment are stored, and the record of the finding is
 // as it was. The live verdict is then VERIFIED, for the fixed revision.
+// Another revision of case-t that still has no dosage instruction, so the conflict stays.
+const SECOND_DRAFT = medicationRequest({ intent: "order", note: [{ text: "Synthetic: second draft" }] });
+
 async function checkThatStopsBeforeTheFinding({ deps, findingId }: Scene, repo: Repository, revision: unknown): Promise<void> {
   const stopping = { ...deps, repo: observedRepo(repo, failingOnce("putFinding")).repo };
   expect(await rejectionOf(runCheck(stopping, findingId, ACTOR, revision))).toEqual(new Error("synthetic crash"));
@@ -400,6 +403,18 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
         return "0123456789ab";
       },
     },
+    // The issue of the first try is bound to the revision
+    // that the artifact had then, so that revision stays with the key.
+    {
+      name: "a create that Jira answered with 504 after it made the issue, for a revision that the artifact has left since",
+      firstTry: async ({ jira, deps, findingId }) => {
+        jira.failNextCreateAfterItStored(new JiraError(504, "synthetic gateway timeout"));
+        expect(await rejectionOf(createRemediation(deps, PROJECT_ID, findingId, ACTOR))).toBeInstanceOf(UncertainOutcomeError);
+        const checked = await runCheck(deps, findingId, ACTOR, SECOND_DRAFT);
+        expect(checked.live).toMatchObject({ verdict: "CONFLICT", artifactHash: hashJson(SECOND_DRAFT) });
+        return "000000000001";
+      },
+    },
   ])("a second try that Jira refuses leaves the issue of the first try to be found: $name", async ({ firstTry }) => {
     const scene = await conflictOfCaseT(open);
     const { jira, deps, findingId, setNow } = scene;
@@ -632,7 +647,7 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
   test.each<{ name: string; change: (scene: Scene, repo: Repository) => Promise<void> }>([
     {
       name: "the artifact has another revision, which still conflicts",
-      change: (scene, repo) => checkThatStopsBeforeTheFinding(scene, repo, medicationRequest({ intent: "order", note: [{ text: "Synthetic: second draft" }] })),
+      change: (scene, repo) => checkThatStopsBeforeTheFinding(scene, repo, SECOND_DRAFT),
     },
     {
       name: "the artifact has a revision that passes",
@@ -673,6 +688,54 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
     const after = await repo.getFinding(findingId);
     expect(after?.remediation).toBeUndefined();
     expect(after?.revision).toBe((before?.revision ?? 0) + 2);
+  });
+
+  // A try with the key of an earlier one never takes the work
+  // item away, whatever ends it. The earlier try may have made an issue, so when the guard cancels the
+  // second try the outcome is open again, with the key and the revision of the first.
+  test.each<{ name: string; earlier: Remediation }>([
+    {
+      name: "a work item whose outcome is not known",
+      earlier: { state: "UNCERTAIN", correlationKey: "0123456789ab", since: START, retryNotBefore: A_MINUTE_LATER, forArtifactHash: MISSING_HASH },
+    },
+    { name: "a create that stopped", earlier: { state: "PENDING_CREATE", correlationKey: "0123456789ab", startedAt: START, forArtifactHash: MISSING_HASH } },
+  ])("a confirmed second try for $name that the artifact changes under leaves the outcome open with the key of the first", async ({ earlier }) => {
+    let afterPending: () => Promise<void> = () => Promise.resolve();
+    const scene = await conflictOfCaseT(open, (repo) => ({
+      ...repoWithWriteHook(repo, () => Promise.resolve()),
+      async putFinding(finding, expectedRevision) {
+        const stored = await repo.putFinding(finding, expectedRevision);
+        if (finding.remediation?.state === "PENDING_CREATE") {
+          await afterPending();
+        }
+        return stored;
+      },
+    }));
+    const { repo, jira, deps, findingId, setNow } = scene;
+    await withRemediation(scene, earlier);
+    await issueInJira(scene, "0123456789ab");
+    const before = await repo.getFinding(findingId);
+
+    // Another caller, to whom Jira shows no issue, says that none was created.
+    const ofAnother = fakeJira({ permissions: ["BROWSE_PROJECTS", "CREATE_ISSUES"] });
+    afterPending = () => checkThatStopsBeforeTheFinding(scene, repo, SECOND_DRAFT);
+    setNow(SIXTY_ONE_SECONDS_LATER);
+    const cancelled = await rejectionOf(createRemediation({ ...deps, jira: ofAnother.client }, PROJECT_ID, findingId, ACTOR, { confirmCreateAnyway: true }));
+
+    expect(concurrencyMessageOf(cancelled)).toBe(CHANGED_MEANWHILE);
+    expect(ofAnother.calls).toEqual(["findIssuesByLabel 10000 cg-0123456789ab"]);
+    expect(ofAnother.created).toEqual([]);
+    const retryNotBefore = "2026-12-12T03:02:01.000Z";
+    const after = await repo.getFinding(findingId);
+    expect(after?.remediation).toEqual({ state: "UNCERTAIN", correlationKey: "0123456789ab", since: SIXTY_ONE_SECONDS_LATER, retryNotBefore, forArtifactHash: MISSING_HASH });
+    expect(after?.revision).toBe((before?.revision ?? 0) + 2);
+
+    // The first caller, once the new time has come: the issue of the first try is found and linked.
+    afterPending = () => Promise.resolve();
+    setNow(retryNotBefore);
+    expect(await createRemediation(deps, PROJECT_ID, findingId, ACTOR)).toEqual({ id: "10000", key: "MHI-1" });
+    expect(await remediationOf(scene)).toMatchObject({ state: "CREATED", correlationKey: "0123456789ab", issueKey: "MHI-1", forArtifactHash: MISSING_HASH });
+    expect(jira.created.map((issue) => issue.key)).toEqual(["MHI-1"]);
   });
 
   // A change while Jira creates the issue ends in CREATED for the

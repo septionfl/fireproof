@@ -1,3 +1,4 @@
+import { NeedsAuthenticationError } from "@forge/api";
 import { expect, test } from "vitest";
 
 import {
@@ -589,6 +590,30 @@ test.each<{ name: string; call: (jira: JiraClient) => Promise<unknown> }>([
   expect(rejection).toMatchObject({ status: 0, message: "Jira did not answer the request." });
   expect(rejection instanceof Error ? rejection.cause : "no error").toBeUndefined();
   expect(DEFINITE_REJECTION_STATUSES.has(0)).toBe(false);
+});
+
+// The one rejection that is not wrapped. Forge asks the user to allow access when this
+// error leaves the resolver, so the client passes on the error that the transport threw, itself.
+// It is the error of @forge/api 8.6.0, as requestJira makes it (out/api/fetch.js).
+test.each<{ name: string; call: (jira: JiraClient) => Promise<unknown> }>([
+  { name: "myPermissions", call: (jira) => jira.myPermissions("10000") },
+  { name: "pickIssueTypeId", call: (jira) => jira.pickIssueTypeId("10000") },
+  { name: "createIssue", call: (jira) => jira.createIssue(NEW_ISSUE) },
+  { name: "findIssuesByLabel", call: (jira) => jira.findIssuesByLabel("10000", LABEL, BINDING) },
+  { name: "getIssueStatus", call: (jira) => jira.getIssueStatus("10001") },
+  { name: "listRemediationIssues", call: (jira) => jira.listRemediationIssues("10000") },
+  { name: "getProjectIdByKey", call: (jira) => jira.getProjectIdByKey("MHI") },
+])("$name is rejected with the error of Forge itself when the user has not allowed access", async ({ call }) => {
+  const needsAccess = new NeedsAuthenticationError("Authentication Required", "atlassian-token-service-key");
+
+  expect(await rejectionOf(call(createJiraClient(() => Promise.reject(needsAccess))))).toBe(needsAccess);
+});
+
+// The error is known by its name, as isForgePlatformError of @forge/api knows it. Another
+// error with the status 401 is a request that was not answered.
+test("a rejection with the status 401 and another name is a JiraError with status 0", async () => {
+  const other = Object.assign(new Error("synthetic"), { status: 401 });
+  await expectJiraError(createJiraClient(() => Promise.reject(other)).getIssueStatus("10001"), 0, "Jira did not answer the request.");
 });
 
 // getProjectIdByKey.
