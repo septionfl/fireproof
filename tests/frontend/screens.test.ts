@@ -1,6 +1,6 @@
 import ForgeReconciler from "@forge/react";
 import { createElement } from "react";
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 
 import { JiraError, type Permission } from "../../src/adapters/jira";
@@ -24,6 +24,9 @@ import { kvWithSetHook } from "../helpers/observed-kv";
 // the fake Jira. @forge/bridge looks for the bridge when it is loaded, so the bridge is there
 // before any import runs.
 const host = vi.hoisted(() => {
+  // The time of a recovery is shown as the local time. The zone of the tests is one that is
+  // not UTC, so that a time in UTC does not pass for it.
+  process.env.TZ = "Asia/Jakarta";
   const answering: { command: (name: string, data: unknown) => unknown } = { command: () => undefined };
   Object.assign(globalThis, { self: globalThis, __bridge: { callBridge: (name: string, data: unknown) => answering.command(name, data) } });
   return answering;
@@ -50,9 +53,20 @@ type Page = {
   failNextSet: (isKey: (key: string) => boolean) => void;
 };
 
+// The reconciler keeps the app of an earlier test, and a timer of that app can still send its
+// document. Every app has one root, so the documents of the roots of earlier tests are left out.
+const rootsOfEarlierApps = new Set<unknown>();
+let rootOfThisApp: unknown = undefined;
+
+// A test may set the clock of the screen.
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 // One user who opens the app in project 10000. invoke is what the resolver would answer, or the
 // rejection that is given.
 function openApp(permissions: Permission[], rejection?: Error): Page {
+  rootsOfEarlierApps.add(rootOfThisApp);
   let failsNext: (key: string) => boolean = () => false;
   const kv = kvWithSetHook(fakeKv(), (key) => {
     if (!failsNext(key)) {
@@ -75,7 +89,11 @@ function openApp(permissions: Permission[], rejection?: Error): Page {
   const invoked: string[] = [];
   host.command = (name, data) => {
     if (name === "reconcile") {
-      sent = z.looseObject({ forgeDoc: z.unknown() }).parse(data).forgeDoc;
+      const { forgeDoc } = z.looseObject({ forgeDoc: z.unknown() }).parse(data);
+      if (!rootsOfEarlierApps.has(forgeDoc)) {
+        rootOfThisApp = forgeDoc;
+        sent = forgeDoc;
+      }
       return undefined;
     }
     if (name !== "invoke") {
@@ -490,13 +508,16 @@ function sentFromNowOn(): unknown[] {
   return sent;
 }
 
-// Keeps the answer to the next call of the handler until release is called.
-function holdNext(functionKey: string): { release: () => void } {
+// Keeps the answer to the next call of the handler until release is called. hasItsCall says
+// whether that call was sent.
+function holdNext(functionKey: string): { release: () => void; hasItsCall: () => boolean } {
   const answer = host.command;
+  let isSent = false;
   const held = {
     release: (): void => {
       throw new Error(`no ${functionKey} is held`);
     },
+    hasItsCall: (): boolean => isSent,
   };
   host.command = (name, data) => {
     if (name !== "invoke" || InvokeSchema.parse(data).functionKey !== functionKey) {
@@ -504,6 +525,7 @@ function holdNext(functionKey: string): { release: () => void } {
     }
     // The next one only: a call after it is answered at once, or held by a hold of its own.
     host.command = answer;
+    isSent = true;
     return new Promise((resolve) => {
       held.release = () => {
         resolve(answer(name, data));
@@ -770,7 +792,8 @@ test("the finding of case-t shows its claim, both rules, its evidence, the scope
   await inspects(page, "case-t");
   await shows(page, CASE_T_HEADING);
 
-  expect(textsOf(page.doc(), "Heading")).toEqual([CASE_T_HEADING, "Claim", "Rule", "Evidence", "Scope and limitations", "History", "Dev panel"]);
+  // Case-t needs action, so its section "Work item" is there for a user who can create issues.
+  expect(textsOf(page.doc(), "Heading")).toEqual([CASE_T_HEADING, "Claim", "Rule", "Evidence", "Scope and limitations", "Work item", "History", "Dev panel"]);
   expect(textsOf(page.doc(), "Lozenge")).toEqual(["Revalidation required"]);
   expect(elementsOf(page.doc(), "Lozenge").map((lozenge) => lozenge.props.appearance)).toEqual(["moved"]);
   const texts = textsOf(page.doc());
@@ -1122,6 +1145,504 @@ test("Assessments goes back from a finding to the assessment of that finding", a
 
   await shows(page, SAMPLE_SUMMARY);
   expect(textsOf(page.doc(), "Heading")[0]).toBe("Meridian sample migration");
+});
+
+// The work item of a finding, and the number of the assessment.
+
+const CREATE = "Create work item";
+const CHECK_AGAIN = "Check again";
+const CREATE_ANYWAY = "Create anyway";
+const STATUS_UNKNOWN = "Work item status unknown";
+const LABEL = "cg-000000000000";
+const CREATE_ANYWAY_QUESTION = `Create a new work item? Do this only if Jira has no work item with label ${LABEL}.`;
+// The answer of the resolver has the time as it is stored, and the screen has it as the local
+// time: 03:02 UTC is 10:02 in the zone of these tests.
+const COULD_NOT_CONFIRM = "We could not confirm whether a work item was created. Check again after 2026-12-12T03:02:00.000Z.";
+const LOCAL_0302 = new Date("2026-12-12T03:02:00.000Z").toLocaleTimeString(undefined, { timeZone: "Asia/Jakarta" });
+const CREATED_NOT_SAVED = `A work item with label ${LABEL} was created, but ContextGuard could not save the link yet. Choose Check again after 2026-12-12T03:02:00.000Z.`;
+const GATEWAY_TIMEOUT = new JiraError(504, "synthetic gateway timeout");
+
+// The elements of the screen, without the dev panel below it, which has a "Check again" of its
+// own until the UI update.
+function screenElementsOf(page: Page): ForgeDoc[] {
+  const all = elementsOf(page.doc());
+  const devPanel = all.findIndex((element) => element.type === "Heading" && ownText(element) === "Dev panel");
+  return devPanel === -1 ? all : all.slice(0, devPanel);
+}
+
+function screenButtonsOf(page: Page): string[] {
+  return screenElementsOf(page).flatMap((element) => (element.type === "Button" ? (ownText(element) ?? []) : []));
+}
+
+function screenButtonOf(page: Page, text: string): ForgeDoc {
+  const button = screenElementsOf(page).find((candidate) => candidate.type === "Button" && ownText(candidate) === text);
+  if (button === undefined) {
+    throw new Error(`the screen has no button "${text}"`);
+  }
+  return button;
+}
+
+function pressOnScreen(page: Page, text: string): void {
+  const button = screenButtonOf(page, text);
+  expect(button.props.isDisabled).not.toBe(true);
+  propFunctionOf(button, "onClick")();
+}
+
+async function isEnabledOnScreen(page: Page, text: string): Promise<void> {
+  await vi.waitFor(
+    () => {
+      expect(screenButtonOf(page, text).props.isDisabled).not.toBe(true);
+    },
+    { timeout: 5_000 },
+  );
+}
+
+// Every text of the section "Work item", which stands before the history.
+function workItemTextsOf(page: Page): string[] {
+  const texts = textsOf(page.doc());
+  expect(texts).toContain("Work item");
+  return texts.slice(texts.indexOf("Work item") + 1, texts.indexOf("History"));
+}
+
+function warningsOf(page: Page): { title: unknown; texts: string[] }[] {
+  return elementsOf(page.doc(), "SectionMessage")
+    .filter((candidate) => candidate.props.appearance === "warning")
+    .map((message) => ({ title: message.props.title, texts: textsOf(message, "Text") }));
+}
+
+async function showsLozenges(page: Page, labels: string[]): Promise<void> {
+  await vi.waitFor(
+    () => {
+      expect(textsOf(page.doc(), "Lozenge")).toEqual(labels);
+    },
+    { timeout: 10_000 },
+  );
+}
+
+function handlersOf(sent: unknown[]): string[] {
+  return sent.map((call) => InvokeSchema.parse(call).functionKey);
+}
+
+// What the screen sent to createRemediation, each payload as it is.
+function workItemPayloadsOf(sent: unknown[]): unknown[] {
+  return sent.flatMap((call) => {
+    const { functionKey, payload } = InvokeSchema.parse(call);
+    return functionKey === "createRemediation" ? [payload] : [];
+  });
+}
+
+const A_FINDING_ID: unknown = expect.stringMatching(/^f_/);
+
+// Both clocks: the one of the resolver, and the one of the screen, which the browser has.
+function setBothClocks(page: Page, instant: string): void {
+  page.setNow(instant);
+  vi.setSystemTime(new Date(instant));
+}
+
+// Plan G04, step 1, up to the work item: the check of case-t fails at 03:01.
+async function confirmsTheConflictOfCaseT(page: Page): Promise<void> {
+  setBothClocks(page, LOADED_AT);
+  await inspects(page, "case-t");
+  await showsVerdict(page, "Revalidation required");
+  setBothClocks(page, "2026-12-12T03:01:00.000Z");
+  press(page, "Run check");
+  await showsVerdict(page, "Confirmed conflict");
+}
+
+async function revalidatesWithTheFixedArtifact(page: Page): Promise<void> {
+  press(page, REVALIDATE_OPENER);
+  await shows(page, REVALIDATE_LABEL);
+  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: JSON.stringify(CASE_T.artifactFixed) } });
+  press(page, "Revalidate");
+}
+
+// The button is there for a finding that needs action, for a user who can
+// create issues, while there is no work item. Its call has the finding and nothing else. The work
+// item is then a link to /browse/<key> with the status that Jira gives.
+test("Create work item on a confirmed conflict creates one issue, and the finding shows its link and its Jira status", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  expect(workItemTextsOf(page)).toEqual([CREATE]);
+  expect(elementsOf(page.doc(), "Link")).toEqual([]);
+
+  const sent = sentFromNowOn();
+  pressOnScreen(page, CREATE);
+  await showsLozenges(page, ["Confirmed conflict", "Jira: To Do"]);
+
+  expect(workItemPayloadsOf(sent)).toStrictEqual([{ findingId: A_FINDING_ID }]);
+  // The finding is read again after the write.
+  expect(handlersOf(sent)).toEqual(["createRemediation", "getFinding"]);
+  expect(page.jira.created.map((issue) => issue.key)).toEqual(["MHI-1"]);
+  expect(elementsOf(page.doc(), "Link").map((link) => [link.props.href, ownText(link), link.props.openNewTab])).toEqual([["/browse/MHI-1", "MHI-1", true]]);
+  expect(workItemTextsOf(page)).toEqual(["MHI-1", "Jira: To Do"]);
+  expect(warningsOf(page)).toEqual([]);
+  expect(errorsOf(page)).toEqual([]);
+});
+
+test("a finding that needs no action, and a user who cannot create issues, have no Create work item", async () => {
+  const permissions = [...ADMIN];
+  const page = openApp(permissions);
+  await inspects(page, "plan-a");
+  await showsVerdict(page, "Evidence retained");
+  expect(textsOf(page.doc(), "Heading")).not.toContain("Work item");
+  expect(screenButtonsOf(page)).not.toContain(CREATE);
+
+  press(page, "Assessments");
+  await shows(page, SAMPLE_SUMMARY);
+  // The fake Jira reads the list at every call.
+  permissions.splice(0, permissions.length, "BROWSE_PROJECTS", "ADMINISTER_PROJECTS");
+  pressInspect(page, "case-t");
+  await showsVerdict(page, "Revalidation required");
+
+  expect(textsOf(page.doc(), "Heading")).not.toContain("Work item");
+  expect(screenButtonsOf(page)).not.toContain(CREATE);
+  expect(screenButtonsOf(page)).toContain("Run check");
+});
+
+// The button waits for its call and
+// for the reading of the finding after it.
+test("Create work item is disabled while its call is under way and until the finding is read again", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  // The hold that is set last takes its call first: the create, then the reading after it.
+  const reading = holdNext("getFinding");
+  const creating = holdNext("createRemediation");
+
+  pressOnScreen(page, CREATE);
+  await vi.waitFor(() => {
+    expect(screenButtonOf(page, CREATE).props.isDisabled).toBe(true);
+  });
+  expect(page.jira.created).toEqual([]);
+
+  creating.release();
+  await vi.waitFor(() => {
+    expect(reading.hasItsCall()).toBe(true);
+  });
+  // The issue is there, and the screen still has the finding of before.
+  expect(page.jira.created.map((issue) => issue.key)).toEqual(["MHI-1"]);
+  expect(screenButtonOf(page, CREATE).props.isDisabled).toBe(true);
+
+  reading.release();
+  await showsLozenges(page, ["Confirmed conflict", "Jira: To Do"]);
+  expect(screenButtonsOf(page)).not.toContain(CREATE);
+});
+
+// Plan G04, step 5: two quick clicks reach the button before the screen has drawn it as disabled.
+test("two clicks on Create work item before the screen is drawn again send one call", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  const click = propFunctionOf(screenButtonOf(page, CREATE), "onClick");
+
+  click();
+  click();
+
+  await showsLozenges(page, ["Confirmed conflict", "Jira: To Do"]);
+  expect(page.invoked.filter((handler) => handler === "createRemediation")).toHaveLength(1);
+  expect(page.jira.created.map((issue) => issue.key)).toEqual(["MHI-1"]);
+  expect(errorsOf(page)).toEqual([]);
+});
+
+const DONE_STILL_OPEN = {
+  title: "Work item is Done, finding still open",
+  texts: ["No passing check has been recorded for the current artifact revision. Moving the work item to Done does not resolve this finding."],
+};
+
+// Plan G04, steps 2 to 4, with the texts of Done in Jira closes nothing, and the check that
+// passes on the fixed artifact does.
+test("a work item that is Done in Jira leaves the finding open, and a passing check on a new revision closes it", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  setBothClocks(page, "2026-12-12T03:02:00.000Z");
+  pressOnScreen(page, CREATE);
+  await showsLozenges(page, ["Confirmed conflict", "Jira: To Do"]);
+
+  page.jira.setStatus("10000", "done");
+  press(page, "Assessments");
+  await shows(page, "Done in Jira, not verified: 1");
+  expect(rowsOf(page).find((cells) => cells.at(0) === "case-t")?.at(5)).toBe("MHI-1");
+  pressInspect(page, "case-t");
+
+  await showsLozenges(page, ["Confirmed conflict", "Jira: Done"]);
+  expect(warningsOf(page)).toEqual([DONE_STILL_OPEN]);
+  expect(workItemTextsOf(page)).toEqual(["MHI-1", "Jira: Done", ...DONE_STILL_OPEN.texts]);
+
+  setBothClocks(page, "2026-12-12T03:03:00.000Z");
+  await revalidatesWithTheFixedArtifact(page);
+  await showsLozenges(page, ["Selected check passed", "Jira: Done"]);
+
+  expect(warningsOf(page)).toEqual([]);
+  expect(workItemTextsOf(page)).toEqual(["MHI-1", "Jira: Done", "Created for an earlier artifact revision.", "Closed by a check run on 2026-12-12T03:03:00.000Z"]);
+  expect(textRowsOf(tableWithHead(page, "When"))).toHaveLength(3);
+  press(page, "Assessments");
+  await shows(page, "Done in Jira, not verified: 0");
+});
+
+// A check closes a work item when it ran after the work item was created. Here the check
+// has the time of the creation itself, so it is none that ran since.
+test("a finding that is valid again says that no check has run since its work item was created", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  pressOnScreen(page, CREATE);
+  await showsLozenges(page, ["Confirmed conflict", "Jira: To Do"]);
+
+  await revalidatesWithTheFixedArtifact(page);
+  await showsLozenges(page, ["Selected check passed", "Jira: To Do"]);
+
+  expect(workItemTextsOf(page)).toEqual(["MHI-1", "Jira: To Do", "Created for an earlier artifact revision.", "No check has run since this work item was created."]);
+});
+
+// When Jira does not answer, the assessment says "Jira
+// status unavailable" in the place of the number, and the finding "Work item unavailable". The
+// key of the issue is in neither.
+test("when Jira gives no status the assessment and the finding say so, without the key of the issue", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  pressOnScreen(page, CREATE);
+  await showsLozenges(page, ["Confirmed conflict", "Jira: To Do"]);
+
+  page.jira.failNext("listRemediationIssues", new JiraError(503, "synthetic outage"));
+  press(page, "Assessments");
+  await shows(page, "Jira status unavailable");
+  expect(textsOf(page.doc()).filter((text) => text.startsWith("Done in Jira"))).toEqual([]);
+  expect(rowsOf(page).find((cells) => cells.at(0) === "case-t")?.at(5)).toBe("Unavailable");
+
+  page.jira.failNext("getIssueStatus", new JiraError(503, "synthetic outage"));
+  pressInspect(page, "case-t");
+  await showsVerdict(page, "Confirmed conflict");
+
+  expect(workItemTextsOf(page)).toEqual(["Work item unavailable"]);
+  expect(elementsOf(page.doc(), "Link")).toEqual([]);
+  expect(JSON.stringify(page.doc())).not.toContain("MHI-1");
+});
+
+// The create stored its issue and was answered with 504, so the outcome is open.
+// The screen shows what the resolver answered, the label, and the time from which the search can
+// be tried, as the local time. Its buttons become active when that time has come, without a call,
+// and "Check again" asks for a recovery only.
+test("an uncertain create shows its recovery with the local time, the buttons become active by themselves, and Check again links the issue", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  page.jira.failNextCreateAfterItStored(GATEWAY_TIMEOUT);
+
+  pressOnScreen(page, CREATE);
+
+  await vi.waitFor(() => {
+    expect(warningsOf(page)).toEqual([{ title: STATUS_UNKNOWN, texts: [COULD_NOT_CONFIRM, LABEL, `You can check again after ${LOCAL_0302}`] }]);
+  });
+  expect(LOCAL_0302).toContain("10");
+  expect(errorsOf(page)).toEqual([]);
+  expect(screenButtonsOf(page)).not.toContain(CREATE);
+  expect(screenButtonOf(page, CHECK_AGAIN).props.isDisabled).toBe(true);
+  expect(screenButtonOf(page, CREATE_ANYWAY).props.isDisabled).toBe(true);
+  await vi.waitFor(() => {
+    expect(page.invoked.at(-1)).toBe("getFinding");
+  });
+  const callsBefore = page.invoked.length;
+
+  setBothClocks(page, "2026-12-12T03:02:00.000Z");
+  await isEnabledOnScreen(page, CHECK_AGAIN);
+  await isEnabledOnScreen(page, CREATE_ANYWAY);
+  expect(page.invoked).toHaveLength(callsBefore);
+  expect(warningsOf(page)).toEqual([{ title: STATUS_UNKNOWN, texts: [COULD_NOT_CONFIRM, LABEL] }]);
+
+  const sent = sentFromNowOn();
+  pressOnScreen(page, CHECK_AGAIN);
+  await showsLozenges(page, ["Confirmed conflict", "Jira: To Do"]);
+
+  expect(workItemPayloadsOf(sent)).toStrictEqual([{ findingId: A_FINDING_ID, recoverOnly: true }]);
+  expect(page.jira.calls.filter((call) => call.startsWith("createIssue "))).toHaveLength(1);
+  expect(page.jira.created.map((issue) => issue.key)).toEqual(["MHI-1"]);
+  expect(warningsOf(page)).toEqual([]);
+  expect(workItemTextsOf(page)).toEqual(["MHI-1", "Jira: To Do"]);
+});
+
+const NOT_FOUND_BY_LABEL = `No work item with label ${LABEL} was found. If you are sure none was created, choose Create anyway.`;
+
+// "Check again" never creates, and "Create anyway" sends confirmCreateAnyway
+// without recoverOnly, from the button in its confirmation and from nowhere else.
+// Both buttons of the recovery wait for a call and for the reading after it.
+test("Check again that finds no issue says so, and Create anyway creates one only from its confirmation", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  page.jira.failNext("createIssue", GATEWAY_TIMEOUT);
+  pressOnScreen(page, CREATE);
+  await vi.waitFor(() => {
+    expect(warningsOf(page).map((warning) => warning.title)).toEqual([STATUS_UNKNOWN]);
+  });
+  expect(page.jira.created).toEqual([]);
+  setBothClocks(page, "2026-12-12T03:02:01.000Z");
+  await isEnabledOnScreen(page, CHECK_AGAIN);
+
+  // What is sent is noted when its hold lets it go.
+  const sent = sentFromNowOn();
+  const reading = holdNext("getFinding");
+  const checking = holdNext("createRemediation");
+  pressOnScreen(page, CHECK_AGAIN);
+  await vi.waitFor(() => {
+    expect(screenButtonOf(page, CHECK_AGAIN).props.isDisabled).toBe(true);
+  });
+  expect(screenButtonOf(page, CREATE_ANYWAY).props.isDisabled).toBe(true);
+  checking.release();
+  await vi.waitFor(() => {
+    expect(reading.hasItsCall()).toBe(true);
+  });
+  expect(screenButtonOf(page, CHECK_AGAIN).props.isDisabled).toBe(true);
+  expect(screenButtonOf(page, CREATE_ANYWAY).props.isDisabled).toBe(true);
+  reading.release();
+
+  await isEnabledOnScreen(page, CREATE_ANYWAY);
+  await isEnabledOnScreen(page, CHECK_AGAIN);
+  expect(warningsOf(page)).toEqual([{ title: STATUS_UNKNOWN, texts: [NOT_FOUND_BY_LABEL, LABEL] }]);
+  expect(errorsOf(page)).toEqual([]);
+  expect(workItemPayloadsOf(sent)).toStrictEqual([{ findingId: A_FINDING_ID, recoverOnly: true }]);
+  expect(page.jira.created).toEqual([]);
+
+  pressOnScreen(page, CREATE_ANYWAY);
+  await shows(page, CREATE_ANYWAY_QUESTION);
+  expect(textsOf(page.doc(), "ModalTitle")).toEqual([CREATE_ANYWAY]);
+  expect(elementsOf(page.doc(), "ModalFooter").map((footer) => textsOf(footer, "Button"))).toEqual([["Cancel", CREATE_ANYWAY]]);
+  pressIn(modalOf(page), "Cancel");
+  await vi.waitFor(() => {
+    expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+  });
+  expect(workItemPayloadsOf(sent)).toHaveLength(1);
+
+  pressOnScreen(page, CREATE_ANYWAY);
+  await shows(page, CREATE_ANYWAY_QUESTION);
+  expect(workItemPayloadsOf(sent)).toHaveLength(1);
+  pressIn(modalOf(page), CREATE_ANYWAY);
+  await showsLozenges(page, ["Confirmed conflict", "Jira: To Do"]);
+
+  expect(workItemPayloadsOf(sent).at(1)).toStrictEqual({ findingId: A_FINDING_ID, confirmCreateAnyway: true });
+  expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+  expect(page.jira.created.map((issue) => [issue.key, issue.labels.includes(LABEL)])).toEqual([["MHI-1", true]]);
+  expect(warningsOf(page)).toEqual([]);
+});
+
+// More than one issue with the label is an error with the text of the
+// resolver. The outcome stays open, so its recovery is still there.
+test("Check again that finds two issues shows what the resolver answers as an error", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  page.jira.failNextCreateAfterItStored(GATEWAY_TIMEOUT);
+  pressOnScreen(page, CREATE);
+  await vi.waitFor(() => {
+    expect(warningsOf(page).map((warning) => warning.title)).toEqual([STATUS_UNKNOWN]);
+  });
+  // A second issue with the label and the binding of the first.
+  const first = page.jira.created.at(0);
+  if (first === undefined) {
+    throw new Error("the create stored no issue");
+  }
+  page.jira.created.push({ ...first, id: "10001", key: "MHI-2" });
+  setBothClocks(page, "2026-12-12T03:02:01.000Z");
+  await isEnabledOnScreen(page, CHECK_AGAIN);
+
+  pressOnScreen(page, CHECK_AGAIN);
+
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual([`More than one work item has label ${LABEL}. Delete the duplicates in Jira, then choose Check again.`]);
+  });
+  await isEnabledOnScreen(page, CHECK_AGAIN);
+  expect(warningsOf(page)).toEqual([{ title: STATUS_UNKNOWN, texts: [LABEL] }]);
+  expect(elementsOf(page.doc(), "Link")).toEqual([]);
+  expect(page.jira.calls.filter((call) => call.startsWith("createIssue "))).toHaveLength(1);
+});
+
+// The issue was created and the write that says so failed, so the work item is
+// stored as one that is being created, and the resolver answers with the text
+// chosen for it on 12 Dec. Its recovery has the text
+//  until a minute after the create began, and from then on "Check again" finds the issue
+// by its label.
+test("a create whose issue could not be saved is shown as being created, and Check again links the issue when the time has come", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  // A finding is written as its revision and its head: twice for the create that begins, and the
+  // third write is the revision that has the issue.
+  let writesOfTheFinding = 0;
+  page.failNextSet((key) => {
+    writesOfTheFinding += key.includes(":finding:f_") ? 1 : 0;
+    return key.includes(":finding:f_") && writesOfTheFinding === 3;
+  });
+
+  pressOnScreen(page, CREATE);
+
+  await vi.waitFor(() => {
+    expect(warningsOf(page)).toEqual([{ title: STATUS_UNKNOWN, texts: [CREATED_NOT_SAVED, LABEL, `Creating… You can check again after ${LOCAL_0302}`] }]);
+  });
+  expect(page.jira.created.map((issue) => issue.key)).toEqual(["MHI-1"]);
+  expect(screenButtonOf(page, CHECK_AGAIN).props.isDisabled).toBe(true);
+  expect(screenButtonOf(page, CREATE_ANYWAY).props.isDisabled).toBe(true);
+
+  setBothClocks(page, "2026-12-12T03:02:01.000Z");
+  await isEnabledOnScreen(page, CHECK_AGAIN);
+  pressOnScreen(page, CHECK_AGAIN);
+
+  await showsLozenges(page, ["Confirmed conflict", "Jira: To Do"]);
+  expect(page.jira.created.map((issue) => issue.key)).toEqual(["MHI-1"]);
+  expect(workItemTextsOf(page)).toEqual(["MHI-1", "Jira: To Do"]);
+});
+
+// A recovery is for whoever can create issues, and "Create anyway" for a finding that needs
+// action: the resolver refuses a create for any other.
+test("a recovery of a finding that is valid again has Check again alone, and a user who cannot create issues has no button", async () => {
+  const permissions = [...ADMIN];
+  const page = openApp(permissions);
+  await confirmsTheConflictOfCaseT(page);
+  page.jira.failNext("createIssue", GATEWAY_TIMEOUT);
+  pressOnScreen(page, CREATE);
+  await vi.waitFor(() => {
+    expect(warningsOf(page).map((warning) => warning.title)).toEqual([STATUS_UNKNOWN]);
+  });
+  expect(screenButtonsOf(page)).toContain(CREATE_ANYWAY);
+
+  await revalidatesWithTheFixedArtifact(page);
+  await showsVerdict(page, "Selected check passed");
+
+  expect(warningsOf(page)).toEqual([{ title: STATUS_UNKNOWN, texts: [COULD_NOT_CONFIRM, LABEL, `You can check again after ${LOCAL_0302}`] }]);
+  expect(screenButtonsOf(page)).toContain(CHECK_AGAIN);
+  expect(screenButtonsOf(page)).not.toContain(CREATE_ANYWAY);
+  // Its two texts are for a work item that is known.
+  expect(workItemTextsOf(page).filter((text) => text.includes("check run") || text.includes("No check has run"))).toEqual([]);
+
+  press(page, "Assessments");
+  await shows(page, "Done in Jira, not verified: 0");
+  permissions.splice(0, permissions.length, "BROWSE_PROJECTS");
+  pressInspect(page, "case-t");
+  await showsVerdict(page, "Selected check passed");
+
+  expect(warningsOf(page)).toEqual([{ title: STATUS_UNKNOWN, texts: [LABEL] }]);
+  expect(screenButtonsOf(page)).not.toContain(CHECK_AGAIN);
+  expect(screenButtonsOf(page)).not.toContain(CREATE_ANYWAY);
+});
+
+// An answer that the screen of the finding can no longer show
+// is shown by the page until it is dismissed. The finding of this call is gone with the reset of
+// another tab.
+test("a call for a work item that fails after the finding was left shows what the resolver refuses on the page, until it is dismissed", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  const held = holdNext("createRemediation");
+  pressOnScreen(page, CREATE);
+  await vi.waitFor(() => {
+    expect(screenButtonOf(page, CREATE).props.isDisabled).toBe(true);
+  });
+  press(page, "Settings");
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc(), "Heading")).toEqual(SETTINGS_HEADINGS);
+  });
+  expect(await host.command("invoke", { functionKey: "resetDemo", payload: { confirm: true } })).toEqual({ ok: true, data: { reset: true } });
+
+  held.release();
+
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual(["This item could not be found."]);
+  });
+  expect(page.jira.created).toEqual([]);
+  press(page, "Dismiss");
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual([]);
+  });
 });
 
 const RESET_QUESTION = "Starts a fresh dataset; previous demo records are no longer shown. Jira work items are not deleted.";

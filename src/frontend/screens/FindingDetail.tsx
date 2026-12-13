@@ -5,6 +5,7 @@ import {
   Heading,
   Inline,
   Label,
+  Link,
   List,
   ListItem,
   Lozenge,
@@ -21,13 +22,14 @@ import {
   TextArea,
   User,
 } from "@forge/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { EvidenceRecord, HistoryEntry } from "../../app/types";
 import { VERDICT_LABELS, describeConstraint, describeProven } from "../../engine/explain";
-import type { FindingView } from "../../resolvers/views";
+import { verdictGroup } from "../../engine/group";
+import type { FindingView, Recovery } from "../../resolvers/views";
 import { load, type Loaded } from "../api";
-import { BASIS_SHORT, VERDICT_APPEARANCE, evidenceSourceLabel, isTooLargeToRevalidate, specPrefix } from "../labels";
+import { BASIS_SHORT, VERDICT_APPEARANCE, evidenceSourceLabel, isTooLargeToRevalidate, recoveryActions, specPrefix, workItemText } from "../labels";
 
 const EVIDENCE_HEAD = {
   cells: [
@@ -66,11 +68,11 @@ type Props = {
 // as loading each time.
 export function FindingDetail({ findingId, onFailedUnseen }: Props) {
   const [view, setView] = useState<Loaded<FindingView>>({ status: "loading" });
-  // Counts the checks of this screen, so that the finding is read again after each. What is shown
-  // stays until the new answer is there.
+  // Counts the checks and the calls for a work item of this screen, so that the finding is read
+  // again after each. What is shown stays until the new answer is there.
   const [checks, setChecks] = useState(0);
   // Until that answer is there, the screen has the artifact of before the check, and the
-  // modal of a revalidation would start from it.
+  // modal of a revalidation would start from it. The buttons of the work item wait in the same way.
   const [isReadingAgain, setIsReadingAgain] = useState(false);
 
   useEffect(() => {
@@ -200,6 +202,7 @@ function PageOfFinding({ view, isReadingAgain, onChecked, onFailedUnseen }: Page
           <Text>{failure}</Text>
         </SectionMessage>
       )}
+      <WorkItem view={view} isReadingAgain={isReadingAgain} onAnswered={onChecked} onFailedUnseen={onFailedUnseen} />
       <Heading size="small">History</Heading>
       <DynamicTable head={HISTORY_HEAD} rows={view.history.map(historyRowOf)} />
     </Stack>
@@ -350,6 +353,267 @@ function Revalidate({ findingId, artifact, isDisabled, onChecked, onSent, onFail
               </Button>
               <Button appearance="primary" isDisabled={isRevalidating} onClick={revalidate}>
                 Revalidate
+              </Button>
+            </ModalFooter>
+          </Modal>
+        )}
+      </ModalTransition>
+    </>
+  );
+}
+
+// The two texts are for a work item that is known, of a finding whose evidence is valid
+// again. closedByCheckAfterWorkItem is there for such a work item and for no other.
+function closingText(view: FindingView): string | undefined {
+  if (view.closedByCheckAfterWorkItem === undefined || verdictGroup(view.row.verdict) !== "STILL_VALID") {
+    return undefined;
+  }
+  return view.closedByCheckAfterWorkItem && view.lastCheck !== undefined
+    ? `Closed by a check run on ${view.lastCheck.at}`
+    : "No check has run since this work item was created.";
+}
+
+type WorkItemProps = {
+  view: FindingView;
+  isReadingAgain: boolean;
+  // The finding is read again after every answer. A call that was refused may have written too.
+  onAnswered: () => void;
+  onFailedUnseen: (message: string | undefined) => void;
+};
+
+// The work item of the finding, and the calls that
+// create it or look for it. The section is there when it has something to show.
+function WorkItem({ view, isReadingAgain, onAnswered, onFailedUnseen }: WorkItemProps) {
+  const { row, recovery } = view;
+  const { workItem } = row;
+  const needsAction = verdictGroup(row.verdict) === "NEEDS_ACTION";
+  const [isCalling, setIsCalling] = useState(false);
+  // Plan G04, step 5: a second click can come before the button is drawn as disabled.
+  const isCallingNow = useRef(false);
+  // Whether the section is there when an answer comes.
+  const isShownNow = useRef(true);
+  const [failure, setFailure] = useState<string | undefined>(undefined);
+
+  // A layout effect: its cleanup runs when the section is taken away. The one of an effect runs
+  // some time after that, and an answer that came in between would be taken for one that is seen.
+  useLayoutEffect(() => {
+    isShownNow.current = true;
+    return () => {
+      isShownNow.current = false;
+    };
+  }, []);
+
+  // "Check again" sends recoverOnly, and "Create anyway" confirmCreateAnyway alone.
+  function send(mode?: { recoverOnly: true } | { confirmCreateAnyway: true }): void {
+    if (isCallingNow.current) {
+      return;
+    }
+    isCallingNow.current = true;
+    setFailure(undefined);
+    onFailedUnseen(undefined);
+    setIsCalling(true);
+    load<unknown>("createRemediation", { findingId: row.id, ...mode }, (settled) => {
+      isCallingNow.current = false;
+      if (!isShownNow.current) {
+        // The user has left the finding, so the page shows
+        // what was refused.
+        if (settled.status === "failed") {
+          onFailedUnseen(settled.message);
+        }
+        return;
+      }
+      if (settled.status === "failed") {
+        setFailure(settled.message);
+      }
+      // The reading begins before the call is over for the buttons, so that they wait
+      // without a gap.
+      onAnswered();
+      setIsCalling(false);
+    });
+  }
+
+  const isWaiting = isCalling || isReadingAgain;
+  const offersCreate = workItem === "NONE" && needsAction && view.canCreateWorkItem;
+  // More than one issue with the label is an error. The resolver answers
+  // CONFLICT for it as for an open outcome, so it is known by its text, which is the plan's.
+  const isMultipleMatch = recovery !== undefined && failure === `More than one work item has label ${recovery.label}. Delete the duplicates in Jira, then choose Check again.`;
+  const failureOfItsOwn = recovery === undefined || isMultipleMatch ? failure : undefined;
+  const closing = closingText(view);
+
+  if (recovery === undefined && workItem === "NONE" && !offersCreate && failure === undefined) {
+    return null;
+  }
+  return (
+    <>
+      <Heading size="small">Work item</Heading>
+      <Stack space="space.100">
+        {recovery !== undefined && (
+          <OpenOutcome
+            // Its clock starts anew for another time to wait for.
+            key={recovery.retryNotBefore}
+            recovery={recovery}
+            lastAnswer={isMultipleMatch ? undefined : failure}
+            canAct={view.canCreateWorkItem}
+            offersCreateAnyway={needsAction}
+            isWaiting={isWaiting}
+            isCalling={isCalling}
+            onCheckAgain={() => {
+              send({ recoverOnly: true });
+            }}
+            onCreateAnyway={() => {
+              send({ confirmCreateAnyway: true });
+            }}
+          />
+        )}
+        {recovery === undefined && typeof workItem === "object" && (
+          <>
+            <Inline space="space.100" alignBlock="center">
+              <Text>
+                <Link href={`/browse/${workItem.key}`} openNewTab>
+                  {workItem.key}
+                </Link>
+              </Text>
+              <Lozenge>{`Jira: ${workItem.status.statusName}`}</Lozenge>
+            </Inline>
+            {!workItem.forCurrentRevision && <Text>Created for an earlier artifact revision.</Text>}
+            {workItem.status.category === "done" && needsAction && (
+              <SectionMessage appearance="warning" title="Work item is Done, finding still open">
+                <Text>No passing check has been recorded for the current artifact revision. Moving the work item to Done does not resolve this finding.</Text>
+              </SectionMessage>
+            )}
+          </>
+        )}
+        {/* The plan gives the text of a work item whose status Jira does not give. The other states
+            come with a recovery; without one they have their texts of the table. */}
+        {recovery === undefined && typeof workItem === "string" && workItem !== "NONE" && (
+          <Text>{workItem === "UNAVAILABLE" ? "Work item unavailable" : workItemText(workItem)}</Text>
+        )}
+        {closing !== undefined && <Text>{closing}</Text>}
+        {offersCreate && (
+          <Inline space="space.100" alignBlock="center">
+            <Button
+              isDisabled={isWaiting}
+              onClick={() => {
+                send();
+              }}
+            >
+              Create work item
+            </Button>
+            {isCalling && <Spinner />}
+          </Inline>
+        )}
+        {failureOfItsOwn !== undefined && (
+          <SectionMessage appearance="error">
+            <Text>{failureOfItsOwn}</Text>
+          </SectionMessage>
+        )}
+      </Stack>
+    </>
+  );
+}
+
+type OpenOutcomeProps = {
+  recovery: Recovery;
+  // What the resolver answered to the last call for this work item.
+  lastAnswer: string | undefined;
+  canAct: boolean;
+  offersCreateAnyway: boolean;
+  isWaiting: boolean;
+  isCalling: boolean;
+  onCheckAgain: () => void;
+  onCreateAnyway: () => void;
+};
+
+// The recovery of a work item whose outcome is open, for PENDING_CREATE and for UNCERTAIN.
+// Until retryNotBefore its buttons wait, and the time is shown as the local one.
+function OpenOutcome({ recovery, lastAnswer, canAct, offersCreateAnyway, isWaiting, isCalling, onCheckAgain, onCreateAnyway }: OpenOutcomeProps) {
+  const [now, setNow] = useState(() => new Date().toISOString());
+  const [isAsking, setIsAsking] = useState(false);
+  const actions = recoveryActions(recovery, now);
+  const hasTimeCome = actions.length > 0;
+
+  // Coordinator, 13 Dec: the buttons become active by themselves when the time has come. The
+  // clock is read every second, and not once after the time that is left, which a timer of a tab
+  // in the background or of a computer that slept would pass.
+  useEffect(() => {
+    if (!canAct || hasTimeCome) {
+      return undefined;
+    }
+    const ticking = setInterval(() => {
+      setNow(new Date().toISOString());
+    }, 1000);
+    return () => {
+      clearInterval(ticking);
+    };
+  }, [canAct, hasTimeCome]);
+
+  // The message has "Creating…" before the text of the plan; here it is said of a create that is under
+  // way, and not of one whose outcome is uncertain.
+  const waitingText = `${recovery.state === "PENDING_CREATE" ? "Creating… " : ""}You can check again after ${new Date(recovery.retryNotBefore).toLocaleTimeString()}`;
+
+  return (
+    <>
+      <SectionMessage appearance="warning" title="Work item status unknown">
+        <Stack space="space.050">
+          {lastAnswer !== undefined && <Text>{lastAnswer}</Text>}
+          <Text>{recovery.label}</Text>
+          {canAct && !hasTimeCome && <Text>{waitingText}</Text>}
+        </Stack>
+      </SectionMessage>
+      {canAct && (
+        <Inline space="space.100" alignBlock="center">
+          <ButtonGroup>
+            <Button isDisabled={isWaiting || !actions.includes("CHECK_AGAIN")} onClick={onCheckAgain}>
+              Check again
+            </Button>
+            {/* The resolver creates for a finding that needs action and for no other. */}
+            {offersCreateAnyway && (
+              <Button
+                isDisabled={isWaiting || !actions.includes("CREATE_ANYWAY")}
+                onClick={() => {
+                  setIsAsking(true);
+                }}
+              >
+                Create anyway
+              </Button>
+            )}
+          </ButtonGroup>
+          {isCalling && <Spinner />}
+        </Inline>
+      )}
+      <ModalTransition>
+        {isAsking && (
+          <Modal
+            onClose={() => {
+              setIsAsking(false);
+            }}
+          >
+            <ModalHeader>
+              <ModalTitle>Create anyway</ModalTitle>
+            </ModalHeader>
+            <ModalBody>
+              <Text>{`Create a new work item? Do this only if Jira has no work item with label ${recovery.label}.`}</Text>
+            </ModalBody>
+            <ModalFooter>
+              <Button
+                appearance="subtle"
+                onClick={() => {
+                  setIsAsking(false);
+                }}
+              >
+                Cancel
+              </Button>
+              {/* The create that is confirmed is sent from here and from nowhere else.
+                  The modal closes with it, so the answer is shown by the section, or by the page. */}
+              <Button
+                appearance="primary"
+                isDisabled={isWaiting}
+                onClick={() => {
+                  setIsAsking(false);
+                  onCreateAnyway();
+                }}
+              >
+                Create anyway
               </Button>
             </ModalFooter>
           </Modal>

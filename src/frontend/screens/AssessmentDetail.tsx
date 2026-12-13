@@ -70,9 +70,8 @@ export function AssessmentDetail({ assessmentId, onInspect }: Props) {
 function PageOfAssessment({ page, onInspect }: { page: AssessmentPage; onInspect: (findingId: string) => void }) {
   const [filter, setFilter] = useState<Filter>("ALL");
   const shown = page.findings.filter((finding) => filter === "ALL" || verdictGroup(finding.verdict) === filter);
-  // "Done in Jira, not verified: 1". When Jira did not answer, the place of the
-  // number has the text of a work item that is not available.
-  const doneNotVerified = page.jiraDoneNotVerified === "UNAVAILABLE" ? workItemText("UNAVAILABLE") : String(page.jiraDoneNotVerified);
+  // The number, or the text that Jira gave no status.
+  const doneNotVerified = page.jiraDoneNotVerified === "UNAVAILABLE" ? "Jira status unavailable" : `Done in Jira, not verified: ${String(page.jiraDoneNotVerified)}`;
 
   return (
     <Stack space="space.200">
@@ -84,7 +83,7 @@ function PageOfAssessment({ page, onInspect }: { page: AssessmentPage; onInspect
         </Inline>
       ))}
       <Text>{SUMMARY_GROUPS.map((group) => `${GROUP_LABELS[group]} ${String(page.summary[group])}`).join(" · ")}</Text>
-      <Text>Done in Jira, not verified: {doneNotVerified}</Text>
+      <Text>{doneNotVerified}</Text>
       <Heading size="small">Change events</Heading>
       <Stack space="space.050" alignInline="start">
         {CHANGE_CLASSES.map((changeClass) => (
