@@ -6,9 +6,30 @@ modules:
         function: resolver
       render: native
       title: ContextGuard
+  # Plan Task 2, Step 3: the spike of Rovo (D-26). Forge takes at most 30 characters for the name
+  # of an agent, so it is not the name of the plan (decided 14 Dec).
+  rovo:agent:
+    - key: contextguard-assistant
+      name: ContextGuard Assurance Agent
+      prompt: >
+        You test the connection to the ContextGuard app. When the user says
+        ping, call the ping-contextguard action and reply with the message that
+        it returns, word for word, and with nothing else.
+      actions:
+        - ping-contextguard
+  action:
+    - key: ping-contextguard
+      name: Ping ContextGuard
+      function: rovo-ping
+      actionVerb: GET
+      description: >
+        Checks that the ContextGuard app answers. Call it when the user says
+        ping.
   function:
     - key: resolver
       handler: resolvers/index.handler
+    - key: rovo-ping
+      handler: rovo/index.rovoPing
 resources:
   - key: main
     path: src/frontend/index.tsx
