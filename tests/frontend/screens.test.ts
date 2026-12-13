@@ -1226,10 +1226,14 @@ const GATEWAY_TIMEOUT = new JiraError(504, "synthetic gateway timeout");
 
 // The elements of the screen, without the dev panel below it, which has a "Check again" of its
 // own until the UI update.
-function screenElementsOf(page: Page): ForgeDoc[] {
-  const all = elementsOf(page.doc());
+function screenElementsIn(document: ForgeDoc): ForgeDoc[] {
+  const all = elementsOf(document);
   const devPanel = all.findIndex((element) => element.type === "Heading" && ownText(element) === "Dev panel");
   return devPanel === -1 ? all : all.slice(0, devPanel);
+}
+
+function screenElementsOf(page: Page): ForgeDoc[] {
+  return screenElementsIn(page.doc());
 }
 
 function screenButtonsOf(page: Page): string[] {
@@ -1959,6 +1963,375 @@ test("the error of Forge that asks for access is shown as a request that could n
   expect(JSON.stringify(page.doc())).not.toContain("NEEDS_AUTHENTICATION_ERR");
   expect(JSON.stringify(page.doc())).not.toContain("Authentication Required");
   expect(logged).toHaveBeenCalledWith(expect.stringContaining("createRemediation"), needsAccess);
+});
+
+// One rule for every callback of the screen of a finding. The reading
+// of the finding begins before a call is over for its buttons, so no document, not even one that
+// is replaced at once, has a button that waits enabled while the call or the reading is under way.
+
+// What the app gives the host from now on, in its order: every document of this app, and the name
+// of every call. A document is kept as it was when it was given, because the reconciler changes the
+// one that it has sent.
+type Given = { document: ForgeDoc } | { call: string };
+
+function givenFromNowOn(): Given[] {
+  const given: Given[] = [];
+  const answer = host.command;
+  host.command = (name, data) => {
+    if (name === "invoke") {
+      given.push({ call: InvokeSchema.parse(data).functionKey });
+    }
+    if (name === "reconcile") {
+      const { forgeDoc } = z.looseObject({ forgeDoc: z.unknown() }).parse(data);
+      if (!rootsOfEarlierApps.has(forgeDoc)) {
+        given.push({ document: ForgeDocSchema.parse(forgeDoc) });
+      }
+    }
+    return answer(name, data);
+  };
+  return given;
+}
+
+function givenAfter(given: Given[], call: string): Given[] {
+  const sentAt = given.findIndex((entry) => "call" in entry && entry.call === call);
+  if (sentAt === -1) {
+    throw new Error(`no ${call} was sent`);
+  }
+  return given.slice(sentAt + 1);
+}
+
+// Of the buttons with these texts, the ones that this document has as enabled.
+function enabledIn(document: ForgeDoc, buttons: string[]): ForgeDoc[] {
+  return screenElementsIn(document).filter((element) => element.type === "Button" && buttons.includes(ownText(element) ?? "") && element.props.isDisabled !== true);
+}
+
+// The documents that were given after this call was sent, each as the texts of the buttons of
+// these that it has as enabled. A document that has none of them enabled is left out.
+function enabledAfter(given: Given[], call: string, buttons: string[]): string[][] {
+  return givenAfter(given, call).flatMap((entry) => {
+    const enabled = "document" in entry ? enabledIn(entry.document, buttons).map((button) => String(ownText(button))) : [];
+    return enabled.length === 0 ? [] : [enabled];
+  });
+}
+
+async function opensCaseT(page: Page): Promise<void> {
+  await inspects(page, "case-t");
+  await showsVerdict(page, "Revalidation required");
+}
+
+async function opensTheRevalidationModalWithTheFixedArtifact(page: Page): Promise<void> {
+  await confirmsTheConflictOfCaseT(page);
+  press(page, REVALIDATE_OPENER);
+  await shows(page, REVALIDATE_LABEL);
+  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: JSON.stringify(CASE_T.artifactFixed) } });
+}
+
+// The outcome of a create is open, and the time from which its buttons work has come. When the
+// issue of that create is stored, "Check again" finds it.
+async function hasAnOpenOutcomeWhoseTimeHasCome(page: Page, issueOfTheCreate: "stored" | "none"): Promise<void> {
+  await confirmsTheConflictOfCaseT(page);
+  if (issueOfTheCreate === "stored") {
+    page.jira.failNextCreateAfterItStored(GATEWAY_TIMEOUT);
+  } else {
+    page.jira.failNext("createIssue", GATEWAY_TIMEOUT);
+  }
+  pressOnScreen(page, CREATE);
+  await vi.waitFor(() => {
+    expect(warningsOf(page).map((warning) => warning.title)).toEqual([STATUS_UNKNOWN]);
+  });
+  setBothClocks(page, "2026-12-12T03:02:01.000Z");
+  await isEnabledOnScreen(page, CHECK_AGAIN);
+}
+
+// What waits for every reading of the finding.
+const WAITS_FOR_A_READING = [REVALIDATE_OPENER, CREATE, CHECK_AGAIN, CREATE_ANYWAY];
+
+type Trigger = {
+  trigger: string;
+  // Brings the finding of case-t to where the trigger can be pressed.
+  prepare: (page: Page) => Promise<void>;
+  pressIt: (page: Page) => void;
+  call: string;
+  // The buttons that wait for this call.
+  waitsForTheCall: string[];
+};
+
+const TRIGGERS: Trigger[] = [
+  {
+    trigger: "Run check",
+    prepare: opensCaseT,
+    pressIt: (page) => {
+      press(page, "Run check");
+    },
+    call: "runCheck",
+    waitsForTheCall: [REVALIDATE_OPENER],
+  },
+  {
+    trigger: "a revalidation",
+    prepare: opensTheRevalidationModalWithTheFixedArtifact,
+    pressIt: (page) => {
+      press(page, "Revalidate");
+    },
+    call: "runCheck",
+    waitsForTheCall: [REVALIDATE_OPENER, "Revalidate", "Cancel"],
+  },
+  {
+    trigger: "Create work item",
+    prepare: confirmsTheConflictOfCaseT,
+    pressIt: (page) => {
+      pressOnScreen(page, CREATE);
+    },
+    call: "createRemediation",
+    waitsForTheCall: [CREATE],
+  },
+  {
+    trigger: "Check again",
+    prepare: (page) => hasAnOpenOutcomeWhoseTimeHasCome(page, "stored"),
+    pressIt: (page) => {
+      pressOnScreen(page, CHECK_AGAIN);
+    },
+    call: "createRemediation",
+    waitsForTheCall: [CHECK_AGAIN, CREATE_ANYWAY],
+  },
+  {
+    // An answer that is a refusal: the finding is read again after it too.
+    trigger: "a Check again that finds no issue",
+    prepare: (page) => hasAnOpenOutcomeWhoseTimeHasCome(page, "none"),
+    pressIt: (page) => {
+      pressOnScreen(page, CHECK_AGAIN);
+    },
+    call: "createRemediation",
+    waitsForTheCall: [CHECK_AGAIN, CREATE_ANYWAY],
+  },
+  {
+    trigger: "Create anyway",
+    prepare: async (page) => {
+      await hasAnOpenOutcomeWhoseTimeHasCome(page, "none");
+      pressOnScreen(page, CREATE_ANYWAY);
+      await shows(page, CREATE_ANYWAY_QUESTION);
+    },
+    pressIt: (page) => {
+      pressIn(modalOf(page), CREATE_ANYWAY);
+    },
+    call: "createRemediation",
+    waitsForTheCall: [CHECK_AGAIN, CREATE_ANYWAY],
+  },
+];
+
+// Every document from the moment the call is sent until the reading after it is answered. The
+// answer to that reading is held, so all of them are given while the call or the reading is under
+// way.
+test.each(TRIGGERS)("from the call of $trigger to the answer of the reading after it, no document has a button that waits enabled", async ({ prepare, pressIt, call, waitsForTheCall }) => {
+  const page = openApp(ADMIN);
+  await prepare(page);
+  const given = givenFromNowOn();
+  const reading = holdNextAnswer("getFinding");
+
+  pressIt(page);
+  await vi.waitFor(() => {
+    expect(reading.isAnswered()).toBe(true);
+  });
+
+  expect(enabledAfter(given, call, waitsForTheCall)).toEqual([]);
+  expect(enabledAfter(given, "getFinding", WAITS_FOR_A_READING)).toEqual([]);
+  reading.release();
+  await vi.waitFor(() => {
+    expect(buttonOf(page, REVALIDATE_OPENER).props.isDisabled).not.toBe(true);
+  });
+});
+
+// The path that the earlier guards left to the symptom of finding 1. Between the answer to a
+// revalidation and the reading after it, one document had the modal closed and the button that
+// opens it enabled, on the artifact of before. A click on that document that the host hands over
+// while the finding is read again opened the modal on that artifact, and a revalidation without a
+// change then sent it (seen on 3ac3d47). Here every such click that a document offers is made.
+test("a click that a document offers after a revalidation was sent opens no modal while the finding is read again", async () => {
+  const page = openApp(ADMIN);
+  await opensTheRevalidationModalWithTheFixedArtifact(page);
+  const given = givenFromNowOn();
+  const reading = holdNextAnswer("getFinding");
+  setBothClocks(page, "2026-12-12T03:03:00.000Z");
+  press(page, "Revalidate");
+  await vi.waitFor(() => {
+    expect(reading.isAnswered()).toBe(true);
+  });
+
+  // A modal that is open covers the button, so only a document without one offers the click.
+  const offered = givenAfter(given, "runCheck").flatMap((entry) => ("document" in entry && elementsOf(entry.document, "Modal").length === 0 ? enabledIn(entry.document, [REVALIDATE_OPENER]) : []));
+  for (const opener of offered) {
+    propFunctionOf(opener, "onClick")();
+  }
+  expect(textsOf(page.doc(), "ModalTitle")).toEqual([]);
+
+  reading.release();
+  await showsVerdict(page, "Selected check passed");
+  await vi.waitFor(() => {
+    expect(buttonOf(page, REVALIDATE_OPENER).props.isDisabled).not.toBe(true);
+  });
+  press(page, REVALIDATE_OPENER);
+  await shows(page, REVALIDATE_LABEL);
+  const sent = sentFromNowOn();
+  setBothClocks(page, "2026-12-12T03:04:00.000Z");
+  press(page, "Revalidate");
+  await vi.waitFor(() => {
+    expect(sent).toHaveLength(2);
+    expect(buttonOf(page, REVALIDATE_OPENER).props.isDisabled).not.toBe(true);
+  });
+  expect(RevalidationSchema.parse(sent.at(0)).payload.revisionJson).toBe(JSON.stringify(CASE_T.artifactFixed, null, 2));
+  expect(textsOf(page.doc(), "Lozenge")).toEqual(["Selected check passed"]);
+  expect(textsOf(page.doc())).toContain(`MedicationRequest.dosageInstruction on artifact revision ${FIXED_12}`);
+});
+
+// The same rule for the answer to a reading: the view is set before the buttons are let go, so the
+// button that opens the modal is enabled again on the artifact that was read, and on no other.
+test("when the reading after a revalidation is answered, the button that opens the modal is enabled on the new artifact only", async () => {
+  const page = openApp(ADMIN);
+  await opensTheRevalidationModalWithTheFixedArtifact(page);
+  const reading = holdNextAnswer("getFinding");
+  press(page, "Revalidate");
+  await vi.waitFor(() => {
+    expect(reading.isAnswered()).toBe(true);
+  });
+  const given = givenFromNowOn();
+
+  reading.release();
+  await vi.waitFor(() => {
+    expect(buttonOf(page, REVALIDATE_OPENER).props.isDisabled).not.toBe(true);
+  });
+
+  const claimsWhereEnabled = given.flatMap((entry) =>
+    "document" in entry && enabledIn(entry.document, [REVALIDATE_OPENER]).length > 0 ? textsOf(entry.document).filter((text) => text.includes(" on artifact revision ")) : [],
+  );
+  expect([...new Set(claimsWhereEnabled)]).toEqual([`MedicationRequest.dosageInstruction on artifact revision ${FIXED_12}`]);
+});
+
+// Its buttons wait from when it is sent until the finding was
+// read again. Two clicks that both reach the handler before the button is drawn as disabled (plan
+// G04, step 5, for "Create work item") sent two checks, and the answer to the first let the buttons
+// go while the second was under way.
+test("two clicks on Run check before the screen is drawn again send one check", async () => {
+  const page = openApp(ADMIN);
+  await opensCaseT(page);
+  const click = propFunctionOf(buttonOf(page, "Run check"), "onClick");
+  const sent = sentFromNowOn();
+
+  click();
+  click();
+
+  await showsVerdict(page, "Confirmed conflict");
+  await vi.waitFor(() => {
+    expect(buttonOf(page, REVALIDATE_OPENER).props.isDisabled).not.toBe(true);
+  });
+  await callsOfThisTurnAreSent();
+  expect(handlersOf(sent)).toEqual(["runCheck", "getFinding"]);
+  expect(errorsOf(page)).toEqual([]);
+  // The import and one check.
+  expect(textRowsOf(tableWithHead(page, "When"))).toHaveLength(2);
+});
+
+test("two clicks on Revalidate before the modal is drawn again send one check", async () => {
+  const page = openApp(ADMIN);
+  await opensTheRevalidationModalWithTheFixedArtifact(page);
+  const click = propFunctionOf(buttonOf(page, "Revalidate"), "onClick");
+  const sent = sentFromNowOn();
+
+  click();
+  click();
+
+  await showsVerdict(page, "Selected check passed");
+  await vi.waitFor(() => {
+    expect(buttonOf(page, REVALIDATE_OPENER).props.isDisabled).not.toBe(true);
+  });
+  await callsOfThisTurnAreSent();
+  expect(handlersOf(sent)).toEqual(["runCheck", "getFinding"]);
+  expect(errorsOf(page)).toEqual([]);
+  expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+});
+
+// Another path to the symptom of finding 1, which no document shows: a click on the button that
+// opens the revalidation modal that reaches its handler late, as the second click of finding 3
+// does. It was made on a document that had the button enabled, before the revalidation.
+// Handed over while the finding is read again, it opens no modal, because the
+// document of now has the button as disabled.
+test("a click on the button that opens the revalidation modal that arrives while the finding is read again opens no modal", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  const lateClick = propFunctionOf(buttonOf(page, REVALIDATE_OPENER), "onClick");
+  press(page, REVALIDATE_OPENER);
+  await shows(page, REVALIDATE_LABEL);
+  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: JSON.stringify(CASE_T.artifactFixed) } });
+  const reading = holdNextAnswer("getFinding");
+  press(page, "Revalidate");
+  await vi.waitFor(() => {
+    expect(reading.isAnswered()).toBe(true);
+  });
+  expect(buttonOf(page, REVALIDATE_OPENER).props.isDisabled).toBe(true);
+
+  lateClick();
+
+  expect(textsOf(page.doc(), "ModalTitle")).toEqual([]);
+  reading.release();
+  await showsVerdict(page, "Selected check passed");
+  expect(textsOf(page.doc(), "ModalTitle")).toEqual([]);
+});
+
+// The same click handed over after the finding was read again. When the modal opens,
+// what it would send without a change is what its field shows, which is the artifact of now. The
+// render that drew the button of that click had the artifact of before.
+test("a click on the button that opens the revalidation modal that arrives after the finding was read again starts from the artifact of now", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  const lateClick = propFunctionOf(buttonOf(page, REVALIDATE_OPENER), "onClick");
+  press(page, REVALIDATE_OPENER);
+  await shows(page, REVALIDATE_LABEL);
+  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: JSON.stringify(CASE_T.artifactFixed) } });
+  setBothClocks(page, "2026-12-12T03:03:00.000Z");
+  press(page, "Revalidate");
+  await showsVerdict(page, "Selected check passed");
+  await vi.waitFor(() => {
+    expect(buttonOf(page, REVALIDATE_OPENER).props.isDisabled).not.toBe(true);
+  });
+
+  lateClick();
+  await shows(page, REVALIDATE_LABEL);
+  expect(textAreaOf(page).props.defaultValue).toBe(JSON.stringify(CASE_T.artifactFixed, null, 2));
+  const sent = sentFromNowOn();
+  setBothClocks(page, "2026-12-12T03:04:00.000Z");
+  press(page, "Revalidate");
+  await vi.waitFor(() => {
+    expect(sent).toHaveLength(2);
+    expect(buttonOf(page, REVALIDATE_OPENER).props.isDisabled).not.toBe(true);
+  });
+
+  const revisionSent: unknown = JSON.parse(RevalidationSchema.parse(sent.at(0)).payload.revisionJson);
+  expect(hashJson(revisionSent).slice(0, 12)).toBe(FIXED_12);
+  expect(textsOf(page.doc(), "Lozenge")).toEqual(["Selected check passed"]);
+  expect(textsOf(page.doc())).toContain(`MedicationRequest.dosageInstruction on artifact revision ${FIXED_12}`);
+});
+
+// What the modal sends is given its start when the modal is opened, and only then.
+// The same click handed over while the modal is open, after the field was changed, started it
+// again from the stored artifact, and the text of the field was not what was sent.
+test("a click on the button that opens the revalidation modal that arrives while the modal is open leaves the text of its field to be sent", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  const lateClick = propFunctionOf(buttonOf(page, REVALIDATE_OPENER), "onClick");
+  press(page, REVALIDATE_OPENER);
+  await shows(page, REVALIDATE_LABEL);
+  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: JSON.stringify(CASE_T.artifactFixed) } });
+
+  lateClick();
+
+  const sent = sentFromNowOn();
+  setBothClocks(page, "2026-12-12T03:03:00.000Z");
+  press(page, "Revalidate");
+  await vi.waitFor(() => {
+    expect(sent).toHaveLength(2);
+    expect(buttonOf(page, REVALIDATE_OPENER).props.isDisabled).not.toBe(true);
+  });
+  const revisionSent: unknown = JSON.parse(RevalidationSchema.parse(sent.at(0)).payload.revisionJson);
+  expect(hashJson(revisionSent).slice(0, 12)).toBe(FIXED_12);
+  expect(textsOf(page.doc(), "Lozenge")).toEqual(["Selected check passed"]);
 });
 
 const RESET_QUESTION = "Starts a fresh dataset; previous demo records are no longer shown. Jira work items are not deleted.";

@@ -135,18 +135,30 @@ type PageProps = {
 function PageOfFinding({ view, isReadingAgain, isReadingAgainNow, onChecked, onFailedUnseen }: PageProps) {
   const { row, live, spec } = view;
   const [isChecking, setIsChecking] = useState(false);
+  // A second click can come before the button is drawn as disabled, as for a work item (plan G04,
+  // step 5). It would send a second check, and the answer to the first would let the buttons go
+  // while the second is under way.
+  const isCheckingNow = useRef(false);
   const [failure, setFailure] = useState<string | undefined>(undefined);
 
   function runCheck(): void {
+    if (isCheckingNow.current) {
+      return;
+    }
+    isCheckingNow.current = true;
     setFailure(undefined);
     setIsChecking(true);
     load<unknown>("runCheck", { findingId: row.id }, (settled) => {
-      setIsChecking(false);
       if (settled.status === "loaded") {
         onChecked();
       } else {
         setFailure(settled.message);
       }
+      // The check is over for its buttons when the reading after it has begun. Every
+      // update is a document of its own, and the one between the two had the button that opens the
+      // modal enabled.
+      isCheckingNow.current = false;
+      setIsChecking(false);
     });
   }
 
@@ -206,6 +218,7 @@ function PageOfFinding({ view, isReadingAgain, isReadingAgainNow, onChecked, onF
               findingId={row.id}
               artifact={view.artifact.resource}
               isDisabled={isChecking || isReadingAgain}
+              isReadingAgainNow={isReadingAgainNow}
               onChecked={onChecked}
               onSent={() => {
                 setFailure(undefined);
@@ -262,6 +275,9 @@ type RevalidateProps = {
   findingId: string;
   artifact: unknown;
   isDisabled: boolean;
+  // Whether the finding is being read again at this moment, which the render that drew the button
+  // does not say.
+  isReadingAgainNow: { readonly current: boolean };
   onChecked: () => void;
   onSent: () => void;
   onFailedUnseen: (message: string | undefined) => void;
@@ -269,14 +285,22 @@ type RevalidateProps = {
 
 // The button "Update artifact and revalidate" and its modal, whose field starts with
 // the artifact as it is stored.
-function Revalidate({ findingId, artifact, isDisabled, onChecked, onSent, onFailedUnseen }: RevalidateProps) {
+function Revalidate({ findingId, artifact, isDisabled, isReadingAgainNow, onChecked, onSent, onFailedUnseen }: RevalidateProps) {
   const [isOpen, setIsOpen] = useState(false);
   // Whether the modal is open when an answer comes, which the state of the render that sent the
   // revision does not say.
   const isOpenNow = useRef(false);
   const [isRevalidating, setIsRevalidating] = useState(false);
+  // A second click before the button is drawn as disabled, as for "Run check".
+  const isRevalidatingNow = useRef(false);
   const [failure, setFailure] = useState<string | undefined>(undefined);
   const stored = JSON.stringify(artifact, null, 2);
+  // The artifact of the newest render, which is what the field of the modal starts with. A click
+  // on the button can reach its handler after the render that drew that button was replaced.
+  const storedNow = useRef(stored);
+  useLayoutEffect(() => {
+    storedNow.current = stored;
+  }, [stored]);
   // The text is read when Revalidate is pressed and is not given back to the field as its value,
   // as in the modal of an import.
   const revisionJson = useRef(stored);
@@ -287,25 +311,33 @@ function Revalidate({ findingId, artifact, isDisabled, onChecked, onSent, onFail
   }
 
   function revalidate(): void {
+    if (isRevalidatingNow.current) {
+      return;
+    }
     // A revision above the limit is not sent.
     if (isTooLargeToRevalidate(findingId, revisionJson.current)) {
       setFailure("Too large. The limit is 100 KB.");
       return;
     }
+    isRevalidatingNow.current = true;
     setFailure(undefined);
     onSent();
     onFailedUnseen(undefined);
     setIsRevalidating(true);
     load<unknown>("runCheck", { findingId, revisionJson: revisionJson.current }, (settled) => {
-      setIsRevalidating(false);
       if (settled.status === "loaded") {
-        show(false);
+        // The reading begins, then the modal closes, and the check is over for the
+        // buttons last. In the other order a document had the modal closed and its button enabled
+        // on the artifact of before, and a click on it opened the modal on that artifact.
         onChecked();
+        show(false);
       } else if (isOpenNow.current) {
         setFailure(settled.message);
       } else {
         onFailedUnseen(settled.message);
       }
+      isRevalidatingNow.current = false;
+      setIsRevalidating(false);
     });
   }
 
@@ -314,7 +346,15 @@ function Revalidate({ findingId, artifact, isDisabled, onChecked, onSent, onFail
       <Button
         isDisabled={isDisabled || isRevalidating}
         onClick={() => {
-          revisionJson.current = stored;
+          // Late clicks follow the same rule as for a work item.
+          // While the modal is open its text has had its start, and while the finding is read
+          // again the document has this button as disabled: such a click does nothing. At any
+          // other time the modal starts from the artifact that its field shows, and not from the
+          // one of the render that drew the button of the click.
+          if (isOpenNow.current || isReadingAgainNow.current) {
+            return;
+          }
+          revisionJson.current = storedNow.current;
           setFailure(undefined);
           show(true);
         }}
