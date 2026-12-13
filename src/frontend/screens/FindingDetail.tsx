@@ -22,7 +22,7 @@ import {
   TextArea,
   User,
 } from "@forge/react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { EvidenceRecord, HistoryEntry } from "../../app/types";
 import { VERDICT_LABELS, describeConstraint, describeProven } from "../../engine/explain";
@@ -68,25 +68,36 @@ type Props = {
 // as loading each time.
 export function FindingDetail({ findingId, onFailedUnseen }: Props) {
   const [view, setView] = useState<Loaded<FindingView>>({ status: "loading" });
-  // Counts the checks and the calls for a work item of this screen, so that the finding is read
-  // again after each. What is shown stays until the new answer is there.
-  const [checks, setChecks] = useState(0);
-  // Until that answer is there, the screen has the artifact of before the check, and the
-  // modal of a revalidation would start from it. The buttons of the work item wait in the same way.
+  // The finding is read again after every check and every call for a work item, and
+  // what is shown stays until that answer is there. Until then the screen has the artifact of
+  // before, and the modal of a revalidation would start from it. The buttons of the work item wait
+  // in the same way.
   const [isReadingAgain, setIsReadingAgain] = useState(false);
+  // The same as it is at this moment, for a click that reaches its handler after the
+  // document has changed.
+  const isReadingAgainNow = useRef(false);
+  // The number of the reading that began last. It is
+  // counted up in the turn in which a reading begins, and only the answer to that reading is taken.
+  // The cleanup of an effect runs too late to tell the answers apart: the one to an earlier reading
+  // came right after a check, was taken, and let the buttons go on the artifact of before.
+  const latestReading = useRef(0);
+
+  const readFinding = useCallback((): void => {
+    latestReading.current += 1;
+    const reading = latestReading.current;
+    load<FindingView>("getFinding", { findingId }, (settled) => {
+      if (reading !== latestReading.current) {
+        return;
+      }
+      isReadingAgainNow.current = false;
+      setView(settled);
+      setIsReadingAgain(false);
+    });
+  }, [findingId]);
 
   useEffect(() => {
-    let isCurrent = true;
-    load<FindingView>("getFinding", { findingId }, (settled) => {
-      if (isCurrent) {
-        setView(settled);
-        setIsReadingAgain(false);
-      }
-    });
-    return () => {
-      isCurrent = false;
-    };
-  }, [findingId, checks]);
+    readFinding();
+  }, [readFinding]);
 
   if (view.status === "loading") {
     return <Spinner />;
@@ -102,18 +113,26 @@ export function FindingDetail({ findingId, onFailedUnseen }: Props) {
     <PageOfFinding
       view={view.data}
       isReadingAgain={isReadingAgain}
+      isReadingAgainNow={isReadingAgainNow}
       onChecked={() => {
+        isReadingAgainNow.current = true;
         setIsReadingAgain(true);
-        setChecks((count) => count + 1);
+        readFinding();
       }}
       onFailedUnseen={onFailedUnseen}
     />
   );
 }
 
-type PageProps = { view: FindingView; isReadingAgain: boolean; onChecked: () => void; onFailedUnseen: (message: string | undefined) => void };
+type PageProps = {
+  view: FindingView;
+  isReadingAgain: boolean;
+  isReadingAgainNow: { readonly current: boolean };
+  onChecked: () => void;
+  onFailedUnseen: (message: string | undefined) => void;
+};
 
-function PageOfFinding({ view, isReadingAgain, onChecked, onFailedUnseen }: PageProps) {
+function PageOfFinding({ view, isReadingAgain, isReadingAgainNow, onChecked, onFailedUnseen }: PageProps) {
   const { row, live, spec } = view;
   const [isChecking, setIsChecking] = useState(false);
   const [failure, setFailure] = useState<string | undefined>(undefined);
@@ -202,7 +221,7 @@ function PageOfFinding({ view, isReadingAgain, onChecked, onFailedUnseen }: Page
           <Text>{failure}</Text>
         </SectionMessage>
       )}
-      <WorkItem view={view} isReadingAgain={isReadingAgain} onAnswered={onChecked} onFailedUnseen={onFailedUnseen} />
+      <WorkItem view={view} isReadingAgain={isReadingAgain} isReadingAgainNow={isReadingAgainNow} onAnswered={onChecked} onFailedUnseen={onFailedUnseen} />
       <Heading size="small">History</Heading>
       <DynamicTable head={HISTORY_HEAD} rows={view.history.map(historyRowOf)} />
     </Stack>
@@ -376,6 +395,9 @@ function closingText(view: FindingView): string | undefined {
 type WorkItemProps = {
   view: FindingView;
   isReadingAgain: boolean;
+  // Whether the finding is being read again at this moment, which the render that
+  // drew a button does not say.
+  isReadingAgainNow: { readonly current: boolean };
   // The finding is read again after every answer. A call that was refused may have written too.
   onAnswered: () => void;
   onFailedUnseen: (message: string | undefined) => void;
@@ -383,7 +405,7 @@ type WorkItemProps = {
 
 // The work item of the finding, and the calls that
 // create it or look for it. The section is there when it has something to show.
-function WorkItem({ view, isReadingAgain, onAnswered, onFailedUnseen }: WorkItemProps) {
+function WorkItem({ view, isReadingAgain, isReadingAgainNow, onAnswered, onFailedUnseen }: WorkItemProps) {
   const { row, recovery } = view;
   const { workItem } = row;
   const needsAction = verdictGroup(row.verdict) === "NEEDS_ACTION";
@@ -405,7 +427,11 @@ function WorkItem({ view, isReadingAgain, onAnswered, onFailedUnseen }: WorkItem
 
   // "Check again" sends recoverOnly, and "Create anyway" confirmCreateAnyway alone.
   function send(mode?: { recoverOnly: true } | { confirmCreateAnyway: true }): void {
-    if (isCallingNow.current) {
+    // A click can reach this after the document has
+    // changed. It is refused for as long as the buttons wait: during a call, and
+    // until the finding was read again. The answer to a call begins that reading in its own turn,
+    // so no click comes between the two.
+    if (isCallingNow.current || isReadingAgainNow.current) {
       return;
     }
     isCallingNow.current = true;
@@ -604,10 +630,13 @@ function OpenOutcome({ recovery, lastAnswer, canAct, offersCreateAnyway, isWaiti
                 Cancel
               </Button>
               {/* The create that is confirmed is sent from here and from nowhere else.
-                  The modal closes with it, so the answer is shown by the section, or by the page. */}
+                  The modal closes with it, so the answer is shown by the section, or by the page.
+                  The question stays open when the
+                  finding is read again, and nothing is confirmed for a finding that no longer needs
+                  action or a user who can no longer create issues. */}
               <Button
                 appearance="primary"
-                isDisabled={isWaiting}
+                isDisabled={isWaiting || !canAct || !offersCreateAnyway}
                 onClick={() => {
                   setIsAsking(false);
                   onCreateAnyway();

@@ -1,3 +1,4 @@
+import { NeedsAuthenticationError } from "@forge/api";
 import ForgeReconciler from "@forge/react";
 import { createElement } from "react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -24,9 +25,6 @@ import { kvWithSetHook } from "../helpers/observed-kv";
 // the fake Jira. @forge/bridge looks for the bridge when it is loaded, so the bridge is there
 // before any import runs.
 const host = vi.hoisted(() => {
-  // The time of a recovery is shown as the local time. The zone of the tests is one that is
-  // not UTC, so that a time in UTC does not pass for it.
-  process.env.TZ = "Asia/Jakarta";
   const answering: { command: (name: string, data: unknown) => unknown } = { command: () => undefined };
   Object.assign(globalThis, { self: globalThis, __bridge: { callBridge: (name: string, data: unknown) => answering.command(name, data) } });
   return answering;
@@ -58,14 +56,25 @@ type Page = {
 const rootsOfEarlierApps = new Set<unknown>();
 let rootOfThisApp: unknown = undefined;
 
-// A test may set the clock of the screen.
+// A test may set the clock of the screen, and may listen to the console.
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
+// What invoke awaits when the host rejects a call. It is a thenable and no promise of its own
+// making, because what the host rejects with need not be an Error.
+function rejectingWith(reason: unknown): { then: (resolved: unknown, rejected: (reason: unknown) => void) => void } {
+  return {
+    then: (_resolved, rejected) => {
+      rejected(reason);
+    },
+  };
+}
+
 // One user who opens the app in project 10000. invoke is what the resolver would answer, or the
-// rejection that is given.
-function openApp(permissions: Permission[], rejection?: Error): Page {
+// rejection with the reason that is given.
+function openApp(permissions: Permission[], rejection?: { reason: unknown }): Page {
   rootsOfEarlierApps.add(rootOfThisApp);
   let failsNext: (key: string) => boolean = () => false;
   const kv = kvWithSetHook(fakeKv(), (key) => {
@@ -102,7 +111,7 @@ function openApp(permissions: Permission[], rejection?: Error): Page {
     const { functionKey, payload } = InvokeSchema.parse(data);
     invoked.push(functionKey);
     if (rejection !== undefined) {
-      return Promise.reject(rejection);
+      return rejectingWith(rejection.reason);
     }
     const handler = Object.entries(HANDLERS).find(([handlerName]) => handlerName === functionKey)?.[1];
     if (handler === undefined) {
@@ -384,13 +393,27 @@ test("what the resolver refuses is shown as an error", async () => {
   expect(messages.map((message) => everyText(message))).toEqual(["You need the ADMINISTER_PROJECTS permission in this project."]);
 });
 
-// A resolver that throws makes invoke reject. The page then shows what the runtime says,
-// and no screen of the app.
-test("a call that the host rejects is shown with the message of the runtime", async () => {
-  const page = openApp(ADMIN, new Error("synthetic rejection of the host"));
+const COULD_NOT_COMPLETE = "ContextGuard could not complete this request. Try again.";
 
-  await shows(page, "Error: synthetic rejection of the host");
+// A resolver that throws makes invoke reject, and the runtime can reject a call too.
+// What invoke rejects with is no text for a user. The page shows the
+// text for a request that could not be completed, and no screen of the app; the reason is
+// given to the console of the browser, with the name of the call.
+test.each([
+  { kind: "an error", reason: new Error("synthetic-rejection-marker") },
+  { kind: "an object that is no error", reason: { marker: "synthetic-rejection-marker" } },
+])("a call that the host rejects with $kind is shown as a request that could not be completed, and its reason goes to the console", async ({ reason }) => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const page = openApp(ADMIN, { reason });
+
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toHaveLength(1);
+  });
+  expect(errorsOf(page)).toEqual([COULD_NOT_COMPLETE]);
   expect(textsOf(page.doc(), "Heading")).toEqual(["Dev panel"]);
+  expect(JSON.stringify(page.doc())).not.toContain("synthetic-rejection-marker");
+  expect(JSON.stringify(page.doc())).not.toContain("[object Object]");
+  expect(logged).toHaveBeenCalledWith(expect.stringContaining("listAssessments"), reason);
 });
 
 const SYNTHETIC_SPEC_PAIR = { synthetic: true, source: { structureDefinition: syntheticV1, sourceUrl: "synthetic" }, target: { structureDefinition: syntheticV2, sourceUrl: "synthetic" } };
@@ -533,6 +556,45 @@ function holdNext(functionKey: string): { release: () => void; hasItsCall: () =>
     });
   };
   return held;
+}
+
+// Lets the handler answer the next call at once, and keeps that answer from the app until release
+// is called: the store has what the call wrote, and only the way back of the answer is slow (the
+// schedules of the review). isAnswered says whether the handler has answered.
+function holdNextAnswer(functionKey: string): { release: () => void; isAnswered: () => boolean } {
+  const answer = host.command;
+  let isAnswered = false;
+  const held = {
+    release: (): void => {
+      throw new Error(`no answer to ${functionKey} is held`);
+    },
+    isAnswered: (): boolean => isAnswered,
+  };
+  host.command = (name, data) => {
+    if (name !== "invoke" || InvokeSchema.parse(data).functionKey !== functionKey) {
+      return answer(name, data);
+    }
+    // The next one only, as for holdNext.
+    host.command = answer;
+    const answered = Promise.resolve(answer(name, data)).then((value: unknown) => {
+      isAnswered = true;
+      return value;
+    });
+    return new Promise((resolve) => {
+      held.release = () => {
+        resolve(answered);
+      };
+    });
+  };
+  return held;
+}
+
+// Lets what the app began in this turn reach the host: a call is sent some promises after the
+// click that asks for it.
+async function callsOfThisTurnAreSent(): Promise<void> {
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
 }
 
 // An import that is under way cannot be called back, so Cancel waits for its answer as Import
@@ -1156,7 +1218,7 @@ const STATUS_UNKNOWN = "Work item status unknown";
 const LABEL = "cg-000000000000";
 const CREATE_ANYWAY_QUESTION = `Create a new work item? Do this only if Jira has no work item with label ${LABEL}.`;
 // The answer of the resolver has the time as it is stored, and the screen has it as the local
-// time: 03:02 UTC is 10:02 in the zone of these tests.
+// time: 03:02 UTC is 10:02 in the zone of the tests, which vitest.config.mts sets.
 const COULD_NOT_CONFIRM = "We could not confirm whether a work item was created. Check again after 2026-12-12T03:02:00.000Z.";
 const LOCAL_0302 = new Date("2026-12-12T03:02:00.000Z").toLocaleTimeString(undefined, { timeZone: "Asia/Jakarta" });
 const CREATED_NOT_SAVED = `A work item with label ${LABEL} was created, but ContextGuard could not save the link yet. Choose Check again after 2026-12-12T03:02:00.000Z.`;
@@ -1643,6 +1705,260 @@ test("a call for a work item that fails after the finding was left shows what th
   await vi.waitFor(() => {
     expect(errorsOf(page)).toEqual([]);
   });
+});
+
+
+
+// The schedule of finding 1, from the call for a work item on. Every handler answers at once, and
+// only the way back of its answer is slow. A revalidation is sent from a modal that was opened
+// while the call for the work item was under way. The answer to the reading after that call, which
+// has the artifact of before, arrives right after the answer to the revalidation. What is given
+// back is the reading after the revalidation, whose answer is still held.
+async function anEarlierReadingIsAnsweredAfterARevalidation(page: Page, workItemButton: string): Promise<{ release: () => void }> {
+  const calling = holdNextAnswer("createRemediation");
+  pressOnScreen(page, workItemButton);
+  await vi.waitFor(() => {
+    expect(calling.isAnswered()).toBe(true);
+  });
+  press(page, REVALIDATE_OPENER);
+  await shows(page, REVALIDATE_LABEL);
+  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: JSON.stringify(CASE_T.artifactFixed) } });
+
+  const firstReading = holdNextAnswer("getFinding");
+  calling.release();
+  await vi.waitFor(() => {
+    expect(firstReading.isAnswered()).toBe(true);
+  });
+
+  const revalidating = holdNextAnswer("runCheck");
+  setBothClocks(page, "2026-12-12T03:03:00.000Z");
+  press(page, "Revalidate");
+  await vi.waitFor(() => {
+    expect(revalidating.isAnswered()).toBe(true);
+  });
+
+  const secondReading = holdNextAnswer("getFinding");
+  revalidating.release();
+  firstReading.release();
+  await vi.waitFor(() => {
+    expect(secondReading.isAnswered()).toBe(true);
+  });
+  return secondReading;
+}
+
+// What both tests of finding 1 expect after that schedule.
+async function theNewestReadingAloneLetsTheModalOpen(page: Page, newestReading: { release: () => void }): Promise<void> {
+  // The button waits for the reading after the revalidation, whatever was answered meanwhile.
+  expect(buttonOf(page, REVALIDATE_OPENER).props.isDisabled).toBe(true);
+  // The answer to the earlier reading is dropped: the screen has taken no work item from it.
+  expect(textsOf(page.doc(), "Lozenge")).toEqual(["Confirmed conflict"]);
+
+  newestReading.release();
+  await showsLozenges(page, ["Selected check passed", "Jira: To Do"]);
+  await vi.waitFor(() => {
+    expect(buttonOf(page, REVALIDATE_OPENER).props.isDisabled).not.toBe(true);
+  });
+  press(page, REVALIDATE_OPENER);
+  await shows(page, REVALIDATE_LABEL);
+  const sent = sentFromNowOn();
+  setBothClocks(page, "2026-12-12T03:04:00.000Z");
+  press(page, "Revalidate");
+  await vi.waitFor(() => {
+    expect(sent).toHaveLength(2);
+    expect(buttonOf(page, REVALIDATE_OPENER).props.isDisabled).not.toBe(true);
+  });
+
+  // Without a change, the second revalidation sends the artifact of the first, and the verdict stays.
+  expect(RevalidationSchema.parse(sent.at(0)).payload.revisionJson).toBe(JSON.stringify(CASE_T.artifactFixed, null, 2));
+  expect(textsOf(page.doc(), "Lozenge")).toEqual(["Selected check passed", "Jira: To Do"]);
+  expect(textsOf(page.doc())).toContain(`MedicationRequest.dosageInstruction on artifact revision ${FIXED_12}`);
+}
+
+// Every reading of the finding has a number, and only
+// the answer to the reading that began last is taken. The cleanup of an effect came too late to
+// tell the answers apart: the one to an earlier reading let the button go while the screen had the
+// artifact of before, and a second revalidation without a change took the claim back to it.
+test("an answer to an earlier reading that arrives after a revalidation does not let the revalidation modal open, after Create work item", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+
+  const newestReading = await anEarlierReadingIsAnsweredAfterARevalidation(page, CREATE);
+
+  await theNewestReadingAloneLetsTheModalOpen(page, newestReading);
+});
+
+// The same schedule with "Check again" as the call for the work item, which links the issue that
+// the first create stored.
+test("an answer to an earlier reading that arrives after a revalidation does not let the revalidation modal open, after Check again", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  page.jira.failNextCreateAfterItStored(GATEWAY_TIMEOUT);
+  pressOnScreen(page, CREATE);
+  await vi.waitFor(() => {
+    expect(warningsOf(page).map((warning) => warning.title)).toEqual([STATUS_UNKNOWN]);
+  });
+  setBothClocks(page, "2026-12-12T03:02:01.000Z");
+  await isEnabledOnScreen(page, CHECK_AGAIN);
+
+  const newestReading = await anEarlierReadingIsAnsweredAfterARevalidation(page, CHECK_AGAIN);
+
+  await theNewestReadingAloneLetsTheModalOpen(page, newestReading);
+});
+
+// The schedule of finding 3: a second click was made on the button while it was enabled, and the
+// host hands it over when the first call is answered and the reading after it is on its way. What
+// is given back: the calls that the app sent from the first click on, and that reading, whose
+// answer is held.
+async function aSecondClickArrivesWhileTheFindingIsReadAgain(page: Page): Promise<{ sent: unknown[]; reading: { release: () => void } }> {
+  const click = propFunctionOf(screenButtonOf(page, CREATE), "onClick");
+  const sent = sentFromNowOn();
+  const reading = holdNextAnswer("getFinding");
+  click();
+  await vi.waitFor(() => {
+    expect(reading.isAnswered()).toBe(true);
+  });
+  // The document of now has the button as disabled; the click is of the document before.
+  expect(screenButtonOf(page, CREATE).props.isDisabled).toBe(true);
+  click();
+  await callsOfThisTurnAreSent();
+  return { sent, reading };
+}
+
+// A click is refused for as long as the button
+// waits, which is until the finding was read again, and not only until its call was answered.
+test("a second click on Create work item that arrives while the finding is read again sends no second call", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+
+  const { sent, reading } = await aSecondClickArrivesWhileTheFindingIsReadAgain(page);
+
+  expect(handlersOf(sent)).toEqual(["createRemediation", "getFinding"]);
+  reading.release();
+  await showsLozenges(page, ["Confirmed conflict", "Jira: To Do"]);
+  expect(handlersOf(sent)).toEqual(["createRemediation", "getFinding"]);
+  expect(page.jira.created.map((issue) => issue.key)).toEqual(["MHI-1"]);
+  expect(errorsOf(page)).toEqual([]);
+});
+
+// The same when Jira refused the first create for good (400): the work item is gone again, and
+// the click that arrives late would ask Jira a second time.
+test("a second click on Create work item that arrives while the finding is read again asks Jira for nothing, when the first create was refused", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  page.jira.failNext("createIssue", new JiraError(400, "synthetic rejection"));
+
+  const { sent, reading } = await aSecondClickArrivesWhileTheFindingIsReadAgain(page);
+
+  expect(handlersOf(sent)).toEqual(["createRemediation", "getFinding"]);
+  expect(page.jira.calls.filter((call) => call.startsWith("createIssue "))).toHaveLength(1);
+  reading.release();
+  // The first click was refused, so the button is there again, for a click of the user.
+  await isEnabledOnScreen(page, CREATE);
+  expect(errorsOf(page)).toEqual([COULD_NOT_COMPLETE]);
+  expect(handlersOf(sent)).toEqual(["createRemediation", "getFinding"]);
+  expect(page.jira.created).toEqual([]);
+});
+
+// The schedule of finding 2: the outcome of a create is open and its time has come. A revalidation
+// with this revision is sent and its modal closed with Esc, and the question of "Create anyway" is
+// opened while that check is under way. What is given back is the check, held before its handler.
+async function asksToCreateAnywayWhileARevalidationIsUnderWay(page: Page, revision: unknown): Promise<{ release: () => void }> {
+  await confirmsTheConflictOfCaseT(page);
+  page.jira.failNext("createIssue", GATEWAY_TIMEOUT);
+  pressOnScreen(page, CREATE);
+  await vi.waitFor(() => {
+    expect(warningsOf(page).map((warning) => warning.title)).toEqual([STATUS_UNKNOWN]);
+  });
+  setBothClocks(page, "2026-12-12T03:02:01.000Z");
+  await isEnabledOnScreen(page, CREATE_ANYWAY);
+
+  press(page, REVALIDATE_OPENER);
+  await shows(page, REVALIDATE_LABEL);
+  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: JSON.stringify(revision) } });
+  const revalidating = holdNext("runCheck");
+  press(page, "Revalidate");
+  await vi.waitFor(() => {
+    expect(buttonOf(page, "Revalidate").props.isDisabled).toBe(true);
+  });
+  propFunctionOf(modalOf(page), "onClose")();
+  await vi.waitFor(() => {
+    expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+  });
+
+  pressOnScreen(page, CREATE_ANYWAY);
+  await shows(page, CREATE_ANYWAY_QUESTION);
+  return revalidating;
+}
+
+function confirmationOfCreateAnyway(page: Page): ForgeDoc {
+  const confirmation = elementsOf(modalOf(page), "Button").find((button) => ownText(button) === CREATE_ANYWAY);
+  if (confirmation === undefined) {
+    throw new Error("the modal has no button that confirms");
+  }
+  return confirmation;
+}
+
+// The question of "Create anyway" was asked of one
+// view of the finding, and stays open when another is read. Its button that confirms is disabled
+// when the finding of now no longer needs action: the check passed on the fixed artifact.
+test("the confirmation of Create anyway is disabled when the finding that was read again no longer needs action", async () => {
+  const page = openApp(ADMIN);
+  const revalidating = await asksToCreateAnywayWhileARevalidationIsUnderWay(page, CASE_T.artifactFixed);
+
+  revalidating.release();
+  await showsVerdict(page, "Selected check passed");
+  // The finding is read again: "Check again" waits no longer.
+  await isEnabledOnScreen(page, CHECK_AGAIN);
+
+  expect(confirmationOfCreateAnyway(page).props.isDisabled).toBe(true);
+  // The button that opened the question is gone; the one that is left is in the question.
+  expect(screenButtonsOf(page).filter((text) => text === CREATE_ANYWAY)).toHaveLength(1);
+  expect(page.invoked.filter((handler) => handler === "createRemediation")).toHaveLength(1);
+  expect(page.jira.created).toEqual([]);
+});
+
+// The same when the user can no longer create issues. The check is one of the artifact that is
+// stored, so the finding still needs action.
+test("the confirmation of Create anyway is disabled when the user can no longer create issues", async () => {
+  const permissions = [...ADMIN];
+  const page = openApp(permissions);
+  const revalidating = await asksToCreateAnywayWhileARevalidationIsUnderWay(page, CASE_T.artifactMissing);
+  // The fake Jira reads the list at every call.
+  permissions.splice(0, permissions.length, "BROWSE_PROJECTS", "ADMINISTER_PROJECTS");
+
+  revalidating.release();
+  // The finding is read again: this user has no button of the recovery.
+  await vi.waitFor(() => {
+    expect(screenButtonsOf(page)).not.toContain(CHECK_AGAIN);
+  });
+
+  expect(textsOf(page.doc(), "Lozenge")).toEqual(["Confirmed conflict"]);
+  expect(confirmationOfCreateAnyway(page).props.isDisabled).toBe(true);
+  expect(screenButtonsOf(page).filter((text) => text === CREATE_ANYWAY)).toHaveLength(1);
+  expect(page.invoked.filter((handler) => handler === "createRemediation")).toHaveLength(1);
+  expect(page.jira.created).toEqual([]);
+});
+
+// The error with which Forge asks for access leaves the resolver as it is,
+// so invoke rejects with it. Its own text is not shown. The outcome of the create is
+// stored as open, so the text is in the warning of the recovery.
+test("the error of Forge that asks for access is shown as a request that could not be completed, and not with its own text", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  const needsAccess = new NeedsAuthenticationError("Authentication Required", "atlassian-token-service-key");
+  page.jira.failNext("createIssue", needsAccess);
+
+  pressOnScreen(page, CREATE);
+
+  await vi.waitFor(() => {
+    expect(warningsOf(page).map((warning) => warning.title)).toEqual([STATUS_UNKNOWN]);
+  });
+  expect(warningsOf(page)).toEqual([{ title: STATUS_UNKNOWN, texts: [COULD_NOT_COMPLETE, LABEL, `You can check again after ${LOCAL_0302}`] }]);
+  expect(errorsOf(page)).toEqual([]);
+  expect(JSON.stringify(page.doc())).not.toContain("NEEDS_AUTHENTICATION_ERR");
+  expect(JSON.stringify(page.doc())).not.toContain("Authentication Required");
+  expect(logged).toHaveBeenCalledWith(expect.stringContaining("createRemediation"), needsAccess);
 });
 
 const RESET_QUESTION = "Starts a fresh dataset; previous demo records are no longer shown. Jira work items are not deleted.";
