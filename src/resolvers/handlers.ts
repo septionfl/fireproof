@@ -49,7 +49,8 @@ type Handler = (deps: HandlerDeps, req: RequestLike) => Promise<Result<unknown>>
 const SAVED_AT_THE_SAME_TIME = "Another change was saved at the same time. Refresh and try again.";
 const RECORD_DOES_NOT_MATCH = "A saved record does not match what was expected. Refresh and try again.";
 const STORED_DATA_UNREADABLE = "Stored data could not be read. A project admin can reset the demo data in Settings.";
-const COULD_NOT_COMPLETE = "ContextGuard could not complete this request. Try again.";
+// The action of the Rovo agent answers with this text too.
+export const COULD_NOT_COMPLETE = "ContextGuard could not complete this request. Try again.";
 // A zod message and the message of JSON.parse can quote the input (AUD-15), so a
 // payload that fails its schema and text that is no JSON get this text. The message of an
 // InputError, a LimitError, a SpecValidationError and a CheckInputError holds nothing of the
@@ -140,13 +141,14 @@ async function answerTo<P>(deps: HandlerDeps, req: RequestLike, rules: Rules<P>,
 
 // Logging, with what the log says of an error is its name and, for
 // an error of the repository, its key. Nothing of the payload or of a stored value.
-function namedOf(error: unknown): { error: string; key: string | undefined } {
+export function namedOf(error: unknown): { error: string; key: string | undefined } {
   return { error: error instanceof Error ? error.name : typeof error, key: error instanceof RepositoryError ? error.key : undefined };
 }
 
 // The one place that writes to the log. code: the code of the Result that the caller gets; a line
-// without one is a failure that the caller was not answered with.
-function logFailure(line: { handler: HandlerName; code?: ErrorCode; error: string | undefined; key: string | undefined }): void {
+// without one is a failure that the caller was not answered with. The
+// function of the Rovo action logs here too, under its own name.
+export function logFailure(line: { handler: HandlerName | "rovoGetAssessmentStatus"; code?: ErrorCode; error: string | undefined; key: string | undefined }): void {
   console.error(JSON.stringify(line));
 }
 
@@ -249,22 +251,32 @@ function isDoneAndNotVerified(state: FindingState, row: FindingRow): boolean {
   return verdictGroup(state.live.verdict) === "NEEDS_ACTION" && typeof workItem === "object" && workItem.forCurrentRevision && workItem.status.category === "done";
 }
 
-// The view and the search do not depend on each other. Exported for the action of the Rovo
-// agent, which answers from this page, so that the two count alike.
-export async function pageOf(app: AppDeps, jira: JiraClient, projectId: string, assessmentId: string): Promise<AssessmentPage | undefined> {
+// The page of an assessment, and the ids of the findings that its number "Done in Jira, not
+// verified" counts. The action of the Rovo agent says of each finding
+// whether it is counted, and reads that here, so the agent and the page have one predicate and
+// one evaluation of it.
+export type CountedPage = { page: AssessmentPage; doneNotVerified: ReadonlySet<string> };
+
+// The view and the search do not depend on each other.
+export async function countedPageOf(app: AppDeps, jira: JiraClient, projectId: string, assessmentId: string): Promise<CountedPage | undefined> {
   const [view, issues] = await Promise.all([getAssessmentView(app, assessmentId), remediationIssuesOf(jira, projectId)]);
   if (view === undefined) {
     return undefined;
   }
   const now = app.now();
   const rows = view.findings.map((state) => ({ state, row: toFindingRow(state, issues, now, PENDING_TIMEOUT_MS) }));
+  const doneNotVerified = new Set(rows.filter(({ state, row }) => isDoneAndNotVerified(state, row)).map(({ row }) => row.id));
   return {
-    assessment: view.assessment,
-    summary: view.summary,
-    specs: view.specs,
-    changeGroups: view.changeGroups,
-    findings: rows.map(({ row }) => row),
-    jiraDoneNotVerified: issues === "UNAVAILABLE" ? "UNAVAILABLE" : rows.filter(({ state, row }) => isDoneAndNotVerified(state, row)).length,
+    page: {
+      assessment: view.assessment,
+      summary: view.summary,
+      specs: view.specs,
+      changeGroups: view.changeGroups,
+      findings: rows.map(({ row }) => row),
+      // Without an answer of Jira no row names an issue, so the set is empty and says nothing.
+      jiraDoneNotVerified: issues === "UNAVAILABLE" ? "UNAVAILABLE" : doneNotVerified.size,
+    },
+    doneNotVerified,
   };
 }
 
@@ -353,8 +365,8 @@ export const HANDLERS: Record<HandlerName, Handler> = {
     "getAssessment",
     { needs: ["BROWSE_PROJECTS"], ...SMALL_ENVELOPE, payload: z.strictObject({ assessmentId: AssessmentIdSchema }) },
     async ({ deps, caller, payload }) => {
-      const page = await pageOf(await appOf(deps, caller), deps.jira, caller.projectId, payload.assessmentId);
-      return page === undefined ? fail("NOT_FOUND", NOT_FOUND) : ok(page);
+      const counted = await countedPageOf(await appOf(deps, caller), deps.jira, caller.projectId, payload.assessmentId);
+      return counted === undefined ? fail("NOT_FOUND", NOT_FOUND) : ok(counted.page);
     },
   ),
 

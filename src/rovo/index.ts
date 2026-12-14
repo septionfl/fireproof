@@ -26,7 +26,8 @@ const deps: RovoDeps = {
 
 // The function rovo-status of manifest.yml, behind the action of the agent. Rovo calls it with a
 // payload that holds the inputs of the action and, in some places, the context of the page that
-// is open.
+// is open. The action ends every error but the Forge access request, and this
+// function does nothing beside it, so nothing else is thrown to Rovo.
 export function rovoGetAssessmentStatus(payload: unknown): Promise<RovoResult> {
   return getAssessmentStatusAction(deps, payload);
 }

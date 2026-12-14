@@ -74,6 +74,20 @@ test("the prompt ends every error with the suggestion to open ContextGuard, exce
   );
 });
 
+// The prompt had the agent call the action and did
+// not hold its answer to what the action gives. The sentences are the reviewer's, word for word.
+test("the prompt holds an answer to the latest result of the action and the glossary", () => {
+  expect(lines).toContain(
+    "        Answer only from the latest action result and the glossary below. If the requested information is absent, say that ContextGuard does not provide it. Do not fill gaps using general knowledge, earlier project results, or assumptions.",
+  );
+});
+
+// A work item can be Done and not be counted, for
+// one that was made for an earlier revision of its artifact. The finding says which it is.
+test("the prompt calls a work item Done in Jira but not verified only for a finding that the action marks", () => {
+  expect(manifest).toContain('Call a work item "Done in Jira but not verified" only when doneInJiraNotVerified is true for its finding.');
+});
+
 // The one action of the agent reads, and the ping of the spike is gone.
 test("the agent has the one action get-assessment-status, which reads, and the function that the manifest names for it is exported", () => {
   expect(lines.filter((line) => line.includes("actionVerb:"))).toEqual(["      actionVerb: GET"]);

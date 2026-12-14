@@ -45,6 +45,22 @@ export function observedKv(inner: KvLike, isWatched: (key: string) => boolean = 
   };
 }
 
+// A read of a key that isFaulty picks gets what answer gives in the place of the stored value: a
+// rejection, as when KVS fails, or a value that the app never wrote. Every other call is passed on.
+export function kvWithGetFault(inner: KvLike, isFaulty: (key: string) => boolean, answer: () => Promise<unknown>): KvLike {
+  return {
+    get(key) {
+      return isFaulty(key) ? answer() : inner.get(key);
+    },
+    set(key, value, opts) {
+      return inner.set(key, value, opts);
+    },
+    delete(key) {
+      return inner.delete(key);
+    },
+  };
+}
+
 // Runs beforeSet ahead of every write. The hook stands for what another request, or a crash, does
 // between two steps of the repository: it can write to the same store first, or throw.
 export function kvWithSetHook(inner: KvLike, beforeSet: (key: string) => Promise<void>): KvLike {
