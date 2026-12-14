@@ -1,13 +1,15 @@
 import { NeedsAuthenticationError } from "@forge/api";
-import ForgeReconciler from "@forge/react";
-import { createElement } from "react";
-import { afterEach, expect, test, vi } from "vitest";
+import { invoke } from "@forge/bridge";
+import ForgeReconciler, { Button, Stack } from "@forge/react";
+import { createElement, useState } from "react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 
 import { JiraError, type Permission } from "../../src/adapters/jira";
 import { openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-repo";
 import { hashJson } from "../../src/engine/canonical";
 import { App } from "../../src/frontend/App";
+import { FindingDetail } from "../../src/frontend/screens/FindingDetail";
 import { HANDLERS, type HandlerDeps } from "../../src/resolvers/handlers";
 import { CASE_T } from "../../src/sample/case-t";
 import { buildMaxBundle } from "../../src/sample/max-bundle";
@@ -55,6 +57,21 @@ type Page = {
 // document. Every app has one root, so the documents of the roots of earlier tests are left out.
 const rootsOfEarlierApps = new Set<unknown>();
 let rootOfThisApp: unknown = undefined;
+
+// @forge/bridge 7.5.0 takes 500 calls in 25 seconds and rejects the rest (out/utils/index.js), and
+// the tests of this file make more than 500 (535 on 14 Dec). The bridge begins its count anew at a
+// call that comes more than 25 seconds after the count began, by Date.now(). The file passed
+// because it runs for longer than that, which a faster computer would end. So every test begins
+// with a call of its own, at a time that is an hour after the one of the test before: the count
+// of a test is its own, and the times of a test, which are earlier, begin none.
+let testsBegun = 0;
+beforeEach(async () => {
+  testsBegun += 1;
+  host.command = () => undefined;
+  vi.setSystemTime(new Date(Date.parse("2030-01-01T00:00:00.000Z") + testsBegun * 3_600_000));
+  await invoke("beginsTheCountOfTheBridge");
+  vi.useRealTimers();
+});
 
 // A test may set the clock of the screen, and may listen to the console.
 afterEach(() => {
@@ -1713,100 +1730,56 @@ test("a call for a work item that fails after the finding was left shows what th
 
 
 
-// The schedule of finding 1, from the call for a work item on. Every handler answers at once, and
-// only the way back of its answer is slow. A revalidation is sent from a modal that was opened
-// while the call for the work item was under way. The answer to the reading after that call, which
-// has the artifact of before, arrives right after the answer to the revalidation. What is given
-// back is the reading after the revalidation, whose answer is still held.
-async function anEarlierReadingIsAnsweredAfterARevalidation(page: Page, workItemButton: string): Promise<{ release: () => void }> {
-  const calling = holdNextAnswer("createRemediation");
-  pressOnScreen(page, workItemButton);
-  await vi.waitFor(() => {
-    expect(calling.isAnswered()).toBe(true);
-  });
-  press(page, REVALIDATE_OPENER);
-  await shows(page, REVALIDATE_LABEL);
-  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: JSON.stringify(CASE_T.artifactFixed) } });
+// Every reading of the finding has a number, and
+// only the answer to the reading that began last is taken. Its two tests opened the modal of a
+// revalidation while a call for a work item was under way, to have two readings at once.
+// The button that opens the modal waits for every call of the screen,
+// which the test of every trigger below holds, and the screen of the app has one reading at a time.
+// The rule stays, and is held here where the screen is given another finding while the reading of
+// the first is under way.
+function TwoFindings({ first, second }: { first: string; second: string }) {
+  const [findingId, setFindingId] = useState(first);
+  return createElement(
+    Stack,
+    null,
+    createElement(Button, {
+      onClick: () => {
+        setFindingId(second);
+      },
+      children: "Show the other finding",
+    }),
+    createElement(FindingDetail, { findingId, onFailedUnseen: () => undefined }),
+  );
+}
 
+const ListedSchema = z.looseObject({ ok: z.literal(true), data: z.array(z.looseObject({ id: z.string() })).min(1) });
+const FindingsSchema = z.looseObject({ ok: z.literal(true), data: z.looseObject({ findings: z.array(z.looseObject({ id: z.string(), artifactName: z.string() })) }) });
+
+test("an answer to an earlier reading of the finding that arrives last is dropped", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  press(page, LOAD_SAMPLE);
+  await shows(page, SAMPLE_SUMMARY);
+  const listed = ListedSchema.parse(await host.command("invoke", { functionKey: "listAssessments", payload: {} }));
+  const assessment = FindingsSchema.parse(await host.command("invoke", { functionKey: "getAssessment", payload: { assessmentId: listed.data.at(0)?.id } }));
+  const findingIdOf = (artifactName: string): string => String(assessment.data.findings.find((finding) => finding.artifactName === artifactName)?.id);
   const firstReading = holdNextAnswer("getFinding");
-  calling.release();
+
+  // The screen of a finding alone, in the place of the app.
+  rootsOfEarlierApps.add(rootOfThisApp);
+  ForgeReconciler.render(createElement(TwoFindings, { first: findingIdOf("case-t"), second: findingIdOf("order-d") }));
   await vi.waitFor(() => {
     expect(firstReading.isAnswered()).toBe(true);
   });
+  press(page, "Show the other finding");
+  await shows(page, "order-d · MedicationRequest.requester");
 
-  const revalidating = holdNextAnswer("runCheck");
-  setBothClocks(page, "2026-12-12T03:03:00.000Z");
-  press(page, "Revalidate");
-  await vi.waitFor(() => {
-    expect(revalidating.isAnswered()).toBe(true);
-  });
-
-  const secondReading = holdNextAnswer("getFinding");
-  revalidating.release();
   firstReading.release();
-  await vi.waitFor(() => {
-    expect(secondReading.isAnswered()).toBe(true);
-  });
-  return secondReading;
-}
+  await callsOfThisTurnAreSent();
 
-// What both tests of finding 1 expect after that schedule.
-async function theNewestReadingAloneLetsTheModalOpen(page: Page, newestReading: { release: () => void }): Promise<void> {
-  // The button waits for the reading after the revalidation, whatever was answered meanwhile.
-  expect(buttonOf(page, REVALIDATE_OPENER).props.isDisabled).toBe(true);
-  // The answer to the earlier reading is dropped: the screen has taken no work item from it.
+  expect(textsOf(page.doc(), "Heading")).toContain("order-d · MedicationRequest.requester");
+  expect(textsOf(page.doc(), "Heading")).not.toContain(CASE_T_HEADING);
   expect(textsOf(page.doc(), "Lozenge")).toEqual(["Confirmed conflict"]);
-
-  newestReading.release();
-  await showsLozenges(page, ["Selected check passed", "Jira: To Do"]);
-  await vi.waitFor(() => {
-    expect(buttonOf(page, REVALIDATE_OPENER).props.isDisabled).not.toBe(true);
-  });
-  press(page, REVALIDATE_OPENER);
-  await shows(page, REVALIDATE_LABEL);
-  const sent = sentFromNowOn();
-  setBothClocks(page, "2026-12-12T03:04:00.000Z");
-  press(page, "Revalidate");
-  await vi.waitFor(() => {
-    expect(sent).toHaveLength(2);
-    expect(buttonOf(page, REVALIDATE_OPENER).props.isDisabled).not.toBe(true);
-  });
-
-  // Without a change, the second revalidation sends the artifact of the first, and the verdict stays.
-  expect(RevalidationSchema.parse(sent.at(0)).payload.revisionJson).toBe(JSON.stringify(CASE_T.artifactFixed, null, 2));
-  expect(textsOf(page.doc(), "Lozenge")).toEqual(["Selected check passed", "Jira: To Do"]);
-  expect(textsOf(page.doc())).toContain(`MedicationRequest.dosageInstruction on artifact revision ${FIXED_12}`);
-}
-
-// Every reading of the finding has a number, and only
-// the answer to the reading that began last is taken. The cleanup of an effect came too late to
-// tell the answers apart: the one to an earlier reading let the button go while the screen had the
-// artifact of before, and a second revalidation without a change took the claim back to it.
-test("an answer to an earlier reading that arrives after a revalidation does not let the revalidation modal open, after Create work item", async () => {
-  const page = openApp(ADMIN);
-  await confirmsTheConflictOfCaseT(page);
-
-  const newestReading = await anEarlierReadingIsAnsweredAfterARevalidation(page, CREATE);
-
-  await theNewestReadingAloneLetsTheModalOpen(page, newestReading);
-});
-
-// The same schedule with "Check again" as the call for the work item, which links the issue that
-// the first create stored.
-test("an answer to an earlier reading that arrives after a revalidation does not let the revalidation modal open, after Check again", async () => {
-  const page = openApp(ADMIN);
-  await confirmsTheConflictOfCaseT(page);
-  page.jira.failNextCreateAfterItStored(GATEWAY_TIMEOUT);
-  pressOnScreen(page, CREATE);
-  await vi.waitFor(() => {
-    expect(warningsOf(page).map((warning) => warning.title)).toEqual([STATUS_UNKNOWN]);
-  });
-  setBothClocks(page, "2026-12-12T03:02:01.000Z");
-  await isEnabledOnScreen(page, CHECK_AGAIN);
-
-  const newestReading = await anEarlierReadingIsAnsweredAfterARevalidation(page, CHECK_AGAIN);
-
-  await theNewestReadingAloneLetsTheModalOpen(page, newestReading);
 });
 
 // The schedule of finding 3: a second click was made on the button while it was enabled, and the
@@ -1863,37 +1836,6 @@ test("a second click on Create work item that arrives while the finding is read 
   expect(page.jira.created).toEqual([]);
 });
 
-// The schedule of finding 2: the outcome of a create is open and its time has come. A revalidation
-// with this revision is sent and its modal closed with Esc, and the question of "Create anyway" is
-// opened while that check is under way. What is given back is the check, held before its handler.
-async function asksToCreateAnywayWhileARevalidationIsUnderWay(page: Page, revision: unknown): Promise<{ release: () => void }> {
-  await confirmsTheConflictOfCaseT(page);
-  page.jira.failNext("createIssue", GATEWAY_TIMEOUT);
-  pressOnScreen(page, CREATE);
-  await vi.waitFor(() => {
-    expect(warningsOf(page).map((warning) => warning.title)).toEqual([STATUS_UNKNOWN]);
-  });
-  setBothClocks(page, "2026-12-12T03:02:01.000Z");
-  await isEnabledOnScreen(page, CREATE_ANYWAY);
-
-  press(page, REVALIDATE_OPENER);
-  await shows(page, REVALIDATE_LABEL);
-  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: JSON.stringify(revision) } });
-  const revalidating = holdNext("runCheck");
-  press(page, "Revalidate");
-  await vi.waitFor(() => {
-    expect(buttonOf(page, "Revalidate").props.isDisabled).toBe(true);
-  });
-  propFunctionOf(modalOf(page), "onClose")();
-  await vi.waitFor(() => {
-    expect(elementsOf(page.doc(), "Modal")).toEqual([]);
-  });
-
-  pressOnScreen(page, CREATE_ANYWAY);
-  await shows(page, CREATE_ANYWAY_QUESTION);
-  return revalidating;
-}
-
 function confirmationOfCreateAnyway(page: Page): ForgeDoc {
   const confirmation = elementsOf(modalOf(page), "Button").find((button) => ownText(button) === CREATE_ANYWAY);
   if (confirmation === undefined) {
@@ -1902,44 +1844,65 @@ function confirmationOfCreateAnyway(page: Page): ForgeDoc {
   return confirmation;
 }
 
-// The question of "Create anyway" was asked of one
-// view of the finding, and stays open when another is read. Its button that confirms is disabled
-// when the finding of now no longer needs action: the check passed on the fixed artifact.
-test("the confirmation of Create anyway is disabled when the finding that was read again no longer needs action", async () => {
+// The outcome of a create is open and its time has come. The question of "Create anyway" is asked
+// and cancelled. What is given back is the click on its button that confirms, which the host hands
+// over later.
+async function cancelsTheQuestionOfCreateAnyway(page: Page): Promise<Callback> {
+  await hasAnOpenOutcomeWhoseTimeHasCome(page, "none");
+  pressOnScreen(page, CREATE_ANYWAY);
+  await shows(page, CREATE_ANYWAY_QUESTION);
+  const lateConfirmation = propFunctionOf(confirmationOfCreateAnyway(page), "onClick");
+  pressIn(modalOf(page), "Cancel");
+  await vi.waitFor(() => {
+    expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+  });
+  return lateConfirmation;
+}
+
+// A confirmation belongs to the question that drew it. It
+// was taken for as long as no call was under way, also after the question was closed and the
+// finding had changed, and sent confirmCreateAnyway. The earlier guard had the button of an open
+// question disabled for a view that no longer offers the create; now nothing is read while a
+// question is open, so the view of a question is the one that it was asked of.
+test("a confirmation of Create anyway that arrives after its question was cancelled sends nothing, when the finding no longer needs action", async () => {
   const page = openApp(ADMIN);
-  const revalidating = await asksToCreateAnywayWhileARevalidationIsUnderWay(page, CASE_T.artifactFixed);
-
-  revalidating.release();
+  const lateConfirmation = await cancelsTheQuestionOfCreateAnyway(page);
+  await revalidatesWithTheFixedArtifact(page);
   await showsVerdict(page, "Selected check passed");
-  // The finding is read again: "Check again" waits no longer.
+  // The finding is read again: the recovery has "Check again" alone.
   await isEnabledOnScreen(page, CHECK_AGAIN);
+  expect(screenButtonsOf(page)).not.toContain(CREATE_ANYWAY);
+  const callsBefore = page.invoked.length;
 
-  expect(confirmationOfCreateAnyway(page).props.isDisabled).toBe(true);
-  // The button that opened the question is gone; the one that is left is in the question.
-  expect(screenButtonsOf(page).filter((text) => text === CREATE_ANYWAY)).toHaveLength(1);
-  expect(page.invoked.filter((handler) => handler === "createRemediation")).toHaveLength(1);
+  lateConfirmation();
+  await callsOfThisTurnAreSent();
+
+  expect(page.invoked.slice(callsBefore)).toEqual([]);
+  expect(elementsOf(page.doc(), "Modal")).toEqual([]);
   expect(page.jira.created).toEqual([]);
 });
 
-// The same when the user can no longer create issues. The check is one of the artifact that is
-// stored, so the finding still needs action.
-test("the confirmation of Create anyway is disabled when the user can no longer create issues", async () => {
+// The same when the user can no longer create issues, which the screen learns from the reading
+// after a "Check again" that the resolver refuses.
+test("a confirmation of Create anyway that arrives after its question was cancelled sends nothing, when the user can no longer create issues", async () => {
   const permissions = [...ADMIN];
   const page = openApp(permissions);
-  const revalidating = await asksToCreateAnywayWhileARevalidationIsUnderWay(page, CASE_T.artifactMissing);
+  const lateConfirmation = await cancelsTheQuestionOfCreateAnyway(page);
   // The fake Jira reads the list at every call.
   permissions.splice(0, permissions.length, "BROWSE_PROJECTS", "ADMINISTER_PROJECTS");
-
-  revalidating.release();
+  pressOnScreen(page, CHECK_AGAIN);
   // The finding is read again: this user has no button of the recovery.
   await vi.waitFor(() => {
     expect(screenButtonsOf(page)).not.toContain(CHECK_AGAIN);
   });
+  expect(page.invoked.filter((handler) => handler === "createRemediation")).toHaveLength(2);
+  const callsBefore = page.invoked.length;
 
+  lateConfirmation();
+  await callsOfThisTurnAreSent();
+
+  expect(page.invoked.slice(callsBefore)).toEqual([]);
   expect(textsOf(page.doc(), "Lozenge")).toEqual(["Confirmed conflict"]);
-  expect(confirmationOfCreateAnyway(page).props.isDisabled).toBe(true);
-  expect(screenButtonsOf(page).filter((text) => text === CREATE_ANYWAY)).toHaveLength(1);
-  expect(page.invoked.filter((handler) => handler === "createRemediation")).toHaveLength(1);
   expect(page.jira.created).toEqual([]);
 });
 
@@ -2043,8 +2006,10 @@ async function hasAnOpenOutcomeWhoseTimeHasCome(page: Page, issueOfTheCreate: "s
   await isEnabledOnScreen(page, CHECK_AGAIN);
 }
 
-// What waits for every reading of the finding.
-const WAITS_FOR_A_READING = [REVALIDATE_OPENER, CREATE, CHECK_AGAIN, CREATE_ANYWAY];
+// The screen has one operation at a time, so every button that begins a write, or opens
+// the modal of one, waits for every call of the screen and for the reading after it.
+// Previously a button waited for the calls of its own part of the screen.
+const BEGINS_A_WRITE = ["Run check", REVALIDATE_OPENER, "Revalidate", CREATE, CHECK_AGAIN, CREATE_ANYWAY];
 
 type Trigger = {
   trigger: string;
@@ -2052,8 +2017,6 @@ type Trigger = {
   prepare: (page: Page) => Promise<void>;
   pressIt: (page: Page) => void;
   call: string;
-  // The buttons that wait for this call.
-  waitsForTheCall: string[];
 };
 
 const TRIGGERS: Trigger[] = [
@@ -2064,7 +2027,6 @@ const TRIGGERS: Trigger[] = [
       press(page, "Run check");
     },
     call: "runCheck",
-    waitsForTheCall: [REVALIDATE_OPENER],
   },
   {
     trigger: "a revalidation",
@@ -2073,7 +2035,6 @@ const TRIGGERS: Trigger[] = [
       press(page, "Revalidate");
     },
     call: "runCheck",
-    waitsForTheCall: [REVALIDATE_OPENER, "Revalidate", "Cancel"],
   },
   {
     trigger: "Create work item",
@@ -2082,7 +2043,6 @@ const TRIGGERS: Trigger[] = [
       pressOnScreen(page, CREATE);
     },
     call: "createRemediation",
-    waitsForTheCall: [CREATE],
   },
   {
     trigger: "Check again",
@@ -2091,7 +2051,6 @@ const TRIGGERS: Trigger[] = [
       pressOnScreen(page, CHECK_AGAIN);
     },
     call: "createRemediation",
-    waitsForTheCall: [CHECK_AGAIN, CREATE_ANYWAY],
   },
   {
     // An answer that is a refusal: the finding is read again after it too.
@@ -2101,7 +2060,6 @@ const TRIGGERS: Trigger[] = [
       pressOnScreen(page, CHECK_AGAIN);
     },
     call: "createRemediation",
-    waitsForTheCall: [CHECK_AGAIN, CREATE_ANYWAY],
   },
   {
     trigger: "Create anyway",
@@ -2114,14 +2072,14 @@ const TRIGGERS: Trigger[] = [
       pressIn(modalOf(page), CREATE_ANYWAY);
     },
     call: "createRemediation",
-    waitsForTheCall: [CHECK_AGAIN, CREATE_ANYWAY],
   },
 ];
 
 // Every document from the moment the call is sent until the reading after it is answered. The
 // answer to that reading is held, so all of them are given while the call or the reading is under
-// way.
-test.each(TRIGGERS)("from the call of $trigger to the answer of the reading after it, no document has a button that waits enabled", async ({ prepare, pressIt, call, waitsForTheCall }) => {
+// way. "Cancel" is the one of the modal of a revalidation, which waits for its check (Esc closes
+// the modal at any time).
+test.each(TRIGGERS)("from the call of $trigger to the answer of the reading after it, no document has a button that begins a write enabled", async ({ prepare, pressIt, call }) => {
   const page = openApp(ADMIN);
   await prepare(page);
   const given = givenFromNowOn();
@@ -2132,8 +2090,8 @@ test.each(TRIGGERS)("from the call of $trigger to the answer of the reading afte
     expect(reading.isAnswered()).toBe(true);
   });
 
-  expect(enabledAfter(given, call, waitsForTheCall)).toEqual([]);
-  expect(enabledAfter(given, "getFinding", WAITS_FOR_A_READING)).toEqual([]);
+  expect(enabledAfter(given, call, [...BEGINS_A_WRITE, "Cancel"])).toEqual([]);
+  expect(enabledAfter(given, "getFinding", BEGINS_A_WRITE)).toEqual([]);
   reading.release();
   await vi.waitFor(() => {
     expect(buttonOf(page, REVALIDATE_OPENER).props.isDisabled).not.toBe(true);
@@ -2275,10 +2233,11 @@ test("a click on the button that opens the revalidation modal that arrives while
   expect(textsOf(page.doc(), "ModalTitle")).toEqual([]);
 });
 
-// The same click handed over after the finding was read again. When the modal opens,
-// what it would send without a change is what its field shows, which is the artifact of now. The
-// render that drew the button of that click had the artifact of before.
-test("a click on the button that opens the revalidation modal that arrives after the finding was read again starts from the artifact of now", async () => {
+// The same click handed over after the finding was read again. A click belongs to the
+// document that drew its button, and that document was replaced when the modal was opened; so it
+// opens no modal. Previously it had opened one on the artifact of now. The button of the
+// document of now does that: what its modal would send without a change is what its field shows.
+test("a click on the button that opens the revalidation modal that arrives after the finding was read again opens no modal, and the button of now starts from the artifact of now", async () => {
   const page = openApp(ADMIN);
   await confirmsTheConflictOfCaseT(page);
   const lateClick = propFunctionOf(buttonOf(page, REVALIDATE_OPENER), "onClick");
@@ -2293,6 +2252,10 @@ test("a click on the button that opens the revalidation modal that arrives after
   });
 
   lateClick();
+  await callsOfThisTurnAreSent();
+  expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+
+  press(page, REVALIDATE_OPENER);
   await shows(page, REVALIDATE_LABEL);
   expect(textAreaOf(page).props.defaultValue).toBe(JSON.stringify(CASE_T.artifactFixed, null, 2));
   const sent = sentFromNowOn();
@@ -2332,6 +2295,133 @@ test("a click on the button that opens the revalidation modal that arrives while
   const revisionSent: unknown = JSON.parse(RevalidationSchema.parse(sent.at(0)).payload.revisionJson);
   expect(hashJson(revisionSent).slice(0, 12)).toBe(FIXED_12);
   expect(textsOf(page.doc(), "Lozenge")).toEqual(["Selected check passed"]);
+});
+
+// The screen of a finding has one guard
+// for its operations. tests/frontend/finding-guard.property.test.ts holds its three rules for
+// every order of clicks and answers; the tests here are the schedules of the review, on the app.
+
+// Of the buttons with these texts, the ones that the document has as enabled outside a modal.
+function enabledOnThePage(page: Page, buttons: string[]): string[] {
+  const document = page.doc();
+  const inModals = new Set(elementsOf(document, "Modal").flatMap((modal) => elementsOf(modal)));
+  return enabledIn(document, buttons)
+    .filter((button) => !inModals.has(button))
+    .map((button) => String(ownText(button)));
+}
+
+// I2 (finding 5, and the variation of finding 6 with "Run check"): Esc closes the modal of a
+// revalidation while its check is under way. The screen then had "Run check" and "Create work
+// item" enabled, and took a late click on the button that opens the modal, so two and three writes
+// were under way at once. The second and the third are what let the screen lose the first.
+test("while a revalidation whose modal was closed is under way, no button begins a write, and a click that arrives late begins none", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  const lateClicks = ["Run check", REVALIDATE_OPENER, CREATE].map((text) => propFunctionOf(screenButtonOf(page, text), "onClick"));
+  press(page, REVALIDATE_OPENER);
+  await shows(page, REVALIDATE_LABEL);
+  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: JSON.stringify(CASE_T.artifactFixed) } });
+  const callsBefore = page.invoked.length;
+  // The call is noted when its hold lets it go.
+  const revalidating = holdNext("runCheck");
+  setBothClocks(page, "2026-12-12T03:03:00.000Z");
+  press(page, "Revalidate");
+  await vi.waitFor(() => {
+    expect(revalidating.hasItsCall()).toBe(true);
+  });
+  propFunctionOf(modalOf(page), "onClose")();
+  await vi.waitFor(() => {
+    expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+  });
+
+  expect(enabledOnThePage(page, BEGINS_A_WRITE)).toEqual([]);
+  for (const lateClick of lateClicks) {
+    lateClick();
+  }
+  await callsOfThisTurnAreSent();
+  expect(page.invoked.slice(callsBefore)).toEqual([]);
+  expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+
+  revalidating.release();
+  await showsVerdict(page, "Selected check passed");
+  await vi.waitFor(() => {
+    expect(buttonOf(page, REVALIDATE_OPENER).props.isDisabled).not.toBe(true);
+  });
+  expect(page.invoked.slice(callsBefore)).toEqual(["runCheck", "getFinding"]);
+  expect(page.jira.created).toEqual([]);
+  expect(textsOf(page.doc())).toContain(`MedicationRequest.dosageInstruction on artifact revision ${FIXED_12}`);
+});
+
+// I1 (finding 6): the schedule of the review. The button that opens the modal was pressed before
+// the modal was opened, and that click arrives while the revalidation of the modal, which Esc has
+// closed, is under way. It opened the modal again and gave it the artifact of before to send. The
+// click on Revalidate of the modal that was closed arrives after the answer, and sent that
+// artifact: the claim went back to the revision of before.
+test("the callbacks of a revalidation modal that was closed begin nothing: the button that opens it during the check, and its Revalidate after the answer", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  const lateOpener = propFunctionOf(buttonOf(page, REVALIDATE_OPENER), "onClick");
+  press(page, REVALIDATE_OPENER);
+  await shows(page, REVALIDATE_LABEL);
+  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: JSON.stringify(CASE_T.artifactFixed) } });
+  const lateRevalidate = propFunctionOf(buttonOf(page, "Revalidate"), "onClick");
+  const revalidating = holdNextAnswer("runCheck");
+  setBothClocks(page, "2026-12-12T03:03:00.000Z");
+  press(page, "Revalidate");
+  await vi.waitFor(() => {
+    expect(revalidating.isAnswered()).toBe(true);
+  });
+  propFunctionOf(modalOf(page), "onClose")();
+  await vi.waitFor(() => {
+    expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+  });
+
+  lateOpener();
+  await callsOfThisTurnAreSent();
+  expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+
+  revalidating.release();
+  await showsVerdict(page, "Selected check passed");
+  await vi.waitFor(() => {
+    expect(buttonOf(page, REVALIDATE_OPENER).props.isDisabled).not.toBe(true);
+  });
+  const callsBefore = page.invoked.length;
+
+  lateRevalidate();
+  await callsOfThisTurnAreSent();
+
+  expect(page.invoked.slice(callsBefore)).toEqual([]);
+  expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+  expect(textsOf(page.doc(), "Lozenge")).toEqual(["Selected check passed"]);
+  expect(textsOf(page.doc())).toContain(`MedicationRequest.dosageInstruction on artifact revision ${FIXED_12}`);
+});
+
+// A modal covers the page, and a click on the page can still arrive late. While the modal
+// of a revalidation or the question of "Create anyway" is open, the only write that can begin is
+// the one of that modal.
+test("while the modal of a revalidation or the question of Create anyway is open, no button of the page begins a write", async () => {
+  const page = openApp(ADMIN);
+  await hasAnOpenOutcomeWhoseTimeHasCome(page, "none");
+  expect(enabledOnThePage(page, BEGINS_A_WRITE)).toEqual(["Run check", REVALIDATE_OPENER, CHECK_AGAIN, CREATE_ANYWAY]);
+
+  press(page, REVALIDATE_OPENER);
+  await shows(page, REVALIDATE_LABEL);
+  expect(enabledOnThePage(page, BEGINS_A_WRITE)).toEqual([]);
+  pressIn(modalOf(page), "Cancel");
+  await vi.waitFor(() => {
+    expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+  });
+  expect(enabledOnThePage(page, BEGINS_A_WRITE)).toEqual(["Run check", REVALIDATE_OPENER, CHECK_AGAIN, CREATE_ANYWAY]);
+
+  pressOnScreen(page, CREATE_ANYWAY);
+  await shows(page, CREATE_ANYWAY_QUESTION);
+  expect(enabledOnThePage(page, BEGINS_A_WRITE)).toEqual([]);
+  pressIn(modalOf(page), "Cancel");
+  await vi.waitFor(() => {
+    expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+  });
+  expect(enabledOnThePage(page, BEGINS_A_WRITE)).toEqual(["Run check", REVALIDATE_OPENER, CHECK_AGAIN, CREATE_ANYWAY]);
+  expect(page.invoked.filter((handler) => handler === "createRemediation")).toHaveLength(1);
 });
 
 const RESET_QUESTION = "Starts a fresh dataset; previous demo records are no longer shown. Jira work items are not deleted.";

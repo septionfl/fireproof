@@ -22,14 +22,14 @@ import {
   TextArea,
   User,
 } from "@forge/react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import type { EvidenceRecord, HistoryEntry } from "../../app/types";
 import { VERDICT_LABELS, describeConstraint, describeProven } from "../../engine/explain";
 import { verdictGroup } from "../../engine/group";
 import type { FindingView, Recovery } from "../../resolvers/views";
-import { load, type Loaded } from "../api";
-import { BASIS_SHORT, VERDICT_APPEARANCE, evidenceSourceLabel, isTooLargeToRevalidate, recoveryActions, specPrefix, workItemText } from "../labels";
+import { BASIS_SHORT, VERDICT_APPEARANCE, evidenceSourceLabel, recoveryActions, specPrefix, workItemText } from "../labels";
+import { isBusy, isIdle, needsAction, offersCheck, offersCheckAgain, offersCreate, offersCreateAnyway, offersRevalidation, useFindingGuard, type FindingGuard } from "./finding-guard";
 
 const EVIDENCE_HEAD = {
   cells: [
@@ -59,45 +59,17 @@ function shortHash(hash: string): string {
 
 type Props = {
   findingId: string;
-  // For an import: the text of a failure that the modal can no longer show, and
-  // undefined when the next revalidation is sent.
+  // For an import: the text of a failure that the screen can no longer show, and
+  // undefined when the next call of that kind is sent.
   onFailedUnseen: (message: string | undefined) => void;
 };
 
 // FindingDetail. The screen is mounted anew for another finding, so it starts
-// as loading each time.
+// as loading each time. Every call of the screen is sent by its guard, which is here and so
+// stays while a reading that failed has its message in the place of the finding.
 export function FindingDetail({ findingId, onFailedUnseen }: Props) {
-  const [view, setView] = useState<Loaded<FindingView>>({ status: "loading" });
-  // The finding is read again after every check and every call for a work item, and
-  // what is shown stays until that answer is there. Until then the screen has the artifact of
-  // before, and the modal of a revalidation would start from it. The buttons of the work item wait
-  // in the same way.
-  const [isReadingAgain, setIsReadingAgain] = useState(false);
-  // The same as it is at this moment, for a click that reaches its handler after the
-  // document has changed.
-  const isReadingAgainNow = useRef(false);
-  // The number of the reading that began last. It is
-  // counted up in the turn in which a reading begins, and only the answer to that reading is taken.
-  // The cleanup of an effect runs too late to tell the answers apart: the one to an earlier reading
-  // came right after a check, was taken, and let the buttons go on the artifact of before.
-  const latestReading = useRef(0);
-
-  const readFinding = useCallback((): void => {
-    latestReading.current += 1;
-    const reading = latestReading.current;
-    load<FindingView>("getFinding", { findingId }, (settled) => {
-      if (reading !== latestReading.current) {
-        return;
-      }
-      isReadingAgainNow.current = false;
-      setView(settled);
-      setIsReadingAgain(false);
-    });
-  }, [findingId]);
-
-  useEffect(() => {
-    readFinding();
-  }, [readFinding]);
+  const guard = useFindingGuard(findingId, onFailedUnseen);
+  const { view } = guard.drawn;
 
   if (view.status === "loading") {
     return <Spinner />;
@@ -109,58 +81,14 @@ export function FindingDetail({ findingId, onFailedUnseen }: Props) {
       </SectionMessage>
     );
   }
-  return (
-    <PageOfFinding
-      view={view.data}
-      isReadingAgain={isReadingAgain}
-      isReadingAgainNow={isReadingAgainNow}
-      onChecked={() => {
-        isReadingAgainNow.current = true;
-        setIsReadingAgain(true);
-        readFinding();
-      }}
-      onFailedUnseen={onFailedUnseen}
-    />
-  );
+  return <PageOfFinding view={view.data} guard={guard} />;
 }
 
-type PageProps = {
-  view: FindingView;
-  isReadingAgain: boolean;
-  isReadingAgainNow: { readonly current: boolean };
-  onChecked: () => void;
-  onFailedUnseen: (message: string | undefined) => void;
-};
+type PageProps = { view: FindingView; guard: FindingGuard };
 
-function PageOfFinding({ view, isReadingAgain, isReadingAgainNow, onChecked, onFailedUnseen }: PageProps) {
+function PageOfFinding({ view, guard }: PageProps) {
   const { row, live, spec } = view;
-  const [isChecking, setIsChecking] = useState(false);
-  // A second click can come before the button is drawn as disabled, as for a work item (plan G04,
-  // step 5). It would send a second check, and the answer to the first would let the buttons go
-  // while the second is under way.
-  const isCheckingNow = useRef(false);
-  const [failure, setFailure] = useState<string | undefined>(undefined);
-
-  function runCheck(): void {
-    if (isCheckingNow.current) {
-      return;
-    }
-    isCheckingNow.current = true;
-    setFailure(undefined);
-    setIsChecking(true);
-    load<unknown>("runCheck", { findingId: row.id }, (settled) => {
-      if (settled.status === "loaded") {
-        onChecked();
-      } else {
-        setFailure(settled.message);
-      }
-      // The check is over for its buttons when the reading after it has begun. Every
-      // update is a document of its own, and the one between the two had the button that opens the
-      // modal enabled.
-      isCheckingNow.current = false;
-      setIsChecking(false);
-    });
-  }
+  const { drawn } = guard;
 
   return (
     <Stack space="space.200">
@@ -205,36 +133,30 @@ function PageOfFinding({ view, isReadingAgain, isReadingAgainNow, onChecked, onF
           <ListItem key={limitation}>{limitation}</ListItem>
         ))}
       </List>
-      {view.canEdit && (
+      {offersRevalidation(view) && (
         <Inline space="space.100" alignBlock="center">
           <ButtonGroup>
-            {/* A rule that is not evaluated has no check to run. */}
-            {live.targetConstraint.kind === "ELEMENT" && (
-              <Button isDisabled={isChecking} onClick={runCheck}>
+            {offersCheck(view) && (
+              <Button
+                isDisabled={!isIdle(drawn)}
+                onClick={() => {
+                  guard.runCheck(drawn.turn);
+                }}
+              >
                 Run check
               </Button>
             )}
-            <Revalidate
-              findingId={row.id}
-              artifact={view.artifact.resource}
-              isDisabled={isChecking || isReadingAgain}
-              isReadingAgainNow={isReadingAgainNow}
-              onChecked={onChecked}
-              onSent={() => {
-                setFailure(undefined);
-              }}
-              onFailedUnseen={onFailedUnseen}
-            />
+            <Revalidate guard={guard} />
           </ButtonGroup>
-          {isChecking && <Spinner />}
+          {drawn.operation?.kind === "CHECK" && <Spinner />}
         </Inline>
       )}
-      {failure !== undefined && (
+      {drawn.checkFailure !== undefined && (
         <SectionMessage appearance="error">
-          <Text>{failure}</Text>
+          <Text>{drawn.checkFailure}</Text>
         </SectionMessage>
       )}
-      <WorkItem view={view} isReadingAgain={isReadingAgain} isReadingAgainNow={isReadingAgainNow} onAnswered={onChecked} onFailedUnseen={onFailedUnseen} />
+      <WorkItem view={view} guard={guard} />
       <Heading size="small">History</Heading>
       <DynamicTable head={HISTORY_HEAD} rows={view.history.map(historyRowOf)} />
     </Stack>
@@ -271,101 +193,32 @@ function historyRowOf(entry: HistoryEntry, index: number, history: readonly Hist
   };
 }
 
-type RevalidateProps = {
-  findingId: string;
-  artifact: unknown;
-  isDisabled: boolean;
-  // Whether the finding is being read again at this moment, which the render that drew the button
-  // does not say.
-  isReadingAgainNow: { readonly current: boolean };
-  onChecked: () => void;
-  onSent: () => void;
-  onFailedUnseen: (message: string | undefined) => void;
-};
-
 // The button "Update artifact and revalidate" and its modal, whose field starts with
-// the artifact as it is stored.
-function Revalidate({ findingId, artifact, isDisabled, isReadingAgainNow, onChecked, onSent, onFailedUnseen }: RevalidateProps) {
-  const [isOpen, setIsOpen] = useState(false);
-  // Whether the modal is open when an answer comes, which the state of the render that sent the
-  // revision does not say.
-  const isOpenNow = useRef(false);
-  const [isRevalidating, setIsRevalidating] = useState(false);
-  // A second click before the button is drawn as disabled, as for "Run check".
-  const isRevalidatingNow = useRef(false);
-  const [failure, setFailure] = useState<string | undefined>(undefined);
-  const stored = JSON.stringify(artifact, null, 2);
-  // The artifact of the newest render, which is what the field of the modal starts with. A click
-  // on the button can reach its handler after the render that drew that button was replaced.
-  const storedNow = useRef(stored);
-  useLayoutEffect(() => {
-    storedNow.current = stored;
-  }, [stored]);
-  // The text is read when Revalidate is pressed and is not given back to the field as its value,
-  // as in the modal of an import.
-  const revisionJson = useRef(stored);
-
-  function show(isShown: boolean): void {
-    isOpenNow.current = isShown;
-    setIsOpen(isShown);
-  }
-
-  function revalidate(): void {
-    if (isRevalidatingNow.current) {
-      return;
-    }
-    // A revision above the limit is not sent.
-    if (isTooLargeToRevalidate(findingId, revisionJson.current)) {
-      setFailure("Too large. The limit is 100 KB.");
-      return;
-    }
-    isRevalidatingNow.current = true;
-    setFailure(undefined);
-    onSent();
-    onFailedUnseen(undefined);
-    setIsRevalidating(true);
-    load<unknown>("runCheck", { findingId, revisionJson: revisionJson.current }, (settled) => {
-      if (settled.status === "loaded") {
-        // The reading begins, then the modal closes, and the check is over for the
-        // buttons last. In the other order a document had the modal closed and its button enabled
-        // on the artifact of before, and a click on it opened the modal on that artifact.
-        onChecked();
-        show(false);
-      } else if (isOpenNow.current) {
-        setFailure(settled.message);
-      } else {
-        onFailedUnseen(settled.message);
-      }
-      isRevalidatingNow.current = false;
-      setIsRevalidating(false);
-    });
-  }
+// the artifact as it is stored. The button waits for every write of the screen and
+// for the reading after it, and what the modal sends is the text of its own field.
+function Revalidate({ guard }: { guard: FindingGuard }) {
+  const { drawn } = guard;
+  const modal = drawn.session?.kind === "REVALIDATION" ? drawn.session : undefined;
+  // While the modal is open, the one write that can be under way is its own check.
+  const isChecking = isBusy(drawn);
 
   return (
     <>
       <Button
-        isDisabled={isDisabled || isRevalidating}
+        isDisabled={!isIdle(drawn)}
         onClick={() => {
-          // Late clicks follow the same rule as for a work item.
-          // While the modal is open its text has had its start, and while the finding is read
-          // again the document has this button as disabled: such a click does nothing. At any
-          // other time the modal starts from the artifact that its field shows, and not from the
-          // one of the render that drew the button of the click.
-          if (isOpenNow.current || isReadingAgainNow.current) {
-            return;
-          }
-          revisionJson.current = storedNow.current;
-          setFailure(undefined);
-          show(true);
+          guard.openRevalidation(drawn.turn);
         }}
       >
         Update artifact and revalidate
       </Button>
       <ModalTransition>
-        {isOpen && (
+        {modal !== undefined && (
           <Modal
+            // Another modal is another field: the host keeps the text of a field that stays.
+            key={modal.token}
             onClose={() => {
-              show(false);
+              guard.closeModal(modal.token);
             }}
           >
             <ModalHeader>
@@ -383,34 +236,42 @@ function Revalidate({ findingId, artifact, isDisabled, isReadingAgainNow, onChec
                   name="artifactRevision"
                   isMonospaced
                   minimumRows={10}
-                  defaultValue={stored}
+                  // The text that the modal began with, also when the finding is read
+                  // again while it is open.
+                  defaultValue={modal.startText}
                   onChange={(event) => {
                     const value: unknown = event.target.value;
                     if (typeof value === "string") {
-                      revisionJson.current = value;
+                      guard.typeRevision(modal.token, value);
                     }
                   }}
                 />
-                {failure !== undefined && (
+                {modal.failure !== undefined && (
                   <SectionMessage appearance="error">
-                    <Text>{failure}</Text>
+                    <Text>{modal.failure}</Text>
                   </SectionMessage>
                 )}
               </Stack>
             </ModalBody>
             <ModalFooter>
-              {isRevalidating && <Spinner />}
+              {drawn.operation?.kind === "REVALIDATION" && <Spinner />}
               {/* A check that is under way cannot be called back, so the button waits for its answer. */}
               <Button
                 appearance="subtle"
-                isDisabled={isRevalidating}
+                isDisabled={isChecking}
                 onClick={() => {
-                  show(false);
+                  guard.closeModal(modal.token);
                 }}
               >
                 Cancel
               </Button>
-              <Button appearance="primary" isDisabled={isRevalidating} onClick={revalidate}>
+              <Button
+                appearance="primary"
+                isDisabled={isChecking}
+                onClick={() => {
+                  guard.revalidate(modal.token);
+                }}
+              >
                 Revalidate
               </Button>
             </ModalFooter>
@@ -432,81 +293,20 @@ function closingText(view: FindingView): string | undefined {
     : "No check has run since this work item was created.";
 }
 
-type WorkItemProps = {
-  view: FindingView;
-  isReadingAgain: boolean;
-  // Whether the finding is being read again at this moment, which the render that
-  // drew a button does not say.
-  isReadingAgainNow: { readonly current: boolean };
-  // The finding is read again after every answer. A call that was refused may have written too.
-  onAnswered: () => void;
-  onFailedUnseen: (message: string | undefined) => void;
-};
-
 // The work item of the finding, and the calls that
 // create it or look for it. The section is there when it has something to show.
-function WorkItem({ view, isReadingAgain, isReadingAgainNow, onAnswered, onFailedUnseen }: WorkItemProps) {
+function WorkItem({ view, guard }: PageProps) {
   const { row, recovery } = view;
   const { workItem } = row;
-  const needsAction = verdictGroup(row.verdict) === "NEEDS_ACTION";
-  const [isCalling, setIsCalling] = useState(false);
-  // Plan G04, step 5: a second click can come before the button is drawn as disabled.
-  const isCallingNow = useRef(false);
-  // Whether the section is there when an answer comes.
-  const isShownNow = useRef(true);
-  const [failure, setFailure] = useState<string | undefined>(undefined);
-
-  // A layout effect: its cleanup runs when the section is taken away. The one of an effect runs
-  // some time after that, and an answer that came in between would be taken for one that is seen.
-  useLayoutEffect(() => {
-    isShownNow.current = true;
-    return () => {
-      isShownNow.current = false;
-    };
-  }, []);
-
-  // "Check again" sends recoverOnly, and "Create anyway" confirmCreateAnyway alone.
-  function send(mode?: { recoverOnly: true } | { confirmCreateAnyway: true }): void {
-    // A click can reach this after the document has
-    // changed. It is refused for as long as the buttons wait: during a call, and
-    // until the finding was read again. The answer to a call begins that reading in its own turn,
-    // so no click comes between the two.
-    if (isCallingNow.current || isReadingAgainNow.current) {
-      return;
-    }
-    isCallingNow.current = true;
-    setFailure(undefined);
-    onFailedUnseen(undefined);
-    setIsCalling(true);
-    load<unknown>("createRemediation", { findingId: row.id, ...mode }, (settled) => {
-      isCallingNow.current = false;
-      if (!isShownNow.current) {
-        // The user has left the finding, so the page shows
-        // what was refused.
-        if (settled.status === "failed") {
-          onFailedUnseen(settled.message);
-        }
-        return;
-      }
-      if (settled.status === "failed") {
-        setFailure(settled.message);
-      }
-      // The reading begins before the call is over for the buttons, so that they wait
-      // without a gap.
-      onAnswered();
-      setIsCalling(false);
-    });
-  }
-
-  const isWaiting = isCalling || isReadingAgain;
-  const offersCreate = workItem === "NONE" && needsAction && view.canCreateWorkItem;
+  const { drawn } = guard;
+  const failure = drawn.workItemFailure;
   // More than one issue with the label is an error. The resolver answers
   // CONFLICT for it as for an open outcome, so it is known by its text, which is the plan's.
   const isMultipleMatch = recovery !== undefined && failure === `More than one work item has label ${recovery.label}. Delete the duplicates in Jira, then choose Check again.`;
   const failureOfItsOwn = recovery === undefined || isMultipleMatch ? failure : undefined;
   const closing = closingText(view);
 
-  if (recovery === undefined && workItem === "NONE" && !offersCreate && failure === undefined) {
+  if (recovery === undefined && workItem === "NONE" && !offersCreate(view) && failure === undefined) {
     return null;
   }
   return (
@@ -517,18 +317,10 @@ function WorkItem({ view, isReadingAgain, isReadingAgainNow, onAnswered, onFaile
           <OpenOutcome
             // Its clock starts anew for another time to wait for.
             key={recovery.retryNotBefore}
+            view={view}
             recovery={recovery}
             lastAnswer={isMultipleMatch ? undefined : failure}
-            canAct={view.canCreateWorkItem}
-            offersCreateAnyway={needsAction}
-            isWaiting={isWaiting}
-            isCalling={isCalling}
-            onCheckAgain={() => {
-              send({ recoverOnly: true });
-            }}
-            onCreateAnyway={() => {
-              send({ confirmCreateAnyway: true });
-            }}
+            guard={guard}
           />
         )}
         {recovery === undefined && typeof workItem === "object" && (
@@ -542,7 +334,7 @@ function WorkItem({ view, isReadingAgain, isReadingAgainNow, onAnswered, onFaile
               <Lozenge>{`Jira: ${workItem.status.statusName}`}</Lozenge>
             </Inline>
             {!workItem.forCurrentRevision && <Text>Created for an earlier artifact revision.</Text>}
-            {workItem.status.category === "done" && needsAction && (
+            {workItem.status.category === "done" && needsAction(view) && (
               <SectionMessage appearance="warning" title="Work item is Done, finding still open">
                 <Text>No passing check has been recorded for the current artifact revision. Moving the work item to Done does not resolve this finding.</Text>
               </SectionMessage>
@@ -555,17 +347,17 @@ function WorkItem({ view, isReadingAgain, isReadingAgainNow, onAnswered, onFaile
           <Text>{workItem === "UNAVAILABLE" ? "Work item unavailable" : workItemText(workItem)}</Text>
         )}
         {closing !== undefined && <Text>{closing}</Text>}
-        {offersCreate && (
+        {offersCreate(view) && (
           <Inline space="space.100" alignBlock="center">
             <Button
-              isDisabled={isWaiting}
+              isDisabled={!isIdle(drawn)}
               onClick={() => {
-                send();
+                guard.createWorkItem(drawn.turn);
               }}
             >
               Create work item
             </Button>
-            {isCalling && <Spinner />}
+            {drawn.operation?.kind === "WORK_ITEM" && <Spinner />}
           </Inline>
         )}
         {failureOfItsOwn !== undefined && (
@@ -579,24 +371,21 @@ function WorkItem({ view, isReadingAgain, isReadingAgainNow, onAnswered, onFaile
 }
 
 type OpenOutcomeProps = {
+  view: FindingView;
   recovery: Recovery;
   // What the resolver answered to the last call for this work item.
   lastAnswer: string | undefined;
-  canAct: boolean;
-  offersCreateAnyway: boolean;
-  isWaiting: boolean;
-  isCalling: boolean;
-  onCheckAgain: () => void;
-  onCreateAnyway: () => void;
+  guard: FindingGuard;
 };
 
 // The recovery of a work item whose outcome is open, for PENDING_CREATE and for UNCERTAIN.
 // Until retryNotBefore its buttons wait, and the time is shown as the local one.
-function OpenOutcome({ recovery, lastAnswer, canAct, offersCreateAnyway, isWaiting, isCalling, onCheckAgain, onCreateAnyway }: OpenOutcomeProps) {
+function OpenOutcome({ view, recovery, lastAnswer, guard }: OpenOutcomeProps) {
   const [now, setNow] = useState(() => new Date().toISOString());
-  const [isAsking, setIsAsking] = useState(false);
-  const actions = recoveryActions(recovery, now);
-  const hasTimeCome = actions.length > 0;
+  const { drawn } = guard;
+  const canAct = view.canCreateWorkItem;
+  const hasTimeCome = recoveryActions(recovery, now).length > 0;
+  const question = drawn.session?.kind === "CREATE_ANYWAY" ? drawn.session : undefined;
 
   // Coordinator, 13 Dec: the buttons become active by themselves when the time has come. The
   // clock is read every second, and not once after the time that is left, which a timer of a tab
@@ -629,29 +418,35 @@ function OpenOutcome({ recovery, lastAnswer, canAct, offersCreateAnyway, isWaiti
       {canAct && (
         <Inline space="space.100" alignBlock="center">
           <ButtonGroup>
-            <Button isDisabled={isWaiting || !actions.includes("CHECK_AGAIN")} onClick={onCheckAgain}>
+            <Button
+              isDisabled={!isIdle(drawn) || !offersCheckAgain(view, now)}
+              onClick={() => {
+                guard.checkAgain(drawn.turn);
+              }}
+            >
               Check again
             </Button>
             {/* The resolver creates for a finding that needs action and for no other. */}
-            {offersCreateAnyway && (
+            {needsAction(view) && (
               <Button
-                isDisabled={isWaiting || !actions.includes("CREATE_ANYWAY")}
+                isDisabled={!isIdle(drawn) || !offersCreateAnyway(view, now)}
                 onClick={() => {
-                  setIsAsking(true);
+                  guard.askCreateAnyway(drawn.turn);
                 }}
               >
                 Create anyway
               </Button>
             )}
           </ButtonGroup>
-          {isCalling && <Spinner />}
+          {drawn.operation?.kind === "WORK_ITEM" && <Spinner />}
         </Inline>
       )}
       <ModalTransition>
-        {isAsking && (
+        {question !== undefined && (
           <Modal
+            key={question.token}
             onClose={() => {
-              setIsAsking(false);
+              guard.closeModal(question.token);
             }}
           >
             <ModalHeader>
@@ -664,22 +459,19 @@ function OpenOutcome({ recovery, lastAnswer, canAct, offersCreateAnyway, isWaiti
               <Button
                 appearance="subtle"
                 onClick={() => {
-                  setIsAsking(false);
+                  guard.closeModal(question.token);
                 }}
               >
                 Cancel
               </Button>
               {/* The create that is confirmed is sent from here and from nowhere else.
-                  The modal closes with it, so the answer is shown by the section, or by the page.
-                  The question stays open when the
-                  finding is read again, and nothing is confirmed for a finding that no longer needs
-                  action or a user who can no longer create issues. */}
+                  The question closes with it. The guard confirms for
+                  the question that is open, and for a view that still offers the create. */}
               <Button
                 appearance="primary"
-                isDisabled={isWaiting || !canAct || !offersCreateAnyway}
+                isDisabled={isBusy(drawn) || !offersCreateAnyway(view, now)}
                 onClick={() => {
-                  setIsAsking(false);
-                  onCreateAnyway();
+                  guard.confirmCreateAnyway(question.token);
                 }}
               >
                 Create anyway
