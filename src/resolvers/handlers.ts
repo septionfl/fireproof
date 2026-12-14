@@ -249,8 +249,9 @@ function isDoneAndNotVerified(state: FindingState, row: FindingRow): boolean {
   return verdictGroup(state.live.verdict) === "NEEDS_ACTION" && typeof workItem === "object" && workItem.forCurrentRevision && workItem.status.category === "done";
 }
 
-// The view and the search do not depend on each other.
-async function pageOf(app: AppDeps, jira: JiraClient, projectId: string, assessmentId: string): Promise<AssessmentPage | undefined> {
+// The view and the search do not depend on each other. Exported for the action of the Rovo
+// agent, which answers from this page, so that the two count alike.
+export async function pageOf(app: AppDeps, jira: JiraClient, projectId: string, assessmentId: string): Promise<AssessmentPage | undefined> {
   const [view, issues] = await Promise.all([getAssessmentView(app, assessmentId), remediationIssuesOf(jira, projectId)]);
   if (view === undefined) {
     return undefined;
