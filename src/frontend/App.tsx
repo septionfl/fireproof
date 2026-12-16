@@ -8,6 +8,7 @@ import { SHOW_DEV_PANEL } from "./flags";
 import { chosenValue, newestFirst } from "./labels";
 import { AssessmentDetail } from "./screens/AssessmentDetail";
 import { FindingDetail } from "./screens/FindingDetail";
+import { useFindingOperations } from "./screens/finding-guard";
 import { ImportBundle, Onboarding } from "./screens/Onboarding";
 import { Settings } from "./screens/Settings";
 
@@ -22,6 +23,9 @@ export function App() {
   // Counts the resets of Settings, so that the assessments are read again after each, also when
   // their screen was opened while the reset was under way.
   const [resets, setResets] = useState(0);
+  // The write of the screen of a finding that is under way. It is kept here, because that
+  // screen is mounted anew every time the user comes back to a finding.
+  const findingOperations = useFindingOperations();
 
   return (
     <Stack space="space.300">
@@ -54,7 +58,7 @@ export function App() {
       {(view.name === "home" || view.name === "assessment") && (
         <Assessments key={resets} openId={view.name === "assessment" ? view.id : undefined} onNavigate={setView} onImportFailedUnseen={setUnseenFailure} />
       )}
-      {view.name === "finding" && <FindingDetail key={view.id} findingId={view.id} onFailedUnseen={setUnseenFailure} />}
+      {view.name === "finding" && <FindingDetail key={view.id} findingId={view.id} operations={findingOperations} onFailedUnseen={setUnseenFailure} />}
       {view.name === "settings" && (
         <Settings
           onReset={() => {
@@ -70,9 +74,9 @@ export function App() {
 }
 
 // What the resolver refused of a call whose modal was
-// closed before the answer came: an import, a revalidation or a reset. It stays until it is
-// dismissed or the next such call is sent. App shows it, because the user may have left the screen
-// of the modal by then.
+// closed before the answer came: an import, a revalidation or a reset. And of a write of a
+// finding whose screen was left before the answer came. It stays until it is dismissed or the next
+// such call is sent. App shows it, because the user may have left the screen of the call by then.
 function UnseenFailure({ message, onDismiss }: { message: string | undefined; onDismiss: () => void }) {
   if (message === undefined) {
     return null;

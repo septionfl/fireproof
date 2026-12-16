@@ -29,7 +29,7 @@ import { VERDICT_LABELS, describeConstraint, describeProven } from "../../engine
 import { verdictGroup } from "../../engine/group";
 import type { FindingView, Recovery } from "../../resolvers/views";
 import { BASIS_SHORT, VERDICT_APPEARANCE, evidenceSourceLabel, recoveryActions, specPrefix, workItemText } from "../labels";
-import { isBusy, isIdle, needsAction, offersCheck, offersCheckAgain, offersCreate, offersCreateAnyway, offersRevalidation, useFindingGuard, type FindingGuard } from "./finding-guard";
+import { isBusy, isIdle, needsAction, offersCheck, offersCheckAgain, offersCreate, offersCreateAnyway, offersRevalidation, useFindingGuard, type FindingGuard, type FindingOperations } from "./finding-guard";
 
 const EVIDENCE_HEAD = {
   cells: [
@@ -59,6 +59,8 @@ function shortHash(hash: string): string {
 
 type Props = {
   findingId: string;
+  // The write that is under way, which App keeps while this screen comes and goes.
+  operations: FindingOperations;
   // For an import: the text of a failure that the screen can no longer show, and
   // undefined when the next call of that kind is sent.
   onFailedUnseen: (message: string | undefined) => void;
@@ -67,8 +69,8 @@ type Props = {
 // FindingDetail. The screen is mounted anew for another finding, so it starts
 // as loading each time. Every call of the screen is sent by its guard, which is here and so
 // stays while a reading that failed has its message in the place of the finding.
-export function FindingDetail({ findingId, onFailedUnseen }: Props) {
-  const guard = useFindingGuard(findingId, onFailedUnseen);
+export function FindingDetail({ findingId, operations, onFailedUnseen }: Props) {
+  const guard = useFindingGuard(findingId, operations, onFailedUnseen);
   const { view } = guard.drawn;
 
   if (view.status === "loading") {

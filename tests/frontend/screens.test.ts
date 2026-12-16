@@ -10,6 +10,7 @@ import { openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-re
 import { hashJson } from "../../src/engine/canonical";
 import { App } from "../../src/frontend/App";
 import { FindingDetail } from "../../src/frontend/screens/FindingDetail";
+import { useFindingOperations } from "../../src/frontend/screens/finding-guard";
 import { HANDLERS, type HandlerDeps } from "../../src/resolvers/handlers";
 import { CASE_T } from "../../src/sample/case-t";
 import { buildMaxBundle } from "../../src/sample/max-bundle";
@@ -1736,9 +1737,11 @@ test("a call for a work item that fails after the finding was left shows what th
 // The button that opens the modal waits for every call of the screen,
 // which the test of every trigger below holds, and the screen of the app has one reading at a time.
 // The rule stays, and is held here where the screen is given another finding while the reading of
-// the first is under way.
+// the first is under way. On the app it is held where a finding is opened again while a check
+// is under way, further down.
 function TwoFindings({ first, second }: { first: string; second: string }) {
   const [findingId, setFindingId] = useState(first);
+  const operations = useFindingOperations();
   return createElement(
     Stack,
     null,
@@ -1748,7 +1751,7 @@ function TwoFindings({ first, second }: { first: string; second: string }) {
       },
       children: "Show the other finding",
     }),
-    createElement(FindingDetail, { findingId, onFailedUnseen: () => undefined }),
+    createElement(FindingDetail, { findingId, operations, onFailedUnseen: () => undefined }),
   );
 }
 
@@ -2422,6 +2425,352 @@ test("while the modal of a revalidation or the question of Create anyway is open
   });
   expect(enabledOnThePage(page, BEGINS_A_WRITE)).toEqual(["Run check", REVALIDATE_OPENER, CHECK_AGAIN, CREATE_ANYWAY]);
   expect(page.invoked.filter((handler) => handler === "createRemediation")).toHaveLength(1);
+});
+
+// The previous guard
+// held its rules for one mounting of the screen, and the app mounts the screen anew every time the
+// user comes back to a finding. The write that is under way is kept by App now, and a callback of
+// a screen that was taken away begins nothing.
+
+async function goesBackToTheAssessment(page: Page): Promise<void> {
+  press(page, "Assessments");
+  await shows(page, SAMPLE_SUMMARY);
+}
+
+async function opensCaseTAgain(page: Page): Promise<void> {
+  await goesBackToTheAssessment(page);
+  pressInspect(page, "case-t");
+  await shows(page, CASE_T_HEADING);
+}
+
+// A revalidation with the fixed artifact is sent, and its call is kept before the handler runs.
+// Esc closes its modal, and the user goes back to the assessment.
+async function leavesCaseTWhileARevalidationIsUnderWay(page: Page): Promise<{ release: () => void }> {
+  await opensTheRevalidationModalWithTheFixedArtifact(page);
+  const revalidating = holdNext("runCheck");
+  setBothClocks(page, "2026-12-12T03:03:00.000Z");
+  press(page, "Revalidate");
+  await vi.waitFor(() => {
+    expect(revalidating.hasItsCall()).toBe(true);
+  });
+  propFunctionOf(modalOf(page), "onClose")();
+  await goesBackToTheAssessment(page);
+  return revalidating;
+}
+
+// Finding A1, the schedule of the review. The screen that was mounted anew knew nothing of the
+// check that the screen before it had sent: its buttons were enabled, a second revalidation was
+// sent beside the first, and the one without a change took the claim back to the artifact of
+// before (seen on 1dcb8e1: 474e96eeb9da, then 2227ca22933c, then 474e96eeb9da again).
+test("a finding that is opened again while a revalidation is under way begins no write until the check and the reading after it are answered", async () => {
+  const page = openApp(ADMIN);
+  const revalidating = await leavesCaseTWhileARevalidationIsUnderWay(page);
+  const given = givenFromNowOn();
+  pressInspect(page, "case-t");
+  await shows(page, CASE_T_HEADING);
+  const callsBefore = page.invoked.length;
+
+  // The screen has the finding of before the check, and a click on a button of it begins nothing.
+  expect(textsOf(page.doc(), "Lozenge")).toEqual(["Confirmed conflict"]);
+  for (const text of ["Run check", REVALIDATE_OPENER, CREATE]) {
+    propFunctionOf(screenButtonOf(page, text), "onClick")();
+  }
+  await callsOfThisTurnAreSent();
+  expect(page.invoked.slice(callsBefore)).toEqual([]);
+  expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+
+  const reading = holdNextAnswer("getFinding");
+  revalidating.release();
+  await vi.waitFor(() => {
+    expect(reading.isAnswered()).toBe(true);
+  });
+  expect(enabledOnThePage(page, BEGINS_A_WRITE)).toEqual([]);
+  reading.release();
+  await showsVerdict(page, "Selected check passed");
+  await isEnabledOnScreen(page, REVALIDATE_OPENER);
+
+  // From when the finding was opened again, a button that begins a write was enabled on the
+  // artifact of after the check, and on no other.
+  const claimsWhereEnabled = given.flatMap((entry) =>
+    "document" in entry && enabledIn(entry.document, BEGINS_A_WRITE).length > 0 ? textsOf(entry.document).filter((text) => text.includes(" on artifact revision ")) : [],
+  );
+  expect([...new Set(claimsWhereEnabled)]).toEqual([`MedicationRequest.dosageInstruction on artifact revision ${FIXED_12}`]);
+  // The call is noted when its hold lets it go.
+  expect(page.invoked.slice(callsBefore)).toEqual(["runCheck", "getFinding"]);
+
+  press(page, REVALIDATE_OPENER);
+  await shows(page, REVALIDATE_LABEL);
+  const sent = sentFromNowOn();
+  setBothClocks(page, "2026-12-12T03:04:00.000Z");
+  press(page, "Revalidate");
+  await vi.waitFor(() => {
+    expect(sent).toHaveLength(2);
+    expect(buttonOf(page, REVALIDATE_OPENER).props.isDisabled).not.toBe(true);
+  });
+  const revisionSent: unknown = JSON.parse(RevalidationSchema.parse(sent.at(0)).payload.revisionJson);
+  expect(hashJson(revisionSent).slice(0, 12)).toBe(FIXED_12);
+  expect(textsOf(page.doc(), "Lozenge")).toEqual(["Selected check passed"]);
+  expect(textsOf(page.doc())).toContain(`MedicationRequest.dosageInstruction on artifact revision ${FIXED_12}`);
+});
+
+// The screen that was mounted anew has a reading of its own under way
+// when the check of the screen before it is answered, and reads again. The answer to its first
+// reading, which is of before the check, arrives last and is dropped.
+test("the first reading of a finding that was opened again is dropped when it is answered after the reading that follows the check", async () => {
+  const page = openApp(ADMIN);
+  const revalidating = await leavesCaseTWhileARevalidationIsUnderWay(page);
+  const firstReading = holdNextAnswer("getFinding");
+  pressInspect(page, "case-t");
+  await vi.waitFor(() => {
+    expect(firstReading.isAnswered()).toBe(true);
+  });
+
+  revalidating.release();
+  await showsVerdict(page, "Selected check passed");
+  firstReading.release();
+  await callsOfThisTurnAreSent();
+
+  expect(textsOf(page.doc(), "Lozenge")).toEqual(["Selected check passed"]);
+  expect(textsOf(page.doc())).toContain(`MedicationRequest.dosageInstruction on artifact revision ${FIXED_12}`);
+  await isEnabledOnScreen(page, REVALIDATE_OPENER);
+});
+
+type Kept = { what: string; handOver: () => void };
+
+function clicksKeptOf(page: Page, buttons: string[]): Kept[] {
+  return buttons.map((text) => {
+    const button = screenButtonOf(page, text);
+    expect(button.props.isDisabled, text).not.toBe(true);
+    return { what: text, handOver: propFunctionOf(button, "onClick") };
+  });
+}
+
+// Every kind of callback that begins a write, or the modal of one, each kept while its button is
+// enabled.
+const KEPT_CALLBACKS: { of: string; keep: (page: Page) => Promise<Kept[]> }[] = [
+  {
+    of: "the page of a confirmed conflict",
+    keep: async (page) => {
+      await confirmsTheConflictOfCaseT(page);
+      return clicksKeptOf(page, ["Run check", REVALIDATE_OPENER, CREATE]);
+    },
+  },
+  {
+    of: "the modal of a revalidation",
+    keep: async (page) => {
+      await opensTheRevalidationModalWithTheFixedArtifact(page);
+      const field = propFunctionOf(textAreaOf(page), "onChange");
+      return [
+        {
+          what: "the field of the modal",
+          handOver: () => {
+            field({ target: { value: JSON.stringify(CASE_T.artifactFixed) } });
+          },
+        },
+        ...clicksKeptOf(page, ["Revalidate"]),
+      ];
+    },
+  },
+  {
+    of: "the page of an open outcome",
+    keep: async (page) => {
+      await hasAnOpenOutcomeWhoseTimeHasCome(page, "none");
+      return clicksKeptOf(page, [CHECK_AGAIN, CREATE_ANYWAY]);
+    },
+  },
+  {
+    of: "the question of Create anyway",
+    keep: async (page) => {
+      await hasAnOpenOutcomeWhoseTimeHasCome(page, "none");
+      pressOnScreen(page, CREATE_ANYWAY);
+      await shows(page, CREATE_ANYWAY_QUESTION);
+      return [{ what: "the confirmation of Create anyway", handOver: propFunctionOf(confirmationOfCreateAnyway(page), "onClick") }];
+    },
+  },
+];
+
+// Where the user is when a callback of the screen that was left is handed over.
+const AFTER_THE_FINDING: { was: string; leave: (page: Page, permissions: Permission[]) => Promise<void> }[] = [
+  {
+    was: "left for Settings",
+    leave: async (page) => {
+      press(page, "Settings");
+      await vi.waitFor(() => {
+        expect(textsOf(page.doc(), "Heading")).toEqual(SETTINGS_HEADINGS);
+      });
+    },
+  },
+  {
+    was: "opened again",
+    leave: async (page) => {
+      await opensCaseTAgain(page);
+      await isEnabledOnScreen(page, REVALIDATE_OPENER);
+    },
+  },
+  {
+    // The fake Jira reads the list at every call.
+    was: "opened again by a user who can no longer write",
+    leave: async (page, permissions) => {
+      await goesBackToTheAssessment(page);
+      permissions.splice(0, permissions.length, "BROWSE_PROJECTS");
+      pressInspect(page, "case-t");
+      await shows(page, CASE_T_HEADING);
+      expect(enabledOnThePage(page, BEGINS_A_WRITE)).toEqual([]);
+    },
+  },
+];
+
+// Finding A2: a callback of a screen that was taken away was refused when its answer came, and not
+// when it was handed over. The guard of that screen still had its finding, so "Create work item"
+// created MHI-1 while the user was in Settings, Revalidate sent its text, the confirmation sent
+// confirmCreateAnyway, and a user who had lost CREATE_ISSUES since sent a create that the resolver
+// then refused.
+test.each(KEPT_CALLBACKS.flatMap((kept) => AFTER_THE_FINDING.map((after) => ({ ...kept, ...after }))))(
+  "the callbacks of $of begin nothing after the finding was $was",
+  async ({ keep, leave }) => {
+    const permissions = [...ADMIN];
+    const page = openApp(permissions);
+    const kept = await keep(page);
+    await leave(page, permissions);
+    const callsBefore = page.invoked.length;
+    const issuesBefore = page.jira.created.length;
+
+    for (const { what, handOver } of kept) {
+      handOver();
+      await callsOfThisTurnAreSent();
+      expect(page.invoked.slice(callsBefore), what).toEqual([]);
+    }
+
+    expect(page.jira.created).toHaveLength(issuesBefore);
+    expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+    // The finding is as it was: the conflict on the artifact of the sample.
+    permissions.splice(0, permissions.length, ...ADMIN);
+    await opensCaseTAgain(page);
+    expect(textsOf(page.doc(), "Lozenge").at(0)).toBe("Confirmed conflict");
+    expect(textsOf(page.doc())).toContain(`MedicationRequest.dosageInstruction on artifact revision ${MISSING_12}`);
+  },
+);
+
+// The call was sent before the user left, so what the
+// resolver refuses of it is shown by App, also when a screen of the finding is there again. That
+// screen waits for the call, and lets its buttons go when the call is answered.
+test("a revalidation that is refused after its finding was opened again shows what the resolver refuses on the page, and the finding can be written again", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  press(page, REVALIDATE_OPENER);
+  await shows(page, REVALIDATE_LABEL);
+  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: '{ "synthetic-marker": ' } });
+  const revalidating = holdNext("runCheck");
+  press(page, "Revalidate");
+  await vi.waitFor(() => {
+    expect(revalidating.hasItsCall()).toBe(true);
+  });
+  propFunctionOf(modalOf(page), "onClose")();
+  await opensCaseTAgain(page);
+  expect(enabledOnThePage(page, BEGINS_A_WRITE)).toEqual([]);
+  expect(errorsOf(page)).toEqual([]);
+
+  revalidating.release();
+
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual(["The input failed validation."]);
+  });
+  await isEnabledOnScreen(page, REVALIDATE_OPENER);
+  expect(enabledOnThePage(page, BEGINS_A_WRITE)).toEqual(["Run check", REVALIDATE_OPENER, CREATE]);
+  expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+  expect(JSON.stringify(page.doc())).not.toContain("synthetic-marker");
+  press(page, "Dismiss");
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual([]);
+  });
+});
+
+// The same for a call for a work item, after which the finding is read again whatever the answer:
+// the screen that is there reads it.
+test("a create that is refused after its finding was opened again shows what the resolver refuses on the page, and the finding is read again", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  page.jira.failNext("createIssue", new JiraError(400, "synthetic rejection"));
+  const creating = holdNext("createRemediation");
+  pressOnScreen(page, CREATE);
+  await vi.waitFor(() => {
+    expect(creating.hasItsCall()).toBe(true);
+  });
+  await opensCaseTAgain(page);
+  expect(enabledOnThePage(page, BEGINS_A_WRITE)).toEqual([]);
+  const sent = sentFromNowOn();
+
+  creating.release();
+
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual([COULD_NOT_COMPLETE]);
+  });
+  await isEnabledOnScreen(page, CREATE);
+  // The create was sent before, and is answered now: what is sent from here on is the reading.
+  expect(handlersOf(sent)).toEqual(["getFinding"]);
+  expect(page.jira.created).toEqual([]);
+  press(page, "Dismiss");
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual([]);
+  });
+});
+
+// The same for "Run check", which has no modal. Until then, what the resolver refused of it
+// was shown by the screen that sent it, and by nothing when that screen was gone. The finding of
+// this check is gone with the reset of another tab.
+test("a check that fails after the finding was left shows what the resolver refuses on the page, until it is dismissed", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  const checking = holdNext("runCheck");
+  pressOnScreen(page, "Run check");
+  await vi.waitFor(() => {
+    expect(checking.hasItsCall()).toBe(true);
+  });
+  press(page, "Settings");
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc(), "Heading")).toEqual(SETTINGS_HEADINGS);
+  });
+  expect(await host.command("invoke", { functionKey: "resetDemo", payload: { confirm: true } })).toEqual({ ok: true, data: { reset: true } });
+
+  checking.release();
+
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual(["This item could not be found."]);
+  });
+  press(page, "Dismiss");
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual([]);
+  });
+});
+
+// The message stays until it is dismissed or the next such call is sent. For a check
+// that is the next check of the screen of a finding, as it is for a revalidation.
+test("what the page shows of a check that failed after the finding was left is taken away by the next check", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  const checking = holdNext("runCheck");
+  pressOnScreen(page, "Run check");
+  await vi.waitFor(() => {
+    expect(checking.hasItsCall()).toBe(true);
+  });
+  await goesBackToTheAssessment(page);
+  // Jira fails when the handler of the check asks for the permissions of the user.
+  page.jira.failNext("myPermissions", new JiraError(503, "synthetic outage"));
+  checking.release();
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual([COULD_NOT_COMPLETE]);
+  });
+  pressInspect(page, "case-t");
+  await shows(page, CASE_T_HEADING);
+  await isEnabledOnScreen(page, "Run check");
+
+  pressOnScreen(page, "Run check");
+
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual([]);
+  });
+  await isEnabledOnScreen(page, "Run check");
+  expect(textsOf(page.doc(), "Lozenge")).toEqual(["Confirmed conflict"]);
 });
 
 const RESET_QUESTION = "Starts a fresh dataset; previous demo records are no longer shown. Jira work items are not deleted.";
