@@ -2,9 +2,14 @@ import { readFileSync } from "node:fs";
 
 import { afterEach, expect, test, vi } from "vitest";
 
+import { kvsAsKvLike } from "../../src/adapters/kv";
+import { openKvsRepository } from "../../src/adapters/kvs-repo";
+import { hashJson } from "../../src/engine/canonical";
 import { handler as projectPageHandler } from "../../src/resolvers/index";
 import { handler } from "../../src/resolvers/issue-panel";
+import { CASE_T } from "../../src/sample/case-t";
 import { fakeForgeStorage } from "../helpers/fake-forge-storage";
+import { seqGen } from "../helpers/generation-ids";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -131,4 +136,102 @@ test("the deployed issueFinding asks Jira as the user, reads the storage of the 
   ]);
   expect(storedBefore.length).toBeGreaterThan(0);
   expect([...storage.stored]).toEqual(storedBefore);
+});
+
+const ON_THE_WORK_ITEM = { extension: { project: { id: "10000" }, issue: { id: "10007" } } };
+
+type Runtime = {
+  storage: ReturnType<typeof fakeForgeStorage>;
+  // The path of every request to the storage, in call order.
+  storagePaths: string[];
+  // From now on Jira gives the user these permissions, in every project.
+  userMay: (permissions: readonly string[]) => void;
+};
+
+// The runtime of Forge, as @forge/api and @forge/kvs reach it: one function for Jira and for the
+// storage (tests/rovo/index.test.ts). The user may do everything, and the search of Jira shows no
+// issue.
+function forgeRuntime(): Runtime {
+  const storage = fakeForgeStorage();
+  const storagePaths: string[] = [];
+  let granted: readonly string[] = ["BROWSE_PROJECTS", "ADMINISTER_PROJECTS", "CREATE_ISSUES"];
+  vi.stubGlobal("__forge_fetch__", (target: object, path: string, init: { body: string }) => {
+    if ("remote" in target && target.remote === "jira") {
+      const answer = path === "/rest/api/3/search/jql" ? { issues: [] } : { permissions: Object.fromEntries(granted.map((permission) => [permission, { havePermission: true }])) };
+      return Promise.resolve(Response.json(answer));
+    }
+    storagePaths.push(path);
+    return storage.fetch(target, path, init);
+  });
+  return {
+    storage,
+    storagePaths,
+    userMay: (permissions) => {
+      granted = permissions;
+    },
+  };
+}
+
+// The sample is loaded into project 10000 through the resolver of the project page, and its
+// finding of case-t is given the work item 10007, as tests/resolvers/handlers.test.ts gives it.
+async function caseTHasTheWorkItem(): Promise<void> {
+  const loaded = await projectPageHandler({ call: { functionKey: "loadSample", payload: {} }, context: { extension: { project: { id: "10000" } } } }, PRINCIPAL);
+  expect(loaded).toMatchObject({ ok: true, data: { created: true } });
+  const repo = await openKvsRepository(kvsAsKvLike, "10000", seqGen());
+  const findingId = (await repo.listAssessments()).at(0)?.mappings.find((candidate) => candidate.artifactName === "case-t")?.findingId;
+  const stored = findingId === undefined ? undefined : await repo.getFinding(findingId);
+  if (stored === undefined) {
+    throw new Error("the sample has no finding of case-t");
+  }
+  await repo.putFinding(
+    {
+      ...stored,
+      remediation: { state: "CREATED", correlationKey: "0123456789ab", issueId: "10007", issueKey: "MHI-7", createdAt: "2026-12-11T03:30:00.000Z", forArtifactHash: hashJson(CASE_T.artifactMissing) },
+    },
+    stored.revision,
+  );
+}
+
+// @forge/resolver 2.0.2 gives a function the empty
+// object for a payload that is falsy (out/index.js: "payload || {}"), as it does for the eight
+// functions of the project page. The three tests below hold that behaviour of the SDK as it is
+// now; it is no rule of the app. A payload that the SDK made empty names nothing, so the project,
+// the issue and the permissions are still the ones of the context.
+const FALSY_PAYLOADS = [false, 0, null, ""];
+
+test.each(FALSY_PAYLOADS)("the deployed issueFinding answers the payload %j as it answers the empty object, and writes nothing", async (payload) => {
+  const runtime = forgeRuntime();
+  await caseTHasTheWorkItem();
+  const storedBefore = structuredClone([...runtime.storage.stored]);
+
+  const answer = await handler({ call: { functionKey: "issueFinding", payload }, context: ON_THE_WORK_ITEM }, PRINCIPAL);
+
+  expect(answer).toMatchObject({ ok: true, data: { assessmentName: "Meridian sample migration", artifactName: "case-t", elementId: "MedicationRequest.dosageInstruction" } });
+  expect(answer).toEqual(await handler({ call: { functionKey: "issueFinding", payload: {} }, context: ON_THE_WORK_ITEM }, PRINCIPAL));
+  expect([...runtime.storage.stored]).toEqual(storedBefore);
+});
+
+test.each(FALSY_PAYLOADS)("the deployed issueFinding refuses the payload %j of a user without BROWSE_PROJECTS, before the storage is read", async (payload) => {
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const runtime = forgeRuntime();
+  await caseTHasTheWorkItem();
+  runtime.userMay([]);
+  const requestsBefore = runtime.storagePaths.length;
+
+  const answer = await handler({ call: { functionKey: "issueFinding", payload }, context: ON_THE_WORK_ITEM }, PRINCIPAL);
+
+  expect(answer).toEqual({ ok: false, error: { code: "FORBIDDEN", message: "You need the BROWSE_PROJECTS permission in this project." } });
+  expect(requestsBefore).toBeGreaterThan(0);
+  expect(runtime.storagePaths.slice(requestsBefore)).toEqual([]);
+});
+
+test.each(FALSY_PAYLOADS)("the deployed issueFinding looks for the issue in the project of the context only, with the payload %j", async (payload) => {
+  const runtime = forgeRuntime();
+  await caseTHasTheWorkItem();
+  const storedBefore = structuredClone([...runtime.storage.stored]);
+
+  const answer = await handler({ call: { functionKey: "issueFinding", payload }, context: { extension: { project: { id: "20000" }, issue: { id: "10007" } } } }, PRINCIPAL);
+
+  expect(answer).toEqual({ ok: true, data: "NOT_LINKED" });
+  expect([...runtime.storage.stored]).toEqual(storedBefore);
 });
