@@ -288,11 +288,12 @@ export async function runCheck(deps: AppDeps, findingId: string, actor: Actor, n
   return stored.state;
 }
 
-// A work item is closed by a check, and not by its status in Jira, when a run that is later
-// than the work item passed for the artifact revision, the target spec and the target constraint
-// that the finding has now, with this version of the evaluator, and the finding is in the group
-// "Evidence still valid". Both times are stored in the canonical form, where a later instant
-// is a greater text and the same instant is the same text.
+// A finding is resolved by a check, and not by the status of
+// its work item in Jira, when a run that is later than the work item passed for the artifact
+// revision, the target spec and the target constraint that the finding has now, with this version
+// of the evaluator, and the finding is in the group "Evidence still valid". Both times are
+// stored in the canonical form, where a later instant is a greater text and the same instant is
+// the same text.
 export function closedByCheckAfterWorkItem(state: FindingState, checkRuns: CheckRun[]): boolean {
   const { remediation } = state.finding;
   const { live } = state;

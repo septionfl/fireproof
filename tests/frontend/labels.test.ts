@@ -505,9 +505,19 @@ test("a time without a locale and a zone is the one of the reader", () => {
 // A day that the calendar does not have is no time. Date
 // reads 30 February as 2 March, and 29 February of 2026, which is no leap year, as 1 March. A text
 // that does not begin with a day in the stored form has no day to check, and is no time.
-test.each(["", "not a time", "2026-13-45T00:00:00.000Z", "2026-02-30T03:42:00.000Z", "2026-02-29T03:42:00.000Z", "12/17/2026"])("a text that is no time is shown as it is: %j", (text) => {
+test.each(["", "not a time", "2026-13-45T00:00:00.000Z", "2026-02-30T03:42:00.000Z", "2026-02-29T03:42:00.000Z", "12/17/2026", "0000-01-01T03:42:00.000Z"])("a text that is no time is shown as it is: %j", (text) => {
   expect(formatTime(text)).toBe(text);
   expect(formatTime(text, "en-US", "UTC")).toBe(text);
+});
+
+// Date.UTC reads the years 0 to 99 as 1900 to
+// 1999, so a day of the years 0001 to 0099 was taken for a day that the calendar does not have.
+// A stored time has a year from 0001 to 9999, so the year 0000 is no time.
+test.each(["0001-01-01T03:42:00.000Z", "0099-02-28T03:42:00.000Z"])("a time of a year before 0100 is shown as Intl.DateTimeFormat shows it: %s", (iso) => {
+  const direct = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(new Date(iso));
+
+  expect(formatTime(iso, "en-US", "UTC")).toBe(direct);
+  expect(direct).not.toBe(iso);
 });
 
 test("29 February of a leap year is a time", () => {

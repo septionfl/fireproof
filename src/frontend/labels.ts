@@ -236,14 +236,17 @@ const DAY_OF_A_STORED_TIME = /^(\d{4})-(\d{2})-(\d{2})/;
 // later day, 30 February as 2 March. So the day of the text is made a date, and it counts when
 // that date has the same year, month and day. A stored time begins with its day; a text
 // that does not has no day to check, and is no time.
+// Date.UTC reads the years 0 to 99 as 1900 to 1999, and
+// setUTCFullYear takes a year as it is. A stored time has a year from 0001 to 9999.
 function instantOf(iso: string): Date | undefined {
   const day = DAY_OF_A_STORED_TIME.exec(iso);
   if (day === null) {
     return undefined;
   }
   const [year, month, dayOfMonth] = [Number(day[1]), Number(day[2]), Number(day[3])];
-  const ofTheCalendar = new Date(Date.UTC(year, month - 1, dayOfMonth));
-  const isOfTheCalendar = ofTheCalendar.getUTCFullYear() === year && ofTheCalendar.getUTCMonth() === month - 1 && ofTheCalendar.getUTCDate() === dayOfMonth;
+  const ofTheCalendar = new Date(0);
+  ofTheCalendar.setUTCFullYear(year, month - 1, dayOfMonth);
+  const isOfTheCalendar = year >= 1 && ofTheCalendar.getUTCFullYear() === year && ofTheCalendar.getUTCMonth() === month - 1 && ofTheCalendar.getUTCDate() === dayOfMonth;
   const instant = new Date(iso);
   return isOfTheCalendar && !Number.isNaN(instant.getTime()) ? instant : undefined;
 }

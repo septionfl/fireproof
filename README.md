@@ -177,7 +177,7 @@ To see that the sample is not hard-coded, import another input. On the assessmen
 }
 ```
 
-If Rovo is available on the site, choose "Ask the Assurance Agent" on the assessment page to ask the agent about this project in Rovo Chat. You can also open the agent "ContextGuard Assurance Agent" from the Jira project and ask "Which claims need action after the specification upgrade, and why?". The agent reads the same results and only explains them.
+If Rovo is available on the site, choose "Ask the Assurance Agent" on the assessment page to ask the agent about this project in Rovo Chat. You can also open the agent "ContextGuard Assurance Agent" from the Jira project and ask "Which claims need action after the specification upgrade, and why?". The agent reads the newest assessment in the project and only explains its results.
 
 ## Supported scope
 

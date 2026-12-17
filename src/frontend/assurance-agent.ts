@@ -14,15 +14,21 @@ function fieldOf(value: unknown, name: string): unknown {
 
 // The key is the one of the Forge context, extension.project.key of a jira:projectPage.
 // The types of @forge/bridge 7.5.0 give extension no shape, so every step is read as unknown.
+// The key is trimmed, and a key of spaces only is no key. The
+// action of the agent refuses such a key, so the question would name no project.
 function projectKeyIn(context: unknown): string | undefined {
   const key = fieldOf(fieldOf(fieldOf(context, "extension"), "project"), "key");
-  return typeof key === "string" && key !== "" ? key : undefined;
+  const trimmed = typeof key === "string" ? key.trim() : "";
+  return trimmed === "" ? undefined : trimmed;
 }
 
 // The context is asked for only where Rovo is enabled, so a site without Rovo costs one
 // call of the bridge.
+// The answer comes from the page of Jira and its type is not
+// checked on the way, so only true itself counts. The text "false" is truthy.
 async function projectKeyWhereRovoIsEnabled(): Promise<string | undefined> {
-  if (!(await rovo.isEnabled())) {
+  const isEnabled: unknown = await rovo.isEnabled();
+  if (isEnabled !== true) {
     return undefined;
   }
   return projectKeyIn(await view.getContext());

@@ -18,11 +18,11 @@ No. The requester change is a relaxation, and ContextGuard reports it as one: no
 
 Sample and custom input go through the same import path; paste the bundle from the README to see different verdicts; 50/50 defined test cases pass in the repository.
 
-The 50 cases are F01–F50. `npx vitest run` on 17 December 2026 ran 49 test files with 1879 tests, and all passed. One of those tests imports the bundle of the README through the same handler as the app.
+The 50 cases are F01–F50. `npx vitest run` on 17 December 2026 ran 49 test files with 1886 tests, and all passed. One of those tests imports the bundle of the README through the same handler as the app.
 
 ## 5. How do you know old evidence is trustworthy?
 
-Only checks run by ContextGuard's current evaluator can confirm or refute a rule. External results count only when a project admin attests them with an execution reference, and they are labelled "admin-attested, not independently verified". External evidence that is not approved gives "Insufficient context". Evidence without an execution reference is rejected at import. A claim with no evidence gives "Revalidation required".
+Only checks run by ContextGuard's current evaluator can confirm or refute a rule. External results count only when a project admin attests them with an execution reference, and they are labelled "admin-attested, not independently verified". For supported, applicable claims, no evidence gives "Revalidation required". If evidence exists but none of it is trusted and complete, the result is "Insufficient context". Imported external results need an execution reference.
 
 ## 6. Does AI decide compliance?
 

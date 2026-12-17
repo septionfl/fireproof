@@ -4165,6 +4165,23 @@ test("where Rovo is not enabled the page of an assessment has no button for the 
   expect(logged).not.toHaveBeenCalled();
 });
 
+// The button is there only where the answer is true
+// itself. A text counts as no answer, also the text "false", which is truthy.
+test("when the host answers whether Rovo is enabled with the text \"false\", the page has no button for the agent and the Forge context is not asked for", async () => {
+  const logged = vi.spyOn(console, "error");
+  const page = openApp(ADMIN, undefined, { isEnabled: "false", context: CONTEXT_OF_DEMO, opens: true });
+  await loadsTheSample(page);
+  await vi.waitFor(() => {
+    expect(page.asked).toContain("isRovoEnabled");
+  });
+  await callsOfThisTurnAreSent();
+  await callsOfThisTurnAreSent();
+
+  expect(page.asked).toEqual(["isRovoEnabled"]);
+  expect(buttonsBesideTheImport(page)).toEqual([["Import assessment bundle", undefined]]);
+  expect(logged).not.toHaveBeenCalled();
+});
+
 // Points 1 and 2: beside "Import assessment bundle", and with the default appearance.
 test("where Rovo is enabled the page of an assessment has the button of the agent beside the one of the import, and it is no primary button", async () => {
   const page = openApp(ADMIN, undefined, { isEnabled: true, context: CONTEXT_OF_DEMO, opens: true });
@@ -4210,6 +4227,8 @@ test.each([
   { context: "no project", given: { extension: { type: "jira:projectPage" } } },
   { context: "a project whose key is an empty text", given: { extension: { type: "jira:projectPage", project: { id: "10000", key: "" } } } },
   { context: "a project whose key is no text", given: { extension: { type: "jira:projectPage", project: { id: "10000", key: 7 } } } },
+  // The action of the agent refuses such a key.
+  { context: "a project whose key is spaces only", given: { extension: { type: "jira:projectPage", project: { id: "10000", key: "   " } } } },
 ])("with $context in the Forge context the page has no button for the agent", async ({ given }) => {
   const logged = vi.spyOn(console, "error");
   const page = openApp(ADMIN, undefined, { isEnabled: true, context: given, opens: true });
@@ -4242,6 +4261,21 @@ test("a press on the button opens Rovo Chat with the agent of this app and the q
   expect(textsOf(page.doc())).not.toContain(ROVO_DID_NOT_OPEN);
   // It is no call of the resolver.
   expect(page.invoked).toEqual(invokedBefore);
+});
+
+// The key is trimmed, so the question names the key alone.
+test("spaces around the project key of the Forge context are left out of the question", async () => {
+  const context = { extension: { type: "jira:projectPage", project: { id: "10000", key: "  DEMO " } } };
+  const page = openApp(ADMIN, undefined, { isEnabled: true, context, opens: true });
+  await loadsTheSample(page);
+  await shows(page, ASK_THE_AGENT);
+
+  press(page, ASK_THE_AGENT);
+  await vi.waitFor(() => {
+    expect(page.rovoChats).toHaveLength(1);
+  });
+
+  expect(page.rovoChats).toStrictEqual([{ ...AGENT_OF_THE_MANIFEST, prompt: QUESTION_FOR_DEMO }]);
 });
 
 // It is no write, so it does not wait for the one write of the app.

@@ -536,6 +536,24 @@ test("unapproved custom import is untrusted", async () => {
   ]);
 });
 
+// Evidence that is not trusted is left out before
+// the rest is weighed, so a trusted check beside it counts as it does alone. Answer 5 of
+// docs/JUDGE_QA.md says "Insufficient context" only where none of the evidence is trusted.
+test("a trusted check beside an unapproved custom import retains the evidence", async () => {
+  const repo = new MemoryRepository();
+  const bundle = tighteningWith({
+    artifacts: [{ name: "y", revisions: [X_REVISION] }],
+    evidence: [checkSeed("y", "SOURCE", SYNTHETIC, DOSAGE), importSeed("y", SYNTHETIC, DOSAGE, { approved: false })],
+    mappings: [mapping("y", SYNTHETIC, DOSAGE)],
+  });
+  const { assessmentId } = await importBundle(depsOver(repo), bundle, ACTOR, "CUSTOM");
+
+  expect((await repo.listEvidence(assessmentId, "y")).map((record) => record.provenance.origin)).toEqual(["SERVER_CHECK", "ADMIN_ATTESTED"]);
+  expect(liveVerdictsOf((await viewOf(repo, assessmentId)).findings)).toEqual([
+    { artifact: "y", verdict: "RETAINED", reasonCode: "EVIDENCE_ENTAILS_TARGET", basis: "SERVER_CHECK" },
+  ]);
+});
+
 // V12-04: a value that the evaluator cannot read is stored as evidence and counts for nothing.
 test("artifact with an invalid shape is not counted", async () => {
   const repo = new MemoryRepository();
