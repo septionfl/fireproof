@@ -10,7 +10,7 @@ import { openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-re
 import { hashJson } from "../../src/engine/canonical";
 import { App } from "../../src/frontend/App";
 import { FindingDetail } from "../../src/frontend/screens/FindingDetail";
-import { useFindingOperations } from "../../src/frontend/screens/finding-guard";
+import { useWrites } from "../../src/frontend/writes";
 import { HANDLERS, type HandlerDeps } from "../../src/resolvers/handlers";
 import { CASE_T } from "../../src/sample/case-t";
 import { buildMaxBundle } from "../../src/sample/max-bundle";
@@ -1009,12 +1009,14 @@ test("a user who cannot administer the project sees the finding without the two 
 
 // A check never claims a success for a project that was reset meanwhile. The
 // finding of this view is gone with the reset of another tab, and the page says what the resolver
-// answers.
-test("what the resolver refuses of Run check is shown on the page", async () => {
+// answers. The finding is read again after a check that was refused. Here that
+// reading is refused as well, and then its text is the screen, as for every reading that fails.
+test("what the resolver refuses of Run check is shown on the page, and then what it refuses of the reading after it", async () => {
   const page = openApp(ADMIN);
   await inspects(page, "case-t");
   await showsVerdict(page, "Revalidation required");
   expect(await host.command("invoke", { functionKey: "resetDemo", payload: { confirm: true } })).toEqual({ ok: true, data: { reset: true } });
+  const reading = holdNextAnswer("getFinding");
 
   press(page, "Run check");
 
@@ -1022,6 +1024,14 @@ test("what the resolver refuses of Run check is shown on the page", async () => 
     expect(errorsOf(page)).toEqual(["This item could not be found."]);
   });
   expect(textsOf(page.doc(), "Lozenge")).toEqual(["Revalidation required"]);
+  await vi.waitFor(() => {
+    expect(reading.isAnswered()).toBe(true);
+  });
+  reading.release();
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc(), "Lozenge")).toEqual([]);
+  });
+  expect(errorsOf(page)).toEqual(["This item could not be found."]);
 });
 
 // For the second modal that sends a document: Esc closes it while the check is
@@ -1186,6 +1196,10 @@ test("a finding whose stored verdict is behind says that the verdict was recalcu
   press(page, "Revalidate");
   await vi.waitFor(() => {
     expect(errorsIn(modalOf(page))).toEqual(["ContextGuard could not complete this request. Try again."]);
+  });
+  // Cancel waits for the reading that follows the check that failed.
+  await vi.waitFor(() => {
+    expect(elementsOf(modalOf(page), "Button").filter((button) => button.props.isDisabled === true)).toEqual([]);
   });
   pressIn(modalOf(page), "Cancel");
 
@@ -1741,7 +1755,7 @@ test("a call for a work item that fails after the finding was left shows what th
 // is under way, further down.
 function TwoFindings({ first, second }: { first: string; second: string }) {
   const [findingId, setFindingId] = useState(first);
-  const operations = useFindingOperations();
+  const { writes: operations } = useWrites();
   return createElement(
     Stack,
     null,
@@ -1751,7 +1765,7 @@ function TwoFindings({ first, second }: { first: string; second: string }) {
       },
       children: "Show the other finding",
     }),
-    createElement(FindingDetail, { findingId, operations, onFailedUnseen: () => undefined }),
+    createElement(FindingDetail, { findingId, operations }),
   );
 }
 
@@ -2911,4 +2925,726 @@ test("while a reset is under way the button that opens its modal is disabled, an
   expect(errorsIn(modalOf(page))).toEqual([]);
   expect(errorsOf(page)).toEqual([NEEDS_ADMIN]);
   expect(page.invoked.filter((handler) => handler === "resetDemo")).toHaveLength(1);
+});
+
+// The app has one write at a time. The
+// writes of a finding, the sample, an import and a reset are kept by App, and while one of them
+// is under way no screen begins another. The modals of an import and of a reset have a session
+// each time they open, as the ones of a finding have, and a callback of a screen that was taken
+// away begins nothing. Two tabs remain a limitation.
+
+function buttonIn(element: ForgeDoc, text: string): ForgeDoc {
+  const button = elementsOf(element, "Button").find((candidate) => ownText(candidate) === text);
+  if (button === undefined) {
+    throw new Error(`there is no button "${text}" in the ${element.type}`);
+  }
+  return button;
+}
+
+async function hasNoModal(page: Page): Promise<void> {
+  await vi.waitFor(() => {
+    expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+  });
+}
+
+async function showsSettings(page: Page): Promise<void> {
+  press(page, "Settings");
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc(), "Heading")).toEqual(SETTINGS_HEADINGS);
+  });
+}
+
+async function loadsTheSample(page: Page): Promise<void> {
+  await shows(page, "Import assessment bundle");
+  press(page, LOAD_SAMPLE);
+  await shows(page, SAMPLE_SUMMARY);
+}
+
+// Keeps the next answer of Jira about the permissions of the user. A handler asks for them before
+// it opens the repository, so its call has begun and has written nothing (finding 1).
+function holdNextPermissions(page: Page): { release: () => void; isAsked: () => boolean } {
+  let isAsked = false;
+  const held = {
+    release: (): void => {
+      throw new Error("no question for the permissions is held");
+    },
+    isAsked: (): boolean => isAsked,
+  };
+  vi.spyOn(page.jira.client, "myPermissions").mockImplementationOnce(() => {
+    isAsked = true;
+    return new Promise((resolve) => {
+      held.release = () => {
+        resolve(new Set(ADMIN));
+      };
+    });
+  });
+  return held;
+}
+
+const WRITES_OF_A_FINDING: { write: string; send: (page: Page) => Promise<void> }[] = [
+  {
+    write: "a revalidation",
+    send: async (page) => {
+      await revalidatesWithTheFixedArtifact(page);
+      propFunctionOf(modalOf(page), "onClose")();
+    },
+  },
+  {
+    write: "Create work item",
+    send: (page) => {
+      pressOnScreen(page, CREATE);
+      return Promise.resolve();
+    },
+  },
+];
+
+// Finding 1: a write of a finding was under way, its handler waiting for Jira, when the user
+// reset the demo data and loaded the sample again. The handler then opened the repository of the
+// new dataset, where the sample has the same finding, and wrote there: the revision of the old
+// revalidation (474e96eeb9da became 2227ca22933c), or the work item of the old create. Now the
+// reset and the import wait for the write, as the buttons of the finding do.
+test.each(WRITES_OF_A_FINDING)("while $write is under way, Settings begins no reset and the page of the assessment no import", async ({ send }) => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  const permissions = holdNextPermissions(page);
+  setBothClocks(page, "2026-12-12T03:03:00.000Z");
+  await send(page);
+  await vi.waitFor(() => {
+    expect(permissions.isAsked()).toBe(true);
+  });
+
+  await showsSettings(page);
+  const reset = screenButtonOf(page, "Reset demo data");
+  expect(reset.props.isDisabled).toBe(true);
+  propFunctionOf(reset, "onClick")();
+  await callsOfThisTurnAreSent();
+  expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+
+  await goesBackToTheAssessment(page);
+  const opener = screenButtonOf(page, "Import assessment bundle");
+  expect(opener.props.isDisabled).toBe(true);
+  propFunctionOf(opener, "onClick")();
+  await callsOfThisTurnAreSent();
+  expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+
+  permissions.release();
+  await isEnabledOnScreen(page, "Import assessment bundle");
+  press(page, "Settings");
+  await isEnabledOnScreen(page, "Reset demo data");
+  expect(page.invoked).not.toContain("resetDemo");
+  expect(page.invoked).not.toContain("importBundle");
+});
+
+// The other way round: the write of another screen is under way when a finding is opened. Esc
+// has closed the modal of the import, whose text the resolver refuses. The finding waits for that
+// answer and reads again, as it does for a write of its own screen.
+test("a finding that is opened while an import is under way begins no write until the import is answered and the finding is read again", async () => {
+  const page = openApp(ADMIN);
+  await loadsTheSample(page);
+  const importing = holdNext("importBundle");
+  await importFromThePage(page, "{");
+  await vi.waitFor(() => {
+    expect(importing.hasItsCall()).toBe(true);
+  });
+  propFunctionOf(modalOf(page), "onClose")();
+  await hasNoModal(page);
+  pressInspect(page, "case-t");
+  await showsVerdict(page, "Revalidation required");
+
+  expect(enabledOnThePage(page, BEGINS_A_WRITE)).toEqual([]);
+  const callsBefore = page.invoked.length;
+  for (const text of ["Run check", REVALIDATE_OPENER]) {
+    propFunctionOf(screenButtonOf(page, text), "onClick")();
+  }
+  await callsOfThisTurnAreSent();
+  expect(page.invoked.slice(callsBefore)).toEqual([]);
+  expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+
+  const sent = sentFromNowOn();
+  importing.release();
+
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual(["The input failed validation."]);
+  });
+  await isEnabledOnScreen(page, "Run check");
+  // The import was sent before, and is answered now: what is sent from here on is the reading.
+  expect(handlersOf(sent)).toEqual(["getFinding"]);
+  expect(textsOf(page.doc(), "Lozenge")).toEqual(["Revalidation required"]);
+});
+
+test("while a reset is under way the page of the assessment begins no import, and the reset then goes back to Onboarding", async () => {
+  const page = openApp(ADMIN);
+  await loadsTheSample(page);
+  await showsSettings(page);
+  press(page, "Reset demo data");
+  await shows(page, RESET_QUESTION);
+  const resetting = holdNext("resetDemo");
+  pressIn(modalOf(page), "Reset demo data");
+  await vi.waitFor(() => {
+    expect(resetting.hasItsCall()).toBe(true);
+  });
+  propFunctionOf(modalOf(page), "onClose")();
+  await hasNoModal(page);
+  await goesBackToTheAssessment(page);
+
+  const opener = screenButtonOf(page, "Import assessment bundle");
+  expect(opener.props.isDisabled).toBe(true);
+  propFunctionOf(opener, "onClick")();
+  await callsOfThisTurnAreSent();
+  expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+
+  resetting.release();
+  await shows(page, "Find out which verification evidence still holds when a FHIR specification changes.");
+  await isEnabledOnScreen(page, LOAD_SAMPLE);
+  expect(page.invoked).not.toContain("importBundle");
+});
+
+// Onboarding has two writes: the sample and an import. Each waits for the other.
+test("while an import is under way Onboarding begins no sample, and while the sample is loaded no import", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  const importing = holdNext("importBundle");
+  await importFromThePage(page, "{");
+  await vi.waitFor(() => {
+    expect(importing.hasItsCall()).toBe(true);
+  });
+  propFunctionOf(modalOf(page), "onClose")();
+  await hasNoModal(page);
+
+  const sample = screenButtonOf(page, LOAD_SAMPLE);
+  expect(sample.props.isDisabled).toBe(true);
+  propFunctionOf(sample, "onClick")();
+  await callsOfThisTurnAreSent();
+  expect(page.invoked).toEqual(["listAssessments"]);
+
+  importing.release();
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual(["The input failed validation."]);
+  });
+  await isEnabledOnScreen(page, LOAD_SAMPLE);
+
+  const loading = holdNext("loadSample");
+  press(page, LOAD_SAMPLE);
+  await vi.waitFor(() => {
+    expect(loading.hasItsCall()).toBe(true);
+  });
+  const opener = screenButtonOf(page, "Import assessment bundle");
+  expect(opener.props.isDisabled).toBe(true);
+  propFunctionOf(opener, "onClick")();
+  await callsOfThisTurnAreSent();
+  expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+
+  loading.release();
+  await shows(page, SAMPLE_SUMMARY);
+  expect(page.invoked.filter((handler) => handler === "importBundle" || handler === "loadSample")).toEqual(["importBundle", "loadSample"]);
+});
+
+// The confirmation of a modal, kept while its button is enabled, and the modal then cancelled.
+const CANCELLED_CONFIRMATIONS: { modal: string; keep: (page: Page) => Promise<Callback> }[] = [
+  {
+    modal: "the reset",
+    keep: async (page) => {
+      await showsSettings(page);
+      press(page, "Reset demo data");
+      await shows(page, RESET_QUESTION);
+      const confirmation = propFunctionOf(buttonIn(modalOf(page), "Reset demo data"), "onClick");
+      pressIn(modalOf(page), "Cancel");
+      await hasNoModal(page);
+      return confirmation;
+    },
+  },
+  {
+    modal: "an import",
+    keep: async (page) => {
+      press(page, "Import assessment bundle");
+      await shows(page, IMPORT_WARNING);
+      propFunctionOf(textAreaOf(page), "onChange")({ target: { value: tighteningBundle("Synthetic tightening") } });
+      const confirmation = propFunctionOf(buttonIn(modalOf(page), "Import"), "onClick");
+      pressIn(modalOf(page), "Cancel");
+      await hasNoModal(page);
+      return confirmation;
+    },
+  },
+];
+
+// Where the user is when the confirmation is handed over, and what has to go on after it.
+const AFTER_THE_CANCEL: { when: string; go: (page: Page) => Promise<{ goesOn: () => Promise<void> }> }[] = [
+  { when: "on the screen of its modal", go: () => Promise.resolve({ goesOn: () => Promise.resolve() }) },
+  {
+    when: "after the user opened a finding",
+    go: async (page) => {
+      await opensCaseTAgain(page);
+      await showsVerdict(page, "Revalidation required");
+      return { goesOn: () => Promise.resolve() };
+    },
+  },
+  {
+    when: "while a check of a finding is under way",
+    go: async (page) => {
+      await opensCaseTAgain(page);
+      await showsVerdict(page, "Revalidation required");
+      const checking = holdNext("runCheck");
+      setBothClocks(page, "2026-12-12T03:01:00.000Z");
+      press(page, "Run check");
+      await vi.waitFor(() => {
+        expect(checking.hasItsCall()).toBe(true);
+      });
+      return {
+        goesOn: async () => {
+          checking.release();
+          await showsVerdict(page, "Confirmed conflict");
+        },
+      };
+    },
+  },
+];
+
+// Finding 3: the confirmation of a modal that was cancelled sent its call all the same: resetDemo
+// and listAssessments, or importBundle, listAssessments and getAssessment. Handed over while a
+// check of a finding was under way, the reset took the finding of that check away, and the import
+// took the user to another assessment.
+test.each(CANCELLED_CONFIRMATIONS.flatMap((kept) => AFTER_THE_CANCEL.map((after) => ({ ...kept, ...after }))))(
+  "the confirmation of $modal that was cancelled sends nothing $when",
+  async ({ keep, go }) => {
+    const page = openApp(ADMIN);
+    await loadsTheSample(page);
+    setBothClocks(page, LOADED_AT);
+    const confirmation = await keep(page);
+    const { goesOn } = await go(page);
+    const callsBefore = page.invoked.length;
+    const headingsBefore = textsOf(page.doc(), "Heading");
+
+    confirmation();
+    await callsOfThisTurnAreSent();
+
+    expect(page.invoked.slice(callsBefore)).toEqual([]);
+    expect(textsOf(page.doc(), "Heading")).toEqual(headingsBefore);
+    await goesOn();
+    expect(page.invoked).not.toContain("resetDemo");
+    expect(page.invoked).not.toContain("importBundle");
+  },
+);
+
+// A session for the modal of an import, as there is one for the modal of a revalidation.
+// Cancel, Esc and the field of the modal that was cancelled, and a click on the button that opens
+// the modal that arrives while it is open, change nothing of the modal that is open. Before, the
+// first two closed it, and the last two took its text away, so Import sent another text than the
+// field shows.
+test("the callbacks of an import modal that was cancelled leave the modal that was opened after it, which sends its own text", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  const opener = propFunctionOf(buttonOf(page, "Import assessment bundle"), "onClick");
+  press(page, "Import assessment bundle");
+  await shows(page, IMPORT_WARNING);
+  const fieldOfTheFirst = propFunctionOf(textAreaOf(page), "onChange");
+  const cancelOfTheFirst = propFunctionOf(buttonIn(modalOf(page), "Cancel"), "onClick");
+  const escOfTheFirst = propFunctionOf(modalOf(page), "onClose");
+  pressIn(modalOf(page), "Cancel");
+  await hasNoModal(page);
+  press(page, "Import assessment bundle");
+  await shows(page, IMPORT_WARNING);
+  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: tighteningBundle("Synthetic tightening") } });
+
+  cancelOfTheFirst();
+  escOfTheFirst();
+  await callsOfThisTurnAreSent();
+  expect(textsOf(page.doc())).toContain(IMPORT_WARNING);
+  fieldOfTheFirst({ target: { value: "{" } });
+  opener();
+  await callsOfThisTurnAreSent();
+
+  press(page, "Import");
+  await opens(page, "Synthetic tightening");
+  expect(errorsOf(page)).toEqual([]);
+  expect(page.invoked.filter((handler) => handler === "importBundle")).toHaveLength(1);
+});
+
+test("Cancel and Esc of a reset modal that was cancelled leave the modal that was opened after it", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  await showsSettings(page);
+  press(page, "Reset demo data");
+  await shows(page, RESET_QUESTION);
+  const cancelOfTheFirst = propFunctionOf(buttonIn(modalOf(page), "Cancel"), "onClick");
+  const escOfTheFirst = propFunctionOf(modalOf(page), "onClose");
+  pressIn(modalOf(page), "Cancel");
+  await hasNoModal(page);
+  press(page, "Reset demo data");
+  await shows(page, RESET_QUESTION);
+
+  cancelOfTheFirst();
+  escOfTheFirst();
+  await callsOfThisTurnAreSent();
+
+  expect(textsOf(page.doc())).toContain(RESET_QUESTION);
+  expect(page.invoked).toEqual(["listAssessments"]);
+});
+
+// The second click is made on the document of the first, before the modal is drawn with its
+// button disabled. Previously each click sent a call.
+test.each([
+  {
+    modal: "an import",
+    call: "importBundle",
+    open: async (page: Page) => {
+      press(page, "Import assessment bundle");
+      await shows(page, IMPORT_WARNING);
+      propFunctionOf(textAreaOf(page), "onChange")({ target: { value: tighteningBundle("Synthetic tightening") } });
+      return propFunctionOf(buttonIn(modalOf(page), "Import"), "onClick");
+    },
+    isOver: (page: Page) => opens(page, "Synthetic tightening"),
+  },
+  {
+    modal: "a reset",
+    call: "resetDemo",
+    open: async (page: Page) => {
+      await showsSettings(page);
+      press(page, "Reset demo data");
+      await shows(page, RESET_QUESTION);
+      return propFunctionOf(buttonIn(modalOf(page), "Reset demo data"), "onClick");
+    },
+    isOver: (page: Page) => shows(page, "Find out which verification evidence still holds when a FHIR specification changes."),
+  },
+])("two clicks on the confirmation of $modal before the modal is drawn again send one call", async ({ call, open, isOver }) => {
+  const page = openApp(ADMIN);
+  await loadsTheSample(page);
+  const click = await open(page);
+
+  click();
+  click();
+
+  await isOver(page);
+  await callsOfThisTurnAreSent();
+  expect(page.invoked.filter((handler) => handler === call)).toHaveLength(1);
+});
+
+// The button of the sample belongs to the Onboarding that drew it, as a button of a finding
+// belongs to its screen.
+test("Load sample of an Onboarding that was left sends nothing", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  const loadSample = propFunctionOf(buttonOf(page, LOAD_SAMPLE), "onClick");
+  await showsSettings(page);
+
+  loadSample();
+  await callsOfThisTurnAreSent();
+
+  expect(page.invoked).toEqual(["listAssessments"]);
+  expect(textsOf(page.doc(), "Heading")).toEqual(SETTINGS_HEADINGS);
+});
+
+// The user
+// has left Onboarding when the resolver refuses the sample, so App shows what it refused.
+test("a sample that is refused after Onboarding was left shows what the resolver refuses on the page, until it is dismissed", async () => {
+  const page = openApp(["BROWSE_PROJECTS"]);
+  await shows(page, "Import assessment bundle");
+  const loading = holdNext("loadSample");
+  press(page, LOAD_SAMPLE);
+  await vi.waitFor(() => {
+    expect(loading.hasItsCall()).toBe(true);
+  });
+  await showsSettings(page);
+
+  loading.release();
+
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual([NEEDS_ADMIN]);
+  });
+  press(page, "Dismiss");
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual([]);
+  });
+});
+
+// Keeps the next call of the handler. lose lets the handler answer, so that the store has what the
+// call wrote, and then rejects the call, as a bridge does that loses the answer (finding 2).
+function holdNextAndLoseItsAnswer(functionKey: string): { lose: () => Promise<void>; hasItsCall: () => boolean } {
+  const answer = host.command;
+  let isSent = false;
+  const held = {
+    lose: (): Promise<void> => Promise.reject(new Error(`no ${functionKey} is held`)),
+    hasItsCall: (): boolean => isSent,
+  };
+  host.command = (name, data) => {
+    if (name !== "invoke" || InvokeSchema.parse(data).functionKey !== functionKey) {
+      return answer(name, data);
+    }
+    host.command = answer;
+    isSent = true;
+    return new Promise((_resolve, reject) => {
+      held.lose = async () => {
+        await Promise.resolve(answer(name, data));
+        reject(new Error("synthetic loss of an answer"));
+      };
+    });
+  };
+  return held;
+}
+
+// Finding 2, the schedule of the review: finding A1 up to the screen that is mounted anew while
+// the revalidation is under way. The handler then stores the fixed artifact, and the bridge
+// rejects the call. The screen let its buttons go on the artifact of before, and a revalidation
+// without a change took the claim back to it (2227ca22933c became 474e96eeb9da again).
+// An answer that says nothing certain of what was written is followed by a reading, as
+// an answer that says it was done is.
+test("a revalidation whose answer is lost after the handler stored it is followed by a reading, on the screen that was opened meanwhile", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const page = openApp(ADMIN);
+  await opensTheRevalidationModalWithTheFixedArtifact(page);
+  const revalidating = holdNextAndLoseItsAnswer("runCheck");
+  setBothClocks(page, "2026-12-12T03:03:00.000Z");
+  press(page, "Revalidate");
+  await vi.waitFor(() => {
+    expect(revalidating.hasItsCall()).toBe(true);
+  });
+  propFunctionOf(modalOf(page), "onClose")();
+  await opensCaseTAgain(page);
+  await showsVerdict(page, "Confirmed conflict");
+  const given = givenFromNowOn();
+
+  await revalidating.lose();
+
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual([COULD_NOT_COMPLETE]);
+  });
+  await isEnabledOnScreen(page, REVALIDATE_OPENER);
+  // From the loss on, a button that begins a write was enabled on the artifact that the handler
+  // stored, and on no other.
+  const claimsWhereEnabled = given.flatMap((entry) =>
+    "document" in entry && enabledIn(entry.document, BEGINS_A_WRITE).length > 0 ? textsOf(entry.document).filter((text) => text.includes(" on artifact revision ")) : [],
+  );
+  expect([...new Set(claimsWhereEnabled)]).toEqual([`MedicationRequest.dosageInstruction on artifact revision ${FIXED_12}`]);
+  expect(logged).toHaveBeenCalledWith(expect.stringContaining("runCheck"), expect.any(Error));
+
+  press(page, REVALIDATE_OPENER);
+  await shows(page, REVALIDATE_LABEL);
+  expect(textAreaOf(page).props.defaultValue).toBe(JSON.stringify(CASE_T.artifactFixed, null, 2));
+  const sent = sentFromNowOn();
+  setBothClocks(page, "2026-12-12T03:04:00.000Z");
+  press(page, "Revalidate");
+  await vi.waitFor(() => {
+    expect(sent).toHaveLength(2);
+    expect(buttonOf(page, REVALIDATE_OPENER).props.isDisabled).not.toBe(true);
+  });
+  const revisionSent: unknown = JSON.parse(RevalidationSchema.parse(sent.at(0)).payload.revisionJson);
+  expect(hashJson(revisionSent).slice(0, 12)).toBe(FIXED_12);
+  expect(textsOf(page.doc(), "Lozenge")).toEqual(["Selected check passed"]);
+});
+
+// The second schedule of finding 2: the write of the finding fails after the assessment has the
+// new revision (R03), and the resolver answers that the request could not be completed. The modal
+// is still open and shows that. The finding is read again all the same, and the modal that is
+// opened next starts from the artifact that is stored.
+test("a revalidation that fails after the assessment has its revision is followed by a reading, and the next modal starts from the artifact that is stored", async () => {
+  const page = openApp(ADMIN);
+  await opensTheRevalidationModalWithTheFixedArtifact(page);
+  setBothClocks(page, "2026-12-12T03:03:00.000Z");
+  page.failNextSet((key) => key.includes(":finding:f_"));
+  const sent = sentFromNowOn();
+  press(page, "Revalidate");
+  await vi.waitFor(() => {
+    expect(errorsIn(modalOf(page))).toEqual([COULD_NOT_COMPLETE]);
+  });
+
+  // Cancel waits for the check and for the reading after it.
+  await vi.waitFor(() => {
+    expect(buttonIn(modalOf(page), "Cancel").props.isDisabled).not.toBe(true);
+  });
+  expect(handlersOf(sent)).toEqual(["runCheck", "getFinding"]);
+  expect(textsOf(page.doc())).toContain(`MedicationRequest.dosageInstruction on artifact revision ${FIXED_12}`);
+  pressIn(modalOf(page), "Cancel");
+  await hasNoModal(page);
+  press(page, REVALIDATE_OPENER);
+  await shows(page, REVALIDATE_LABEL);
+  expect(textAreaOf(page).props.defaultValue).toBe(JSON.stringify(CASE_T.artifactFixed, null, 2));
+});
+
+// For an answer that is a refusal. The answer to the reading after it
+// is held, so every document from the call on is given while the call or the reading is under way.
+const REFUSED_WRITES: { write: string; prepare: (page: Page) => Promise<void>; pressIt: (page: Page) => void; isOver: (page: Page) => Promise<void> }[] = [
+  {
+    // Jira fails when the handler of the check asks for the permissions of the user.
+    write: "a Run check that the resolver could not complete",
+    prepare: async (page) => {
+      await opensCaseT(page);
+      page.jira.failNext("myPermissions", new JiraError(503, "synthetic outage"));
+    },
+    pressIt: (page) => {
+      press(page, "Run check");
+    },
+    isOver: async (page) => {
+      await isEnabledOnScreen(page, "Run check");
+      expect(errorsOf(page)).toEqual([COULD_NOT_COMPLETE]);
+      expect(textsOf(page.doc(), "Lozenge")).toEqual(["Revalidation required"]);
+    },
+  },
+  {
+    write: "a revalidation that the resolver refuses in its modal",
+    prepare: async (page) => {
+      await opensCaseT(page);
+      press(page, REVALIDATE_OPENER);
+      await shows(page, REVALIDATE_LABEL);
+      propFunctionOf(textAreaOf(page), "onChange")({ target: { value: '{ "resourceType": ' } });
+    },
+    pressIt: (page) => {
+      press(page, "Revalidate");
+    },
+    isOver: async (page) => {
+      await vi.waitFor(() => {
+        expect(buttonIn(modalOf(page), "Revalidate").props.isDisabled).not.toBe(true);
+      });
+      expect(errorsIn(modalOf(page))).toEqual(["The input failed validation."]);
+    },
+  },
+];
+
+test.each(REFUSED_WRITES)("from the call of $write to the answer of the reading after it, no document has a button that begins a write enabled", async ({ prepare, pressIt, isOver }) => {
+  const page = openApp(ADMIN);
+  await prepare(page);
+  const given = givenFromNowOn();
+  const reading = holdNextAnswer("getFinding");
+
+  pressIt(page);
+  await vi.waitFor(() => {
+    expect(reading.isAnswered()).toBe(true);
+  });
+
+  expect(enabledAfter(given, "runCheck", [...BEGINS_A_WRITE, "Cancel"])).toEqual([]);
+  expect(given.filter((entry) => "call" in entry).map((entry) => ("call" in entry ? entry.call : ""))).toEqual(["runCheck", "getFinding"]);
+  reading.release();
+  await isOver(page);
+});
+
+// Finding 4: every Dismiss took away whatever message was shown. The first check fails after the
+// user left the finding, and its message is taken away when the second check is sent. That one
+// fails too, with the same text, and the Dismiss of the first message is handed over.
+test("Dismiss of a message that is gone leaves the message that came after it, which has the same text", async () => {
+  const page = openApp(ADMIN);
+  await confirmsTheConflictOfCaseT(page);
+  const first = holdNext("runCheck");
+  pressOnScreen(page, "Run check");
+  await vi.waitFor(() => {
+    expect(first.hasItsCall()).toBe(true);
+  });
+  await goesBackToTheAssessment(page);
+  page.jira.failNext("myPermissions", new JiraError(503, "synthetic outage"));
+  first.release();
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual([COULD_NOT_COMPLETE]);
+  });
+  const dismissOfTheFirst = propFunctionOf(buttonOf(page, "Dismiss"), "onClick");
+  pressInspect(page, "case-t");
+  await shows(page, CASE_T_HEADING);
+  await isEnabledOnScreen(page, "Run check");
+  const second = holdNext("runCheck");
+  pressOnScreen(page, "Run check");
+  await vi.waitFor(() => {
+    expect(second.hasItsCall()).toBe(true);
+  });
+  expect(errorsOf(page)).toEqual([]);
+  await goesBackToTheAssessment(page);
+  page.jira.failNext("myPermissions", new JiraError(503, "synthetic outage"));
+  second.release();
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual([COULD_NOT_COMPLETE]);
+  });
+
+  dismissOfTheFirst();
+  await callsOfThisTurnAreSent();
+
+  expect(errorsOf(page)).toEqual([COULD_NOT_COMPLETE]);
+  press(page, "Dismiss");
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual([]);
+  });
+});
+
+// The page reads the finding again after a revalidation that was refused, while its modal is
+// open. The view of that reading may no longer offer a revalidation: here the user has lost
+// ADMINISTER_PROJECTS. The modal stays, with what the resolver refused, and its Revalidate waits,
+// as The earlier guard has it for the confirmation of "Create anyway". The property test found this
+// on 17 Dec: the modal was drawn by a part of the page that such a view does not have, so it went
+// while its session stayed, and "Create work item" waited for a modal that nobody could close.
+test("a revalidation that is refused because the user can no longer edit keeps its modal, and Cancel gives the page back", async () => {
+  const permissions = [...ADMIN];
+  const page = openApp(permissions);
+  await confirmsTheConflictOfCaseT(page);
+  press(page, REVALIDATE_OPENER);
+  await shows(page, REVALIDATE_LABEL);
+  permissions.splice(0, permissions.length, "BROWSE_PROJECTS", "CREATE_ISSUES");
+  const sent = sentFromNowOn();
+
+  press(page, "Revalidate");
+
+  await vi.waitFor(() => {
+    expect(handlersOf(sent)).toEqual(["runCheck", "getFinding"]);
+    expect(buttonIn(modalOf(page), "Cancel").props.isDisabled).not.toBe(true);
+  });
+  expect(errorsIn(modalOf(page))).toEqual([NEEDS_ADMIN]);
+  expect(buttonIn(modalOf(page), "Revalidate").props.isDisabled).toBe(true);
+  // The view of that reading has neither button of a check.
+  expect(enabledOnThePage(page, BEGINS_A_WRITE)).toEqual([]);
+  expect(screenButtonsOf(page)).not.toContain("Run check");
+
+  pressIn(modalOf(page), "Cancel");
+  await hasNoModal(page);
+  await isEnabledOnScreen(page, CREATE);
+  expect(screenButtonsOf(page)).not.toContain(REVALIDATE_OPENER);
+});
+
+// The callbacks of a modal of the app that is open, kept, and the screen then left without a
+// Cancel: the modal is gone with its screen, and its session was never closed.
+const MODALS_LEFT_OPEN: { modal: string; open: (page: Page) => Promise<Kept[]>; leave: (page: Page) => Promise<void> }[] = [
+  {
+    modal: "the reset",
+    open: async (page) => {
+      await showsSettings(page);
+      press(page, "Reset demo data");
+      await shows(page, RESET_QUESTION);
+      return [{ what: "the confirmation of the reset", handOver: propFunctionOf(buttonIn(modalOf(page), "Reset demo data"), "onClick") }];
+    },
+    leave: goesBackToTheAssessment,
+  },
+  {
+    modal: "an import",
+    open: async (page) => {
+      press(page, "Import assessment bundle");
+      await shows(page, IMPORT_WARNING);
+      const field = propFunctionOf(textAreaOf(page), "onChange");
+      field({ target: { value: tighteningBundle("Synthetic tightening") } });
+      return [
+        {
+          what: "the field of the modal",
+          handOver: () => {
+            field({ target: { value: tighteningBundle("Synthetic tightening 2") } });
+          },
+        },
+        { what: "Import", handOver: propFunctionOf(buttonIn(modalOf(page), "Import"), "onClick") },
+      ];
+    },
+    leave: showsSettings,
+  },
+];
+
+// The tests above cancel the modal first, so its token
+// alone refuses the confirmation. Here the modal is open when its screen is taken away, as for the
+// modals of a finding in the earlier case. The mutation check found that nothing held this: of
+// 1000 runs of the property test, one saw the check of the mounting taken out.
+test.each(MODALS_LEFT_OPEN)("the callbacks of $modal begin nothing after its screen was left with the modal open", async ({ open, leave }) => {
+  const page = openApp(ADMIN);
+  await loadsTheSample(page);
+  const kept = await open(page);
+  await leave(page);
+  await hasNoModal(page);
+  const callsBefore = page.invoked.length;
+  const headingsBefore = textsOf(page.doc(), "Heading");
+
+  for (const { what, handOver } of kept) {
+    handOver();
+    await callsOfThisTurnAreSent();
+    expect(page.invoked.slice(callsBefore), what).toEqual([]);
+  }
+
+  expect(textsOf(page.doc(), "Heading")).toEqual(headingsBefore);
+  expect(elementsOf(page.doc(), "Modal")).toEqual([]);
 });

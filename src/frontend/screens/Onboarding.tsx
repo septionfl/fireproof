@@ -19,25 +19,44 @@ import { useRef, useState } from "react";
 
 import { load } from "../api";
 import { isTooLargeToImport } from "../labels";
+import { useIsThere, useWriteModal, type Write, type Writes } from "../writes";
 
 // What loadSample and importBundle answer with.
 type Imported = { assessmentId: string; created: boolean };
 
+type Props = {
+  // The one write of the app. writeUnderWay is that write as App draws it.
+  writes: Writes;
+  writeUnderWay: Write | undefined;
+  onOpened: (assessmentId: string) => void;
+};
+
 // Onboarding: the screen of a project that has no assessment. Every text is the
 // plan's.
-export function Onboarding({ onOpened, onImportFailedUnseen }: { onOpened: (assessmentId: string) => void; onImportFailedUnseen: (message: string | undefined) => void }) {
-  const [isLoadingSample, setIsLoadingSample] = useState(false);
+export function Onboarding({ writes, writeUnderWay, onOpened }: Props) {
   const [sampleFailure, setSampleFailure] = useState<string | undefined>(undefined);
+  const isThere = useIsThere();
 
+  // The button belongs to the Onboarding that drew it, and waits for every write of the app.
   function loadSample(): void {
+    if (!isThere() || writes.underWay !== undefined) {
+      return;
+    }
     setSampleFailure(undefined);
-    setIsLoadingSample(true);
+    writes.begin("SAMPLE");
     load<Imported>("loadSample", undefined, (settled) => {
-      setIsLoadingSample(false);
       if (settled.status === "loaded") {
         onOpened(settled.data.assessmentId);
-      } else {
+        writes.end();
+        return;
+      }
+      writes.end();
+      // The user may have left Onboarding, and then App shows what
+      // the resolver refused.
+      if (isThere()) {
         setSampleFailure(settled.message);
+      } else {
+        writes.failedUnseen(settled.message);
       }
     });
   }
@@ -58,84 +77,64 @@ export function Onboarding({ onOpened, onImportFailedUnseen }: { onOpened: (asse
         </SectionMessage>
       )}
       <Inline space="space.100" alignBlock="center">
-        <Button appearance="primary" isDisabled={isLoadingSample} onClick={loadSample}>
+        <Button appearance="primary" isDisabled={writeUnderWay !== undefined} onClick={loadSample}>
           Load sample migration (US Core 3.1.1 → 6.1.0)
         </Button>
-        <ImportBundle isDisabled={isLoadingSample} onOpened={onOpened} onFailedUnseen={onImportFailedUnseen} />
-        {isLoadingSample && <Spinner />}
+        <ImportBundle writes={writes} writeUnderWay={writeUnderWay} onOpened={onOpened} />
+        {writeUnderWay?.kind === "SAMPLE" && <Spinner />}
       </Inline>
     </Stack>
   );
 }
 
-type ImportBundleProps = {
-  isDisabled: boolean;
-  onOpened: (assessmentId: string) => void;
-  // The text of a failure that the modal can no longer show, and undefined when the
-  // next import is sent. App shows it.
-  onFailedUnseen: (message: string | undefined) => void;
-};
-
 // Onboarding: the button "Import assessment bundle" and its modal.
 // The page of an assessment has them too, so that a second assessment
 // is made without a reset.
-export function ImportBundle({ isDisabled, onOpened, onFailedUnseen }: ImportBundleProps) {
-  const [isOpen, setIsOpen] = useState(false);
-  // Whether the modal is open when an answer comes, which the state of the render that sent the
-  // import does not say.
-  const isOpenNow = useRef(false);
-  const [isImporting, setIsImporting] = useState(false);
-  const [failure, setFailure] = useState<string | undefined>(undefined);
+export function ImportBundle({ writes, writeUnderWay, onOpened }: Props) {
+  const modal = useWriteModal(writes);
+  const { session, failure } = modal.drawn;
   // The text is read when Import is pressed and is not given back to the field as its value: a
-  // bundle can be hundreds of kilobytes, and a value crosses the bridge with every change.
-  const bundleJson = useRef("");
+  // bundle can be hundreds of kilobytes, and a value crosses the bridge with every change. It is
+  // kept with the session whose field gave it, so that every modal begins without a text.
+  const typed = useRef({ session: 0, bundleJson: "" });
+  const isImporting = writeUnderWay?.kind === "IMPORT";
 
-  function importBundle(): void {
+  function importBundle(ofSession: number): void {
+    const bundleJson = typed.current.session === ofSession ? typed.current.bundleJson : "";
     // A bundle above the limit is not sent.
-    if (isTooLargeToImport(bundleJson.current)) {
-      setFailure("Too large to import. The limit is 400 KB.");
+    if (isTooLargeToImport(bundleJson)) {
+      modal.refuse(ofSession, "Too large to import. The limit is 400 KB.");
       return;
     }
-    setFailure(undefined);
-    onFailedUnseen(undefined);
-    setIsImporting(true);
-    load<Imported>("importBundle", { bundleJson: bundleJson.current }, (settled) => {
-      setIsImporting(false);
-      if (settled.status === "loaded") {
-        show(false);
-        onOpened(settled.data.assessmentId);
-      } else if (isOpenNow.current) {
-        setFailure(settled.message);
-      } else {
-        onFailedUnseen(settled.message);
-      }
-    });
-  }
-
-  function show(isShown: boolean): void {
-    isOpenNow.current = isShown;
-    setIsOpen(isShown);
+    modal.send<Imported>(
+      ofSession,
+      "IMPORT",
+      (onSettled) => {
+        load("importBundle", { bundleJson }, onSettled);
+      },
+      ({ assessmentId }) => {
+        onOpened(assessmentId);
+      },
+    );
   }
 
   return (
     <>
-      {/* The button waits for an import that is under way. A modal that was opened again
-          would take the answer to the first import for its own. */}
+      {/* The button waits for every write of the app. A modal that was opened
+          again would take the answer to the first import for its own. */}
       <Button
-        isDisabled={isDisabled || isImporting}
+        isDisabled={writeUnderWay !== undefined}
         onClick={() => {
-          bundleJson.current = "";
-          setFailure(undefined);
-          show(true);
+          modal.open();
         }}
       >
         Import assessment bundle
       </Button>
       <ModalTransition>
-        {isOpen && (
+        {session !== undefined && (
           <Modal
             onClose={() => {
-              show(false);
+              modal.close(session);
             }}
           >
             <ModalHeader>
@@ -154,8 +153,8 @@ export function ImportBundle({ isDisabled, onOpened, onFailedUnseen }: ImportBun
                   minimumRows={10}
                   onChange={(event) => {
                     const value: unknown = event.target.value;
-                    if (typeof value === "string") {
-                      bundleJson.current = value;
+                    if (typeof value === "string" && modal.isOpen(session)) {
+                      typed.current = { session, bundleJson: value };
                     }
                   }}
                 />
@@ -174,12 +173,18 @@ export function ImportBundle({ isDisabled, onOpened, onFailedUnseen }: ImportBun
                 appearance="subtle"
                 isDisabled={isImporting}
                 onClick={() => {
-                  show(false);
+                  modal.close(session);
                 }}
               >
                 Cancel
               </Button>
-              <Button appearance="primary" isDisabled={isImporting} onClick={importBundle}>
+              <Button
+                appearance="primary"
+                isDisabled={writeUnderWay !== undefined}
+                onClick={() => {
+                  importBundle(session);
+                }}
+              >
                 Import
               </Button>
             </ModalFooter>

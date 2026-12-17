@@ -29,7 +29,8 @@ import { VERDICT_LABELS, describeConstraint, describeProven } from "../../engine
 import { verdictGroup } from "../../engine/group";
 import type { FindingView, Recovery } from "../../resolvers/views";
 import { BASIS_SHORT, VERDICT_APPEARANCE, evidenceSourceLabel, recoveryActions, specPrefix, workItemText } from "../labels";
-import { isBusy, isIdle, needsAction, offersCheck, offersCheckAgain, offersCreate, offersCreateAnyway, offersRevalidation, useFindingGuard, type FindingGuard, type FindingOperations } from "./finding-guard";
+import type { Writes } from "../writes";
+import { isBusy, isIdle, needsAction, offersCheck, offersCheckAgain, offersCreate, offersCreateAnyway, offersRevalidation, useFindingGuard, type FindingGuard } from "./finding-guard";
 
 const EVIDENCE_HEAD = {
   cells: [
@@ -59,18 +60,16 @@ function shortHash(hash: string): string {
 
 type Props = {
   findingId: string;
-  // The write that is under way, which App keeps while this screen comes and goes.
-  operations: FindingOperations;
-  // For an import: the text of a failure that the screen can no longer show, and
-  // undefined when the next call of that kind is sent.
-  onFailedUnseen: (message: string | undefined) => void;
+  // The write that is under way, which App keeps while this screen comes and goes. It
+  // is the one write of the app.
+  operations: Writes;
 };
 
 // FindingDetail. The screen is mounted anew for another finding, so it starts
 // as loading each time. Every call of the screen is sent by its guard, which is here and so
 // stays while a reading that failed has its message in the place of the finding.
-export function FindingDetail({ findingId, operations, onFailedUnseen }: Props) {
-  const guard = useFindingGuard(findingId, operations, onFailedUnseen);
+export function FindingDetail({ findingId, operations }: Props) {
+  const guard = useFindingGuard(findingId, operations);
   const { view } = guard.drawn;
 
   if (view.status === "loading") {
@@ -148,11 +147,20 @@ function PageOfFinding({ view, guard }: PageProps) {
                 Run check
               </Button>
             )}
-            <Revalidate guard={guard} />
+            {/* The button waits for every write of the app and for the reading after it. */}
+            <Button
+              isDisabled={!isIdle(drawn)}
+              onClick={() => {
+                guard.openRevalidation(drawn.turn);
+              }}
+            >
+              Update artifact and revalidate
+            </Button>
           </ButtonGroup>
           {drawn.operation?.kind === "CHECK" && <Spinner />}
         </Inline>
       )}
+      <RevalidationModal view={view} guard={guard} />
       {drawn.checkFailure !== undefined && (
         <SectionMessage appearance="error">
           <Text>{drawn.checkFailure}</Text>
@@ -195,92 +203,85 @@ function historyRowOf(entry: HistoryEntry, index: number, history: readonly Hist
   };
 }
 
-// The button "Update artifact and revalidate" and its modal, whose field starts with
-// the artifact as it is stored. The button waits for every write of the screen and
-// for the reading after it, and what the modal sends is the text of its own field.
-function Revalidate({ guard }: { guard: FindingGuard }) {
+// The modal of "Update artifact and revalidate", whose field starts with the artifact
+// as it is stored. What the modal sends is the text of its own field. The page reads the
+// finding again after a check that was refused, while the modal is open. So the modal is drawn for
+// its session and not for the view: it stays, with what was refused, when the view of that reading
+// no longer offers a revalidation, and its Revalidate then waits (as The earlier guard has it for the
+// confirmation of "Create anyway").
+function RevalidationModal({ view, guard }: PageProps) {
   const { drawn } = guard;
   const modal = drawn.session?.kind === "REVALIDATION" ? drawn.session : undefined;
   // While the modal is open, the one write that can be under way is its own check.
   const isChecking = isBusy(drawn);
 
   return (
-    <>
-      <Button
-        isDisabled={!isIdle(drawn)}
-        onClick={() => {
-          guard.openRevalidation(drawn.turn);
-        }}
-      >
-        Update artifact and revalidate
-      </Button>
-      <ModalTransition>
-        {modal !== undefined && (
-          <Modal
-            // Another modal is another field: the host keeps the text of a field that stays.
-            key={modal.token}
-            onClose={() => {
-              guard.closeModal(modal.token);
-            }}
-          >
-            <ModalHeader>
-              <ModalTitle>Update artifact and revalidate</ModalTitle>
-            </ModalHeader>
-            <ModalBody>
-              <Stack space="space.100">
-                {/* The field takes pasted text as the one of an import does, so it has the same warning. */}
-                <SectionMessage appearance="warning">
-                  <Text>Use synthetic test data only. Do not paste patient data.</Text>
+    <ModalTransition>
+      {modal !== undefined && (
+        <Modal
+          // Another modal is another field: the host keeps the text of a field that stays.
+          key={modal.token}
+          onClose={() => {
+            guard.closeModal(modal.token);
+          }}
+        >
+          <ModalHeader>
+            <ModalTitle>Update artifact and revalidate</ModalTitle>
+          </ModalHeader>
+          <ModalBody>
+            <Stack space="space.100">
+              {/* The field takes pasted text as the one of an import does, so it has the same warning. */}
+              <SectionMessage appearance="warning">
+                <Text>Use synthetic test data only. Do not paste patient data.</Text>
+              </SectionMessage>
+              <Label labelFor="artifact-revision">Artifact revision (JSON)</Label>
+              <TextArea
+                id="artifact-revision"
+                name="artifactRevision"
+                isMonospaced
+                minimumRows={10}
+                // The text that the modal began with, also when the finding is read
+                // again while it is open.
+                defaultValue={modal.startText}
+                onChange={(event) => {
+                  const value: unknown = event.target.value;
+                  if (typeof value === "string") {
+                    guard.typeRevision(modal.token, value);
+                  }
+                }}
+              />
+              {modal.failure !== undefined && (
+                <SectionMessage appearance="error">
+                  <Text>{modal.failure}</Text>
                 </SectionMessage>
-                <Label labelFor="artifact-revision">Artifact revision (JSON)</Label>
-                <TextArea
-                  id="artifact-revision"
-                  name="artifactRevision"
-                  isMonospaced
-                  minimumRows={10}
-                  // The text that the modal began with, also when the finding is read
-                  // again while it is open.
-                  defaultValue={modal.startText}
-                  onChange={(event) => {
-                    const value: unknown = event.target.value;
-                    if (typeof value === "string") {
-                      guard.typeRevision(modal.token, value);
-                    }
-                  }}
-                />
-                {modal.failure !== undefined && (
-                  <SectionMessage appearance="error">
-                    <Text>{modal.failure}</Text>
-                  </SectionMessage>
-                )}
-              </Stack>
-            </ModalBody>
-            <ModalFooter>
-              {drawn.operation?.kind === "REVALIDATION" && <Spinner />}
-              {/* A check that is under way cannot be called back, so the button waits for its answer. */}
-              <Button
-                appearance="subtle"
-                isDisabled={isChecking}
-                onClick={() => {
-                  guard.closeModal(modal.token);
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                appearance="primary"
-                isDisabled={isChecking}
-                onClick={() => {
-                  guard.revalidate(modal.token);
-                }}
-              >
-                Revalidate
-              </Button>
-            </ModalFooter>
-          </Modal>
-        )}
-      </ModalTransition>
-    </>
+              )}
+            </Stack>
+          </ModalBody>
+          <ModalFooter>
+            {drawn.operation?.kind === "REVALIDATION" && <Spinner />}
+            {/* A check that is under way cannot be called back, so the button waits for its answer. */}
+            <Button
+              appearance="subtle"
+              isDisabled={isChecking}
+              onClick={() => {
+                guard.closeModal(modal.token);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              appearance="primary"
+              isDisabled={isChecking || !offersRevalidation(view)}
+              onClick={() => {
+                guard.revalidate(modal.token);
+              }}
+            >
+              Revalidate
+            </Button>
+          </ModalFooter>
+        </Modal>
+      )}
+    </ModalTransition>
   );
 }
 

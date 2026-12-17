@@ -4,6 +4,7 @@ import { verdictGroup } from "../../engine/group";
 import type { FindingView } from "../../resolvers/views";
 import { load, type Loaded } from "../api";
 import { isTooLargeToRevalidate, recoveryActions } from "../labels";
+import type { Write, Writes } from "../writes";
 
 // The one guard for the operations of the screen of a finding. Three reviews found the same
 // kind of fault on that screen: a callback that arrived late, or a part of the screen that was
@@ -21,29 +22,17 @@ import { isTooLargeToRevalidate, recoveryActions } from "../labels";
 //
 // The three hold for one session of the app. The screen is mounted anew every time the user
 // comes back to a finding, and a write goes on when its screen is taken away. So the write that is
-// under way is kept by App, above the screens (FindingOperations), and a callback of a screen that
-// was taken away begins nothing (stateForACallback).
+// under way is kept by App, above the screens, and a callback of a screen that was taken away
+// begins nothing (stateForACallback).
+//
+// What App keeps is the one write of the app (Writes, src/frontend/writes.ts): the screen of
+// a finding waits for the sample, an import and a reset as for a write of its own. And the finding
+// is read again after every answer to a write, whatever the answer says: a call that was refused,
+// or whose answer was lost on its way, may have written.
 
 // The modal that is open: the one of a revalidation, with the text that its field began with and
 // what the resolver refused of it, or the question of "Create anyway".
 export type Session = { kind: "REVALIDATION"; token: number; startText: string; failure: string | undefined } | { kind: "CREATE_ANYWAY"; token: number };
-
-// The call that was sent and is not answered.
-export type Operation = { kind: "CHECK" | "REVALIDATION" | "WORK_ITEM" };
-
-// What App keeps for the screens of findings.
-export type FindingOperations = {
-  // The write that was sent and is not answered, of whichever screen sent it.
-  underWay: Operation | undefined;
-  // What the screen that is mounted does when that write is answered. Undefined while none is.
-  whenAnswered: ((needsReading: boolean) => void) | undefined;
-};
-
-// One for a session of the app. A ref and no state: the screen that is mounted draws what is under
-// way from its own state, so a change is one document.
-export function useFindingOperations(): FindingOperations {
-  return useRef<FindingOperations>({ underWay: undefined, whenAnswered: undefined }).current;
-}
 
 export type GuardState = {
   view: Loaded<FindingView>;
@@ -51,8 +40,8 @@ export type GuardState = {
   // token, and a button of the page belongs to the turn in which its document was drawn.
   turn: number;
   session: Session | undefined;
-  // What FindingOperations has as under way, as this screen draws it.
-  operation: Operation | undefined;
+  // The write of the app that is under way, as this screen draws it.
+  operation: Write | undefined;
   // The finding is read again after a write, and that reading is not answered yet.
   isReadingAgain: boolean;
   // What the resolver refused of "Run check", and of the last call for the work item.
@@ -129,12 +118,10 @@ function timeOfNow(): string {
   return new Date().toISOString();
 }
 
-// onFailedUnseen: The text of a failure that the screen can no
-// longer show, and undefined when the next write of the screen is sent.
-export function useFindingGuard(findingId: string, operations: FindingOperations, onFailedUnseen: (message: string | undefined) => void): FindingGuard {
+export function useFindingGuard(findingId: string, operations: Writes): FindingGuard {
   // now is the state at this moment, which a callback asks; drawn is the state of the newest
-  // document. The two are set together, and every change is one document: none is
-  // between the answer to a call and the beginning of the reading after it.
+  // document. The two are set together, so no document has another state than the one that a
+  // callback finds.
   // A screen that is mounted while a write of the one before it is under way begins with
   // that write, so it waits for it as the one before it did.
   const [drawn, setDrawn] = useState<GuardState>(() => ({ ...AT_FIRST, operation: operations.underWay }));
@@ -163,23 +150,18 @@ export function useFindingGuard(findingId: string, operations: FindingOperations
     });
   }, [findingId, become]);
 
-  // The write is over, and the reading after it has begun, in one change.
-  const settle = useCallback(
-    (needsReading: boolean, changes: Partial<GuardState>): void => {
-      become({ ...now.current, ...changes, operation: undefined, isReadingAgain: needsReading });
-      if (needsReading) {
-        read();
-      }
-    },
-    [become, read],
-  );
+  // The write is over, and the reading after it has begun, in one change: no document is between
+  // the two.
+  const settle = useCallback((): void => {
+    become({ ...now.current, operation: undefined, isReadingAgain: true });
+    read();
+  }, [become, read]);
 
   useLayoutEffect(() => {
     isThere.current = true;
-    // The write of a screen that was taken away ends on this one.
-    operations.whenAnswered = (needsReading) => {
-      settle(needsReading, {});
-    };
+    // The write of a screen that was taken away ends on this one. So does the write
+    // of another screen of the app.
+    operations.whenAnswered = settle;
     return () => {
       isThere.current = false;
       operations.whenAnswered = undefined;
@@ -203,23 +185,20 @@ export function useFindingGuard(findingId: string, operations: FindingOperations
     return state !== undefined && turn === state.turn && isIdle(state) && state.view.status === "loaded" ? state.view.data : undefined;
   }
 
-  function begin(kind: Operation["kind"], changes: Partial<GuardState>): void {
-    const operation = { kind };
-    operations.underWay = operation;
+  function begin(kind: Write["kind"], changes: Partial<GuardState>): void {
+    const operation = operations.begin(kind);
     become({ ...now.current, ...changes, turn: now.current.turn + 1, operation });
-    onFailedUnseen(undefined);
   }
 
-  // The answer has come, so the write is over for the screen that is there now, which reads the
-  // finding again where the call may have written. The screen that sent the call shows what the
-  // answer changes of it; one that was mounted after it has waited, and reads.
-  function end(needsReading: boolean, shownBySender: Partial<GuardState>): void {
-    operations.underWay = undefined;
+  // The answer has come. The screen that sent the call draws what the answer changes of it, while
+  // the write still counts as under way. Then the write is over for the app, and the screen of a
+  // finding that is there now reads the finding again (settle): this one, or one that was mounted
+  // after it and has waited. That is so whatever the answer says.
+  function end(shownBySender: Partial<GuardState>): void {
     if (isThere.current) {
-      settle(needsReading, shownBySender);
-    } else {
-      operations.whenAnswered?.(needsReading);
+      become({ ...now.current, ...shownBySender });
     }
+    operations.end();
   }
 
   function runCheck(turn: number): void {
@@ -230,13 +209,13 @@ export function useFindingGuard(findingId: string, operations: FindingOperations
     begin("CHECK", { checkFailure: undefined });
     load<unknown>("runCheck", { findingId }, (settled) => {
       if (settled.status === "loaded") {
-        end(true, {});
+        end({});
       } else if (isThere.current) {
-        end(false, { checkFailure: settled.message });
+        end({ checkFailure: settled.message });
       } else {
         // The user has left the screen that sent the check, so App shows what was refused.
-        end(false, {});
-        onFailedUnseen(settled.message);
+        end({});
+        operations.failedUnseen(settled.message);
       }
     });
   }
@@ -276,18 +255,18 @@ export function useFindingGuard(findingId: string, operations: FindingOperations
     begin("REVALIDATION", { session: { ...modal, failure: undefined }, checkFailure: undefined });
     load<unknown>("runCheck", { findingId, revisionJson }, (settled) => {
       if (settled.status === "loaded") {
-        // The reading begins, the modal closes and the check is over, in one document.
-        end(true, { session: undefined });
+        // The modal closes, and then the check is over and the reading begins.
+        end({ session: undefined });
         return;
       }
       // Esc closes the modal while the check is under way. What the resolver then refuses is shown
       // by App, as when the user has left the finding.
       const modalOfTheCheck = isThere.current ? revalidationOf(now.current, session) : undefined;
       if (modalOfTheCheck === undefined) {
-        end(false, {});
-        onFailedUnseen(settled.message);
+        end({});
+        operations.failedUnseen(settled.message);
       } else {
-        end(false, { session: { ...modalOfTheCheck, failure: settled.message } });
+        end({ session: { ...modalOfTheCheck, failure: settled.message } });
       }
     });
   }
@@ -300,14 +279,14 @@ export function useFindingGuard(findingId: string, operations: FindingOperations
       // The finding is read again after every answer. A call that was refused may have
       // written too.
       if (isThere.current) {
-        end(true, { workItemFailure: failure });
+        end({ workItemFailure: failure });
         return;
       }
-      end(true, {});
+      end({});
       // The user has left the screen that sent the call, so App
       // shows what was refused.
       if (failure !== undefined) {
-        onFailedUnseen(failure);
+        operations.failedUnseen(failure);
       }
     });
   }

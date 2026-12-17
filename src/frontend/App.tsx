@@ -8,9 +8,9 @@ import { SHOW_DEV_PANEL } from "./flags";
 import { chosenValue, newestFirst } from "./labels";
 import { AssessmentDetail } from "./screens/AssessmentDetail";
 import { FindingDetail } from "./screens/FindingDetail";
-import { useFindingOperations } from "./screens/finding-guard";
 import { ImportBundle, Onboarding } from "./screens/Onboarding";
 import { Settings } from "./screens/Settings";
+import { useWrites, type FailedWrite, type Write, type Writes } from "./writes";
 
 // home is the assessment that was created last, and assessment
 // is one that was chosen or has just been imported. finding keeps the assessment that it was
@@ -19,13 +19,13 @@ export type View = { name: "home" } | { name: "assessment"; id: string } | { nam
 
 export function App() {
   const [view, setView] = useState<View>({ name: "home" });
-  const [unseenFailure, setUnseenFailure] = useState<string | undefined>(undefined);
   // Counts the resets of Settings, so that the assessments are read again after each, also when
   // their screen was opened while the reset was under way.
   const [resets, setResets] = useState(0);
-  // The write of the screen of a finding that is under way. It is kept here, because that
-  // screen is mounted anew every time the user comes back to a finding.
-  const findingOperations = useFindingOperations();
+  // The write that is under way is kept here, because the screen of a finding is mounted anew
+  // every time the user comes back to it. It is the one write of the app, of whichever
+  // screen sent it, and with it what was refused of a write whose screen can no longer show it.
+  const { writes, underWay, unseenFailure, dismiss } = useWrites();
 
   return (
     <Stack space="space.300">
@@ -49,23 +49,19 @@ export function App() {
           Settings
         </Button>
       </ButtonGroup>
-      <UnseenFailure
-        message={unseenFailure}
-        onDismiss={() => {
-          setUnseenFailure(undefined);
-        }}
-      />
+      <UnseenFailure failure={unseenFailure} onDismiss={dismiss} />
       {(view.name === "home" || view.name === "assessment") && (
-        <Assessments key={resets} openId={view.name === "assessment" ? view.id : undefined} onNavigate={setView} onImportFailedUnseen={setUnseenFailure} />
+        <Assessments key={resets} openId={view.name === "assessment" ? view.id : undefined} onNavigate={setView} writes={writes} writeUnderWay={underWay} />
       )}
-      {view.name === "finding" && <FindingDetail key={view.id} findingId={view.id} operations={findingOperations} onFailedUnseen={setUnseenFailure} />}
+      {view.name === "finding" && <FindingDetail key={view.id} findingId={view.id} operations={writes} />}
       {view.name === "settings" && (
         <Settings
+          writes={writes}
+          writeUnderWay={underWay}
           onReset={() => {
             setResets((count) => count + 1);
             setView({ name: "home" });
           }}
-          onFailedUnseen={setUnseenFailure}
         />
       )}
       {SHOW_DEV_PANEL && <DevPanel />}
@@ -76,16 +72,24 @@ export function App() {
 // What the resolver refused of a call whose modal was
 // closed before the answer came: an import, a revalidation or a reset. And of a write of a
 // finding whose screen was left before the answer came. It stays until it is dismissed or the next
-// such call is sent. App shows it, because the user may have left the screen of the call by then.
-function UnseenFailure({ message, onDismiss }: { message: string | undefined; onDismiss: () => void }) {
-  if (message === undefined) {
+// write is sent. App shows it, because the user may have left the screen of the call by then.
+// Dismiss takes away the message that it was drawn with. The
+// Dismiss of a message that is gone took away the one of a later write.
+function UnseenFailure({ failure, onDismiss }: { failure: FailedWrite | undefined; onDismiss: (id: number) => void }) {
+  if (failure === undefined) {
     return null;
   }
   return (
     <SectionMessage appearance="error">
       <Stack space="space.100" alignInline="start">
-        <Text>{message}</Text>
-        <Button onClick={onDismiss}>Dismiss</Button>
+        <Text>{failure.message}</Text>
+        <Button
+          onClick={() => {
+            onDismiss(failure.id);
+          }}
+        >
+          Dismiss
+        </Button>
       </Stack>
     </SectionMessage>
   );
@@ -93,9 +97,9 @@ function UnseenFailure({ message, onDismiss }: { message: string | undefined; on
 
 // There is no screen with the list. Home opens the newest assessment, and a Select changes
 // to another one; a project holds at most 10.
-type AssessmentsProps = { openId: string | undefined; onNavigate: (view: View) => void; onImportFailedUnseen: (message: string | undefined) => void };
+type AssessmentsProps = { openId: string | undefined; onNavigate: (view: View) => void; writes: Writes; writeUnderWay: Write | undefined };
 
-function Assessments({ openId, onNavigate, onImportFailedUnseen }: AssessmentsProps) {
+function Assessments({ openId, onNavigate, writes, writeUnderWay }: AssessmentsProps) {
   const [list, setList] = useState<Loaded<AssessmentListItem[]>>({ status: "loading" });
   // Counts the imports of this screen, so that the list is read again after each.
   const [imports, setImports] = useState(0);
@@ -129,13 +133,13 @@ function Assessments({ openId, onNavigate, onImportFailedUnseen }: AssessmentsPr
     onNavigate({ name: "assessment", id: assessmentId });
   };
   if (shownId === undefined) {
-    return <Onboarding onOpened={openImported} onImportFailedUnseen={onImportFailedUnseen} />;
+    return <Onboarding writes={writes} writeUnderWay={writeUnderWay} onOpened={openImported} />;
   }
   return (
     <Stack space="space.200">
       {/* A second assessment is imported from here, without a reset. */}
       <Inline>
-        <ImportBundle isDisabled={false} onOpened={openImported} onFailedUnseen={onImportFailedUnseen} />
+        <ImportBundle writes={writes} writeUnderWay={writeUnderWay} onOpened={openImported} />
       </Inline>
       {options.length > 1 && (
         <Stack space="space.050">
