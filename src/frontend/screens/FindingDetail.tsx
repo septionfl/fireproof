@@ -38,6 +38,7 @@ import {
   formatTime,
   nextStepText,
   recommendedAction,
+  resolvedByCheckText,
   recoveryActions,
   ruleText,
   specPrefix,
@@ -374,7 +375,7 @@ function resolutionText(view: FindingView): string | undefined {
     return undefined;
   }
   return view.closedByCheckAfterWorkItem && view.lastCheck !== undefined
-    ? `Finding resolved by a check run on ${formatTime(view.lastCheck.at)}. ContextGuard doesn’t change the work item’s status in Jira.`
+    ? resolvedByCheckText(view.lastCheck.at)
     : "No check has run since this work item was created.";
 }
 

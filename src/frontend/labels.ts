@@ -263,6 +263,17 @@ function timeText(iso: string, timeStyle: "short" | "medium", locale: string | u
 // and the reader could not tell them apart. Labels that would be the same have the time with its
 // second. Labels that are still the same are numbered in the order of createdAt, and the first
 // of them has no number.
+// What a check resolves is the
+// finding, and ContextGuard changes no status in Jira. The screen of the finding and the panel of
+// an issue say it with this one text.
+export function resolvedByCheckText(checkedAt: string): string {
+  return `Finding resolved by a check run on ${formatTime(checkedAt)}. ContextGuard doesn’t change the work item’s status in Jira.`;
+}
+
+// The text for a status that Jira did not give. The
+// panel of an issue has it too.
+export const JIRA_STATUS_UNAVAILABLE = "Jira status unavailable";
+
 export function assessmentOptions(assessments: readonly AssessmentListItem[], locale?: string, timeZone?: string): { label: string; value: string }[] {
   const labelOf = (item: AssessmentListItem, timeStyle: "short" | "medium"): string => `${item.name} · ${timeText(item.createdAt, timeStyle, locale, timeZone)}`;
   const newest = newestFirst(assessments);

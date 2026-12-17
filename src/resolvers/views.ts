@@ -59,6 +59,25 @@ export type FindingView = {
   closedByCheckAfterWorkItem?: boolean;
 };
 
+// What the panel of a Jira issue is given: the finding whose work item the issue is, or
+// that the issue is the work item of none. The reader is on the issue, so its key is not here.
+export type IssueFinding =
+  | "NOT_LINKED"
+  | {
+      assessmentName: string;
+      artifactName: string;
+      elementId: string;
+      verdict: Verdict;
+      // The text of the next step, as the screen of the finding has it.
+      nextStep: string;
+      // The finding is one that the page of its assessment counts under "Done in Jira, not
+      // verified". UNAVAILABLE: Jira gave no status of the work item, which that page shows as an
+      // unavailable work item.
+      doneInJiraNotVerified: boolean | "UNAVAILABLE";
+      // The time of the last check, when a check after the work item resolved the finding.
+      resolvedAt?: string;
+    };
+
 // A label can be put on any issue, so the issues of a work item are the ones whose property
 // holds what its create wrote.
 function issuesBoundTo(findingId: string, remediation: Remediation, issues: Map<string, RemediationIssue[]>): RemediationIssue[] {

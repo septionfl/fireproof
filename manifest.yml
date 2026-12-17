@@ -6,6 +6,16 @@ modules:
         function: resolver
       render: native
       title: ContextGuard
+  # D-55: the panel of a Jira issue. It has a resolver of its own, whose one function reads only,
+  # and no display conditions. Forge needs a label beside the title.
+  jira:issueContext:
+    - key: contextguard-issue-panel
+      resource: issue-panel-ui
+      resolver:
+        function: issue-panel
+      render: native
+      title: ContextGuard
+      label: ContextGuard
   # Plan Task 20. Forge takes at most 30 characters for the name of an agent, so it is not the
   # name of the plan (decided 14 Dec). The prompt is a literal block: every sentence and every
   # line of the glossary is in this file as the agent gets it, and tests/rovo/manifest.test.ts
@@ -92,9 +102,13 @@ modules:
     # Forge takes at most 23 characters for the key of a function.
     - key: rovo-status
       handler: rovo/index.rovoGetAssessmentStatus
+    - key: issue-panel
+      handler: resolvers/issue-panel.handler
 resources:
   - key: main
     path: src/frontend/index.tsx
+  - key: issue-panel-ui
+    path: src/frontend/issue-panel.tsx
 permissions:
   scopes:
     - read:jira-work

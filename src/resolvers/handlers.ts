@@ -7,20 +7,22 @@ import { MultipleMatchesError, PENDING_TIMEOUT_MS, UncertainOutcomeError, create
 import { remediationLabel } from "../app/remediation-label";
 import { ConcurrencyError, ImmutableRecordError, LimitError, RepositoryError, type Repository } from "../app/repository";
 import { closedByCheckAfterWorkItem, getFindingState, runCheck } from "../app/revalidate";
-import type { Assessment, AssessmentView, FindingState } from "../app/types";
+import type { Assessment, AssessmentView, Finding, FindingState } from "../app/types";
 import { CheckInputError } from "../engine/check";
 import { verdictGroup } from "../engine/group";
 import { SpecValidationError, assertJsonComplexity } from "../engine/snapshot";
+import { nextStepText } from "../frontend/labels";
 import { buildSampleBundle } from "../sample/sample-bundle";
-import { resolveCaller, type Caller } from "./auth";
+import { CONTEXT_CANNOT_BE_USED, resolveCaller, type Caller } from "./auth";
 import { fail, ok, type ErrorCode, type Result } from "./result";
-import { recoveryOf, toFindingRow, type AssessmentListItem, type AssessmentPage, type FindingRow, type FindingView, type JiraLookup } from "./views";
+import { recoveryOf, toFindingRow, type AssessmentListItem, type AssessmentPage, type FindingRow, type FindingView, type IssueFinding, type JiraLookup } from "./views";
 
 export type RequestLike = {
   payload: unknown;
   context: {
     accountId?: string;
-    extension?: { project?: { id?: string; key?: string } };
+    // The context of the panel of an issue names the issue. No other module has one.
+    extension?: { project?: { id?: string; key?: string }; issue?: { id?: string } };
   };
 };
 
@@ -33,6 +35,10 @@ export type HandlerDeps = {
   now: () => string;
   newKey: () => string;
 };
+
+// What a handler that reads only is given. The resolver of the panel of an issue gets this
+// much, so it has no reset and draws no key.
+export type ReadDeps = Pick<HandlerDeps, "repoFor" | "jira" | "now">;
 
 export type HandlerName = "loadSample" | "importBundle" | "listAssessments" | "getAssessment" | "getFinding" | "runCheck" | "createRemediation" | "resetDemo";
 
@@ -110,9 +116,9 @@ function envelopeOf(payload: unknown): string | undefined {
 }
 
 type Rules<P> = { needs: readonly Permission[]; maxBytes: number; tooLarge: string; payload: z.ZodType<P> };
-type Call<P> = { deps: HandlerDeps; caller: Caller; payload: P };
+type Call<P, D> = { deps: D; caller: Caller; payload: P; context: RequestLike["context"] };
 
-async function answerTo<P>(deps: HandlerDeps, req: RequestLike, rules: Rules<P>, run: (call: Call<P>) => Promise<Result<unknown>>): Promise<Result<unknown>> {
+async function answerTo<P, D extends ReadDeps>(deps: D, req: RequestLike, rules: Rules<P>, run: (call: Call<P, D>) => Promise<Result<unknown>>): Promise<Result<unknown>> {
   // Plan refinement 47: the size is checked before anything is parsed.
   const envelope = envelopeOf(req.payload);
   if (envelope !== undefined && Buffer.byteLength(envelope, "utf8") > rules.maxBytes) {
@@ -130,7 +136,7 @@ async function answerTo<P>(deps: HandlerDeps, req: RequestLike, rules: Rules<P>,
   if (!payload.success) {
     return fail("INPUT_INVALID", INPUT_FAILED);
   }
-  return run({ deps, caller: caller.data, payload: payload.data });
+  return run({ deps, caller: caller.data, payload: payload.data, context: req.context });
 }
 
 // Logging, with what the log says of an error is its name and, for
@@ -142,12 +148,16 @@ export function namedOf(error: unknown): { error: string; key: string | undefine
 // The one place that writes to the log. code: the code of the Result that the caller gets; a line
 // without one is a failure that the caller was not answered with. The
 // function of the Rovo action logs here too, under its own name.
-export function logFailure(line: { handler: HandlerName | "rovoGetAssessmentStatus"; code?: ErrorCode; error: string | undefined; key: string | undefined }): void {
+export function logFailure(line: { handler: HandlerName | "rovoGetAssessmentStatus" | "issueFinding"; code?: ErrorCode; error: string | undefined; key: string | undefined }): void {
   console.error(JSON.stringify(line));
 }
 
 // Errors are mapped to a Result here and nowhere else. Every failure is logged once.
-function handlerOf<P>(name: HandlerName, rules: Rules<P>, run: (call: Call<P>) => Promise<Result<unknown>>): Handler {
+function handlerOf<P, D extends ReadDeps>(
+  name: HandlerName | "issueFinding",
+  rules: Rules<P>,
+  run: (call: Call<P, D>) => Promise<Result<unknown>>,
+): (deps: D, req: RequestLike) => Promise<Result<unknown>> {
   return async (deps, req) => {
     let failure: { code: ErrorCode; message: string };
     let thrown: { error: string; key: string | undefined } | undefined;
@@ -171,7 +181,7 @@ function handlerOf<P>(name: HandlerName, rules: Rules<P>, run: (call: Call<P>) =
   };
 }
 
-async function appOf(deps: HandlerDeps, caller: Caller): Promise<AppDeps> {
+async function appOf(deps: ReadDeps, caller: Caller): Promise<AppDeps> {
   return { repo: await deps.repoFor(caller.projectId), now: deps.now };
 }
 
@@ -188,7 +198,7 @@ const SMALL_ENVELOPE = { maxBytes: 2_000, tooLarge: INPUT_FAILED };
 
 // createdAt decides which assessment is the newest, not the order of the log.
 // Both are in the canonical form, where a later instant is a greater text.
-function newestFirst(left: AssessmentListItem, right: AssessmentListItem): number {
+function newestFirst(left: { createdAt: string }, right: { createdAt: string }): number {
   if (left.createdAt === right.createdAt) {
     return 0;
   }
@@ -249,7 +259,9 @@ function isDoneAndNotVerified(state: FindingState, row: FindingRow): boolean {
 // verified" counts. The action of the Rovo agent says of each finding
 // whether it is counted, and reads that here, so the agent and the page have one predicate and
 // one evaluation of it.
-export type CountedPage = { page: AssessmentPage; doneNotVerified: ReadonlySet<string> };
+// The panel of an issue reads the state of one finding beside its row, so that what it says
+// of the finding is of the one evaluation too.
+export type CountedPage = { page: AssessmentPage; doneNotVerified: ReadonlySet<string>; rows: readonly { state: FindingState; row: FindingRow }[] };
 
 // The view and the search do not depend on each other.
 export async function countedPageOf(app: AppDeps, jira: JiraClient, projectId: string, assessmentId: string): Promise<CountedPage | undefined> {
@@ -271,6 +283,7 @@ export async function countedPageOf(app: AppDeps, jira: JiraClient, projectId: s
       jiraDoneNotVerified: issues === "UNAVAILABLE" ? "UNAVAILABLE" : doneNotVerified.size,
     },
     doneNotVerified,
+    rows,
   };
 }
 
@@ -424,3 +437,66 @@ export const HANDLERS: Record<HandlerName, Handler> = {
     return ok({ reset: true });
   }),
 };
+
+// The work item of a finding is the issue whose id the finding stores. A work item whose
+// outcome is open names no issue.
+function isWorkItemOf(issueId: string, finding: Finding): boolean {
+  return finding.remediation?.state === "CREATED" && finding.remediation.issueId === issueId;
+}
+
+// Nothing is stored by the id of an issue, and the panel writes nothing, so the findings of
+// the active dataset are read: at most 10 assessments of 16 findings (LIMITS), and The read policy has reads
+// that do not depend on each other run together. Of more than one finding that names the issue,
+// the one of the newest assessment is taken.
+async function findingOfIssue(repo: Repository, issueId: string): Promise<Finding | undefined> {
+  const assessments = [...(await repo.listAssessments())].sort(newestFirst);
+  const linked = await Promise.all(assessments.map(async (assessment) => (await repo.listFindings(assessment.id)).find((finding) => isWorkItemOf(issueId, finding))));
+  return linked.find((finding) => finding !== undefined);
+}
+
+// The panel has no rule of its own. doneInJiraNotVerified is what the page of the assessment
+// counts and the agent says, resolvedAt uses the time that
+// the screen of the finding gives, and nextStep is the text of that screen. A work item that the
+// page shows as unavailable, because Jira did not answer the search or the search did not show
+// its issue, is UNAVAILABLE here: the panel does not say of it that it is not Done.
+async function issueFindingOf(app: AppDeps, jira: JiraClient, projectId: string, linked: Finding): Promise<IssueFinding | undefined> {
+  const [counted, checkRuns] = await Promise.all([countedPageOf(app, jira, projectId, linked.assessmentId), app.repo.listCheckRuns(linked.id)]);
+  const found = counted?.rows.find(({ row }) => row.id === linked.id);
+  if (counted === undefined || found === undefined) {
+    return undefined;
+  }
+  const { state, row } = found;
+  const lastCheck = checkRuns.at(-1);
+  return {
+    assessmentName: counted.page.assessment.name,
+    artifactName: row.artifactName,
+    elementId: row.elementId,
+    verdict: row.verdict,
+    // A work item that is CREATED has no recovery, and what the caller may do decides the buttons
+    // of the screen of the finding, never its text.
+    nextStep: nextStepText({ verdict: row.verdict, workItem: row.workItem, hasRecovery: false, offersCreate: false, offersCheck: false }),
+    doneInJiraNotVerified: row.workItem === "UNAVAILABLE" ? "UNAVAILABLE" : counted.doneNotVerified.has(row.id),
+    ...(lastCheck !== undefined && closedByCheckAfterWorkItem(state, checkRuns) ? { resolvedAt: lastCheck.at } : {}),
+  };
+}
+
+// The one function of the resolver of the panel of a Jira issue, which is no handler of the
+// project page. It reads only: nothing is written to the storage or to Jira. The project and the
+// issue come from the Forge context, and the payload is the empty object.
+export const issueFinding: (deps: ReadDeps, req: RequestLike) => Promise<Result<unknown>> = handlerOf(
+  "issueFinding",
+  { needs: ["BROWSE_PROJECTS"], ...SMALL_ENVELOPE, payload: NoPayloadSchema },
+  async ({ deps, caller, context }) => {
+    const issueId = context.extension?.issue?.id;
+    if (typeof issueId !== "string" || issueId === "") {
+      return fail("FORBIDDEN", CONTEXT_CANNOT_BE_USED);
+    }
+    const app = await appOf(deps, caller);
+    const linked = await findingOfIssue(app.repo, issueId);
+    if (linked === undefined) {
+      return ok<IssueFinding>("NOT_LINKED");
+    }
+    const finding = await issueFindingOf(app, deps.jira, caller.projectId, linked);
+    return finding === undefined ? fail("NOT_FOUND", NOT_FOUND) : ok(finding);
+  },
+);

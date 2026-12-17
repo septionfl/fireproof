@@ -9,7 +9,7 @@ import { StoredValueError, openKvsRepository, resetKvsRepository } from "../../s
 import { ConcurrencyError, ImmutableRecordError, UnstorableValueError, type Repository } from "../../src/app/repository";
 import type { Remediation } from "../../src/app/types";
 import { hashJson } from "../../src/engine/canonical";
-import { HANDLERS, type HandlerDeps, type HandlerName, type RequestLike } from "../../src/resolvers/handlers";
+import { HANDLERS, issueFinding, type HandlerDeps, type HandlerName, type RequestLike } from "../../src/resolvers/handlers";
 import type { Result } from "../../src/resolvers/result";
 import { CASE_T } from "../../src/sample/case-t";
 import { buildSampleBundle } from "../../src/sample/sample-bundle";
@@ -1430,4 +1430,201 @@ test("every handler asks Jira for the permissions of the project in the context,
   await HANDLERS.listAssessments(at.as(ADMIN, jira.client), request({ projectId: "20000" }, "10000"));
   await HANDLERS.listAssessments(at.as(ADMIN, jira.client), request({}, "20000"));
   expect(jira.calls).toEqual(["myPermissions 10000", "myPermissions 10000", "myPermissions 20000"]);
+});
+
+// The panel of a Jira issue. Its one function, issueFinding, is no handler of the
+// resolver of the project page. The issue is the one of the Forge context.
+function issueRequest(issueId: string, projectId = "10000", payload: unknown = {}): RequestLike {
+  return { payload, context: { accountId: "synthetic-account-1", extension: { project: { id: projectId }, issue: { id: issueId } } } };
+}
+
+const OF_CASE_T = { assessmentName: "Meridian sample migration", artifactName: "case-t", elementId: "MedicationRequest.dosageInstruction" };
+
+// Through the loop of G03. The panel says of a finding what the page of its assessment
+// counts (refinement 32) and what the screen of the finding says of its resolution. The
+// answer names no issue, and the function reads only.
+test("issueFinding gives the finding of the issue while its work item is open, when it is Done in Jira and not verified, and when a check resolved it", async () => {
+  const { at, jira, assessmentId, findingId } = await conflictOfCaseT();
+  const admin = at.as(ADMIN, jira.client);
+  await HANDLERS.createRemediation(admin, request({ findingId }));
+  const observed = observedKv(at.kv);
+  const reader = { ...admin, repoFor: (projectId: string) => openKvsRepository(observed.kv, projectId, seqGen()) };
+
+  expect(await issueFinding(reader, issueRequest("10000"))).toEqual({
+    ok: true,
+    data: { ...OF_CASE_T, verdict: "CONFLICT", nextStep: "Update the artifact with the fix, then revalidate.", doneInJiraNotVerified: false },
+  });
+
+  jira.setStatus("10000", "done");
+  jira.calls.length = 0;
+  expect(await issueFinding(reader, issueRequest("10000"))).toEqual({
+    ok: true,
+    data: {
+      ...OF_CASE_T,
+      verdict: "CONFLICT",
+      nextStep: "The work item is Done, but no passing check proves the fix. Update the artifact and revalidate.",
+      doneInJiraNotVerified: true,
+    },
+  });
+  expect(jira.calls).toEqual(["myPermissions 10000", "listRemediationIssues 10000"]);
+  // The page of the assessment counts this finding, and no other.
+  expect(await HANDLERS.getAssessment(admin, request({ assessmentId }))).toMatchObject({ ok: true, data: { jiraDoneNotVerified: 1 } });
+
+  at.setNow("2026-12-11T03:40:00.000Z");
+  expect(await HANDLERS.runCheck(admin, request({ findingId, revisionJson: JSON.stringify(CASE_T.artifactFixed) }))).toMatchObject({ ok: true, data: { verdict: "VERIFIED" } });
+  expect(await issueFinding(reader, issueRequest("10000"))).toEqual({
+    ok: true,
+    data: { ...OF_CASE_T, verdict: "VERIFIED", nextStep: "No action needed.", doneInJiraNotVerified: false, resolvedAt: "2026-12-11T03:40:00.000Z" },
+  });
+
+  expect(observed.sets).toEqual([]);
+  expect(jira.created.map((issue) => issue.status)).toEqual([DONE]);
+  expect(logged).toEqual([]);
+});
+
+test("issueFinding answers NOT_LINKED for an issue that is the work item of no finding, and asks Jira for the permissions only", async () => {
+  const at = site();
+  const jira = fakeJira({ permissions: BROWSE_ONLY });
+  const reader = at.as(BROWSE_ONLY, jira.client);
+
+  // A project without an assessment, a project whose findings have no work item, and another
+  // issue than the one of the work item.
+  expect(await issueFinding(reader, issueRequest("10007"))).toEqual({ ok: true, data: "NOT_LINKED" });
+  const { findingOf } = await loadedSample(at);
+  expect(await issueFinding(reader, issueRequest("10007"))).toEqual({ ok: true, data: "NOT_LINKED" });
+  await withRemediation(at, findingOf("case-t"), WORK_ITEM);
+  expect(await issueFinding(reader, issueRequest("10008"))).toEqual({ ok: true, data: "NOT_LINKED" });
+
+  expect(jira.calls).toEqual(["myPermissions 10000", "myPermissions 10000", "myPermissions 10000"]);
+  expect(logged).toEqual([]);
+});
+
+async function findingOfAssessmentNamed(at: Site, name: string): Promise<string> {
+  const findingId = (await (await repoOf(at.kv)).listAssessments()).find((assessment) => assessment.name === name)?.mappings.at(0)?.findingId;
+  if (findingId === undefined) {
+    throw new Error(`there is no assessment ${name}`);
+  }
+  return findingId;
+}
+
+// createdAt decides which assessment is the newest, not the order of the
+// log. The sample is the first in the log, and the import that follows it is older.
+test("issueFinding takes the finding of the newest assessment when more than one finding names the issue", async () => {
+  const at = site();
+  const reader = at.as(BROWSE_ONLY);
+  at.setNow("2026-12-11T05:00:00.000Z");
+  const { findingOf } = await loadedSample(at);
+  at.setNow("2026-12-11T04:00:00.000Z");
+  await HANDLERS.importBundle(at.as(ADMIN), request({ bundleJson: tighteningBundle("Synthetic tightening earlier") }));
+  await withRemediation(at, findingOf("case-t"), WORK_ITEM);
+  await withRemediation(at, await findingOfAssessmentNamed(at, "Synthetic tightening earlier"), WORK_ITEM);
+
+  expect(await issueFinding(reader, issueRequest("10007"))).toMatchObject({ ok: true, data: { assessmentName: "Meridian sample migration", artifactName: "case-t" } });
+
+  at.setNow("2026-12-11T06:00:00.000Z");
+  await HANDLERS.importBundle(at.as(ADMIN), request({ bundleJson: tighteningBundle("Synthetic tightening later") }));
+  await withRemediation(at, await findingOfAssessmentNamed(at, "Synthetic tightening later"), WORK_ITEM);
+
+  expect(await issueFinding(reader, issueRequest("10007"))).toMatchObject({ ok: true, data: { assessmentName: "Synthetic tightening later", artifactName: "x" } });
+});
+
+// SEC01 for the panel: the dataset is the one of the project in the context.
+test("issueFinding does not find the finding of another project", async () => {
+  const { at, jira, findingId } = await conflictOfCaseT();
+  const admin = at.as(ADMIN, jira.client);
+  await HANDLERS.createRemediation(admin, request({ findingId }));
+  jira.calls.length = 0;
+
+  expect(await issueFinding(admin, issueRequest("10000", "20000"))).toEqual({ ok: true, data: "NOT_LINKED" });
+  expect(jira.calls).toEqual(["myPermissions 20000"]);
+});
+
+test("issueFinding needs BROWSE_PROJECTS, and refuses with the text of the other reads", async () => {
+  const { at, jira, findingId } = await conflictOfCaseT();
+  await HANDLERS.createRemediation(at.as(ADMIN, jira.client), request({ findingId }));
+
+  expect(await issueFinding(at.as([]), issueRequest("10000"))).toEqual(failure("FORBIDDEN", "You need the BROWSE_PROJECTS permission in this project."));
+  expect(logged).toEqual([[JSON.stringify({ handler: "issueFinding", code: "FORBIDDEN" })]]);
+});
+
+// As the page of an assessment does when Jira does not answer the search (plan refinement
+// 31). The work item is Done in the Jira that created it, which the reader's Jira cannot say.
+test("issueFinding gives the finding, with UNAVAILABLE for Done in Jira, when Jira does not answer the search", async () => {
+  const { at, jira, findingId } = await conflictOfCaseT();
+  await HANDLERS.createRemediation(at.as(ADMIN, jira.client), request({ findingId }));
+  jira.setStatus("10000", "done");
+  const unreachable = jiraThatAnswersOnly(BROWSE_ONLY);
+
+  const response = await issueFinding(at.as(BROWSE_ONLY, unreachable.client), issueRequest("10000"));
+
+  expect(response).toEqual({
+    ok: true,
+    data: { ...OF_CASE_T, verdict: "CONFLICT", nextStep: "Update the artifact with the fix, then revalidate.", doneInJiraNotVerified: "UNAVAILABLE" },
+  });
+  expect(unreachable.paths).toEqual([PERMISSIONS_PATH, "/rest/api/3/search/jql"]);
+  expect(logged).toEqual([]);
+});
+
+// Jira answers the search and shows no issue of this work item, as when its labels were
+// taken off. The page of the assessment shows such a work item as unavailable and does not count
+// it, and the panel says that the status is unavailable; it does not say that the item is not Done.
+test("issueFinding gives UNAVAILABLE for Done in Jira when the search of Jira does not show the work item", async () => {
+  const at = site();
+  const { assessmentId, findingOf } = await loadedSample(at);
+  await HANDLERS.runCheck(at.as(ADMIN), request({ findingId: findingOf("case-t") }));
+  await withRemediation(at, findingOf("case-t"), WORK_ITEM);
+  const jira = fakeJira({ permissions: BROWSE_ONLY });
+  const reader = at.as(BROWSE_ONLY, jira.client);
+
+  expect(await issueFinding(reader, issueRequest("10007"))).toEqual({
+    ok: true,
+    data: { ...OF_CASE_T, verdict: "CONFLICT", nextStep: "Update the artifact with the fix, then revalidate.", doneInJiraNotVerified: "UNAVAILABLE" },
+  });
+  expect(jira.calls).toEqual(["myPermissions 10000", "listRemediationIssues 10000"]);
+  expect(await HANDLERS.getAssessment(reader, request({ assessmentId }))).toMatchObject({
+    ok: true,
+    data: { jiraDoneNotVerified: 0, findings: rowsWithCaseT({ verdict: "CONFLICT", workItem: "UNAVAILABLE" }) },
+  });
+});
+
+// The payload is the empty object. The issue of this context is the work item of no
+// finding, and the payload names the one that is.
+test("issueFinding takes no payload, so a payload cannot name the issue", async () => {
+  const { at, jira, findingId } = await conflictOfCaseT();
+  const admin = at.as(ADMIN, jira.client);
+  await HANDLERS.createRemediation(admin, request({ findingId }));
+
+  expect(await issueFinding(admin, issueRequest("10001", "10000", { issueId: "10000" }))).toEqual(failure("INPUT_INVALID", INPUT_FAILED));
+  expect(logged).toEqual([[JSON.stringify({ handler: "issueFinding", code: "INPUT_INVALID" })]]);
+});
+
+// A context that names no issue cannot be used, and is refused as one that names no project.
+test.each<{ name: string; extension: NonNullable<RequestLike["context"]["extension"]> }>([
+  { name: "no issue", extension: { project: { id: "10000" } } },
+  { name: "an issue without an id", extension: { project: { id: "10000" }, issue: {} } },
+  { name: "an issue with an empty id", extension: { project: { id: "10000" }, issue: { id: "" } } },
+])("issueFinding refuses a context with $name", async ({ extension }) => {
+  const at = site();
+  await loadedSample(at);
+
+  expect(await issueFinding(at.as(BROWSE_ONLY), { payload: {}, context: { accountId: "synthetic-account-1", extension } })).toEqual(failure("FORBIDDEN", NO_PROJECT));
+  expect(logged).toEqual([[JSON.stringify({ handler: "issueFinding", code: "FORBIDDEN" })]]);
+});
+
+test("issueFinding answers a failure of Jira with the fixed text, and logs it once without the payload", async () => {
+  const at = site();
+  const jira = fakeJira({ permissions: BROWSE_ONLY });
+  jira.failNext("myPermissions", new JiraError(503, "Jira answered with status 503."));
+
+  expect(await issueFinding(at.as(BROWSE_ONLY, jira.client), issueRequest("10000"))).toEqual(failure("UPSTREAM", COULD_NOT_COMPLETE));
+  expect(logged).toEqual([[JSON.stringify({ handler: "issueFinding", code: "UPSTREAM", error: "JiraError" })]]);
+});
+
+// The first time that a user opens the panel, Forge asks them to allow access.
+test("issueFinding is rejected with the error of Forge when the user has not allowed access", async () => {
+  const at = site();
+  const unconsented = createJiraClient(() => Promise.reject(NEEDS_ACCESS));
+
+  await expect(issueFinding(at.as([], unconsented), issueRequest("10000"))).rejects.toBe(NEEDS_ACCESS);
+  expect(logged).toEqual([]);
 });

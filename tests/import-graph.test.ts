@@ -185,7 +185,8 @@ test("the walk stops at an import that does not resolve", () => {
 
 // The browser bundle is built from the frontend entry. The frontend takes the
 // shapes of the responses from src/resolvers/views.ts, so that file is the second root.
-const ROOTS = ["src/frontend/index.tsx", "src/resolvers/views.ts"];
+// The panel of an issue is a resource of its own, so its entry is a root too.
+const ROOTS = ["src/frontend/index.tsx", "src/frontend/issue-panel.tsx", "src/resolvers/views.ts"];
 
 test.each(ROOTS)("%s reaches no file that imports a Node built-in", (root) => {
   expect(walkFrom(REPOSITORY_ROOT, root).builtinImports).toEqual([]);

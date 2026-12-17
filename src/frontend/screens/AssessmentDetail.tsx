@@ -6,7 +6,7 @@ import { GROUP_LABELS, verdictGroup, type VerdictGroup } from "../../engine/grou
 import type { ChangeClass } from "../../engine/types";
 import type { AssessmentPage, FindingRow } from "../../resolvers/views";
 import { load, type Loaded } from "../api";
-import { BASIS_SHORT, CHANGE_CLASS_LABELS, SPEC_LOZENGES, VERDICT_APPEARANCE, breakableClaim, chosenValue, describeChange, displayOrder, specHeading, workItemText } from "../labels";
+import { BASIS_SHORT, CHANGE_CLASS_LABELS, JIRA_STATUS_UNAVAILABLE, SPEC_LOZENGES, VERDICT_APPEARANCE, breakableClaim, chosenValue, describeChange, displayOrder, specHeading, workItemText } from "../labels";
 
 const SUMMARY_GROUPS: readonly VerdictGroup[] = ["STILL_VALID", "NEEDS_ACTION", "NEEDS_CONTEXT", "EXCLUDED"];
 
@@ -123,7 +123,7 @@ function PageOfAssessment({ page, onInspect }: { page: AssessmentPage; onInspect
 // UI pass, §2.2: a number above zero is a warning, and zero is a quiet line.
 function DoneNotVerified({ count }: { count: AssessmentPage["jiraDoneNotVerified"] }) {
   if (count === "UNAVAILABLE") {
-    return <Text>Jira status unavailable</Text>;
+    return <Text>{JIRA_STATUS_UNAVAILABLE}</Text>;
   }
   if (count === 0) {
     return <Text color="color.text.subtle">Done in Jira, not verified: 0</Text>;
