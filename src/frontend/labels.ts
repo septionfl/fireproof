@@ -227,11 +227,49 @@ export function ruleText(constraint: Constraint, described: string): string {
 // §4.2: a time that a screen shows, as a date and a time of the reader. What is compared stays in
 // the canonical form. A text that is no time is shown as it is.
 export function formatTime(iso: string, locale?: string, timeZone?: string): string {
-  const instant = new Date(iso);
-  if (Number.isNaN(instant.getTime())) {
-    return iso;
+  return timeText(iso, "short", locale, timeZone);
+}
+
+const DAY_OF_A_STORED_TIME = /^(\d{4})-(\d{2})-(\d{2})/;
+
+// Date reads a day that the calendar does not have as a
+// later day, 30 February as 2 March. So the day of the text is made a date, and it counts when
+// that date has the same year, month and day. A stored time begins with its day; a text
+// that does not has no day to check, and is no time.
+function instantOf(iso: string): Date | undefined {
+  const day = DAY_OF_A_STORED_TIME.exec(iso);
+  if (day === null) {
+    return undefined;
   }
-  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone }).format(instant);
+  const [year, month, dayOfMonth] = [Number(day[1]), Number(day[2]), Number(day[3])];
+  const ofTheCalendar = new Date(Date.UTC(year, month - 1, dayOfMonth));
+  const isOfTheCalendar = ofTheCalendar.getUTCFullYear() === year && ofTheCalendar.getUTCMonth() === month - 1 && ofTheCalendar.getUTCDate() === dayOfMonth;
+  const instant = new Date(iso);
+  return isOfTheCalendar && !Number.isNaN(instant.getTime()) ? instant : undefined;
+}
+
+// timeStyle "medium" has the second, and "short" ends at the minute.
+function timeText(iso: string, timeStyle: "short" | "medium", locale: string | undefined, timeZone: string | undefined): string {
+  const instant = instantOf(iso);
+  return instant === undefined ? iso : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle, timeZone }).format(instant);
+}
+
+// The options of the Select that changes to another assessment, newest first, each with the
+// name and the time of its assessment (§4.2 of the UI pass).
+// Two imports of one name in one minute had one label,
+// and the reader could not tell them apart. Labels that would be the same have the time with its
+// second. Labels that are still the same are numbered in the order of createdAt, and the first
+// of them has no number.
+export function assessmentOptions(assessments: readonly AssessmentListItem[], locale?: string, timeZone?: string): { label: string; value: string }[] {
+  const labelOf = (item: AssessmentListItem, timeStyle: "short" | "medium"): string => `${item.name} · ${timeText(item.createdAt, timeStyle, locale, timeZone)}`;
+  const newest = newestFirst(assessments);
+  const toTheMinute = newest.map((item) => labelOf(item, "short"));
+  const labels = newest.map((item, place) => (toTheMinute.filter((label) => label === toTheMinute[place]).length > 1 ? labelOf(item, "medium") : toTheMinute[place]));
+  return newest.map((item, place) => {
+    // The list is newest first, so the ones that were created before this one come after it.
+    const createdBefore = labels.slice(place + 1).filter((label) => label === labels[place]).length;
+    return { label: createdBefore === 0 ? labels[place] : `${labels[place]} (${String(createdBefore + 1)})`, value: item.id };
+  });
 }
 
 // §2.4: a zero-width space after every dot, so that the cell of a claim breaks after a dot and not

@@ -1,8 +1,8 @@
 # ContextGuard — FHIR Change Assurance for Jira
 
-ContextGuard is an Atlassian Forge app for Jira. When a FHIR specification changes, it shows which recorded verification evidence still holds, which claims need a new check, and which are in conflict. Jira work items for those claims close only when a passing check proves the fix.
+ContextGuard is an Atlassian Forge app for Jira. When a FHIR specification changes, it shows which recorded verification evidence still holds, which claims need a new check, and which are in conflict. Only a passing check resolves a finding; moving its Jira work item to Done does not.
 
-All data in this repository and in the sample is synthetic.
+The artifacts and the evidence of the demo are synthetic. The two US Core profiles are the official HL7 files; see [docs/PROVENANCE.md](docs/PROVENANCE.md).
 
 ## What it does
 
@@ -11,7 +11,7 @@ An integration team has verification evidence for its FHIR artifacts: check resu
 - It compares the source and the target specification and lists the change events.
 - It gives every claim a verdict, with the reason and the basis of the evidence. Verdicts are computed by deterministic code; no AI decides them.
 - For a claim that needs action it runs the selected check on request, and creates a Jira work item on request.
-- A finding closes only on a passing check of a new artifact revision. A work item that is moved to Done in Jira does not close it: the assessment shows it under "Done in Jira, not verified".
+- Only a passing check resolves a finding. A work item that is moved to Done in Jira does not: the assessment shows it under "Done in Jira, not verified". ContextGuard doesn’t change the work item’s status in Jira.
 - A read-only Rovo agent, "ContextGuard Assurance Agent", explains the results of the project that is open. It cannot change them.
 
 The six verdicts, as the app labels them:
@@ -62,7 +62,7 @@ The steps use the names of the buttons and the texts of the screens.
    }
    ```
 
-   The verdict becomes "Selected check passed", and the next step is "No action needed." The section "Work item" says "Closed by a check run on" with the date and time in your locale. "History" has three rows. On the assessment, the line is "Done in Jira, not verified: 0" again.
+   The verdict becomes "Selected check passed", and the next step is "No action needed." The section "Work item" says "Finding resolved by a check run on" with the date and time in your locale, and then "ContextGuard doesn’t change the work item’s status in Jira." The work item is still Done in Jira, as you left it. "History" has three rows. On the assessment, the line is "Done in Jira, not verified: 0" again.
 9. Open the finding of order-d ("Confirmed conflict") and choose "Create work item" twice quickly. Jira has one new work item, not two.
 
 To see that the sample is not hard-coded, import another input. On the assessment, choose "Import assessment bundle", paste the bundle below, and choose "Import". The sample and this bundle go through the same import path. The assessment "Synthetic tightening" opens with two findings on the same rule: with-dosage is "Evidence retained", and without-dosage is "Revalidation required". Choose "Inspect" for without-dosage, then "Run check": the verdict becomes "Confirmed conflict". The specification of a pasted bundle is labelled "Custom specification (source not verified)".

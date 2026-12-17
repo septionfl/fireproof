@@ -300,6 +300,11 @@ function shownTime(iso: string): string {
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
 }
 
+// The time of an assessment whose label would be the one of another, with its second.
+function shownTimeWithSeconds(iso: string): string {
+  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" }).format(new Date(iso));
+}
+
 // §2.4: the cell of a claim has a zero-width space after every dot.
 const DOSAGE_CELL = "MedicationRequest.\u200BdosageInstruction";
 const REQUESTER_CELL = "MedicationRequest.\u200Brequester";
@@ -504,13 +509,13 @@ test.each([
 const SYNTHETIC_SPEC_PAIR = { synthetic: true, source: { structureDefinition: syntheticV1, sourceUrl: "synthetic" }, target: { structureDefinition: syntheticV2, sourceUrl: "synthetic" } };
 
 // A small custom bundle, synthetic like every other: one artifact with one claim.
-function tighteningBundle(name: string): string {
+function tighteningBundle(name: string, artifactName = "x"): string {
   return JSON.stringify({
     name,
     specPairs: [SYNTHETIC_SPEC_PAIR],
-    artifacts: [{ name: "x", revisions: [medicationRequest({ intent: "order", dosageInstruction: [{ text: "Synthetic: once daily" }] })] }],
-    evidence: [checkSeed("x", "SOURCE", SYNTHETIC, DOSAGE)],
-    mappings: [mapping("x", SYNTHETIC, DOSAGE)],
+    artifacts: [{ name: artifactName, revisions: [medicationRequest({ intent: "order", dosageInstruction: [{ text: "Synthetic: once daily" }] })] }],
+    evidence: [checkSeed(artifactName, "SOURCE", SYNTHETIC, DOSAGE)],
+    mappings: [mapping(artifactName, SYNTHETIC, DOSAGE)],
   });
 }
 
@@ -732,6 +737,76 @@ function errorsIn(element: ForgeDoc): string[] {
 function errorsOf(page: Page): string[] {
   return errorsIn(page.doc());
 }
+
+// Two bundles with one name that were imported in one
+// minute had one label in the Select, so the reader could not tell which was which.
+test("two assessments with one name that were imported in one minute have labels that differ, and each opens its own", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  page.setNow("2026-12-12T03:01:00.000Z");
+  await importFromThePage(page, tighteningBundle("Synthetic tightening"));
+  await opens(page, "Synthetic tightening");
+  expect(rowsOf(page).map((cells) => cells.at(0))).toEqual(["x"]);
+  page.setNow("2026-12-12T03:01:25.000Z");
+  await importFromThePage(page, tighteningBundle("Synthetic tightening", "y"));
+  await vi.waitFor(() => {
+    expect(rowsOf(page).map((cells) => cells.at(0))).toEqual(["y"]);
+  });
+
+  const first = `Synthetic tightening · ${shownTimeWithSeconds("2026-12-12T03:01:00.000Z")}`;
+  const second = `Synthetic tightening · ${shownTimeWithSeconds("2026-12-12T03:01:25.000Z")}`;
+  await vi.waitFor(() => {
+    expect(OptionsSchema.parse(selectOf(page, "assessment-shown").props.options).map((option) => option.label)).toEqual([second, first]);
+  });
+
+  choose(page, "assessment-shown", first);
+  await vi.waitFor(() => {
+    expect(rowsOf(page).map((cells) => cells.at(0))).toEqual(["x"]);
+  });
+  choose(page, "assessment-shown", second);
+  await vi.waitFor(() => {
+    expect(rowsOf(page).map((cells) => cells.at(0))).toEqual(["y"]);
+  });
+});
+
+
+// The sample, an import whose answer is slow, Esc, Settings and back, and then the answer.
+// The page that is there then had read the list before the import was stored, and the page that
+// counted the import was gone: the Select was missing, and Home opened the sample.
+test("an import that is answered after the user went to Settings and back is in the Select, and Home opens it", async () => {
+  const page = openApp(ADMIN);
+  await loadsTheSample(page);
+  page.setNow("2026-12-12T03:01:00.000Z");
+  const held = holdNext("importBundle");
+  await importFromThePage(page, tighteningBundle("Synthetic tightening"));
+  await vi.waitFor(() => {
+    expect(buttonOf(page, "Import").props.isDisabled).toBe(true);
+  });
+  propFunctionOf(modalOf(page), "onClose")();
+  await vi.waitFor(() => {
+    expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+  });
+  press(page, "Settings");
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc(), "Heading")).toEqual(SETTINGS_HEADINGS);
+  });
+  press(page, "Assessments");
+  await showsSummary(page, SAMPLE_SUMMARY);
+
+  held.release();
+
+  await opens(page, "Synthetic tightening");
+  const imported = `Synthetic tightening · ${shownTime("2026-12-12T03:01:00.000Z")}`;
+  const sample = `Meridian sample migration · ${shownTime("2026-12-12T03:00:00.000Z")}`;
+  await vi.waitFor(() => {
+    expect(OptionsSchema.parse(selectOf(page, "assessment-shown").props.options).map((option) => option.label)).toEqual([imported, sample]);
+  });
+  // Home is left for the sample first, so that the press on Assessments has an assessment to open.
+  choose(page, "assessment-shown", sample);
+  await opens(page, "Meridian sample migration");
+  press(page, "Assessments");
+  await opens(page, "Synthetic tightening");
+});
 
 // Esc closes the modal while an import is under way.
 // When the resolver then refuses the import, the modal is no place for its text any more, so the
@@ -1466,14 +1541,20 @@ test("two clicks on Create work item before the screen is drawn again send one c
 
 const DONE_NOT_VERIFIED_1 = { title: "Done in Jira, not verified: 1", texts: ["These work items are Done, but no passing check proves the fix yet."] };
 
+// The finding is resolved, and no status in Jira is changed.
+function resolvedBy(checkedAt: string): string {
+  return `Finding resolved by a check run on ${shownTime(checkedAt)}. ContextGuard doesn’t change the work item’s status in Jira.`;
+}
+
 const DONE_STILL_OPEN = {
   title: "Work item is Done, finding still open",
   texts: ["No passing check has been recorded for the current artifact revision. Moving the work item to Done does not resolve this finding."],
 };
 
-// Plan G04, steps 2 to 4, with the texts of Done in Jira closes nothing, and the check that
-// passes on the fixed artifact does.
-test("a work item that is Done in Jira leaves the finding open, and a passing check on a new revision closes it", async () => {
+// Plan G04, steps 2 to 4, with the texts of Done in Jira resolves nothing, and the check that
+// passes on the fixed artifact does. The text says that the finding is resolved, and
+// that the status of the work item in Jira is not changed.
+test("a work item that is Done in Jira leaves the finding open, and a passing check on the fixed artifact resolves it", async () => {
   const page = openApp(ADMIN);
   await confirmsTheConflictOfCaseT(page);
   setBothClocks(page, "2026-12-12T03:02:00.000Z");
@@ -1498,7 +1579,8 @@ test("a work item that is Done in Jira leaves the finding open, and a passing ch
   await showsLozenges(page, ["Selected check passed", "Jira: Done"]);
 
   expect(warningsOf(page)).toEqual([]);
-  expect(workItemTextsOf(page)).toEqual(["MHI-1", "Jira: Done", "Created for an earlier artifact revision.", `Closed by a check run on ${shownTime("2026-12-12T03:03:00.000Z")}`]);
+  expect(workItemTextsOf(page)).toEqual(["MHI-1", "Jira: Done", "Created for an earlier artifact revision.", resolvedBy("2026-12-12T03:03:00.000Z")]);
+  expect(page.jira.created.map((issue) => issue.status)).toEqual([{ statusName: "Done", category: "done" }]);
   expect(textRowsOf(tableWithHead(page, "When"))).toHaveLength(3);
   press(page, "Assessments");
   await shows(page, "Done in Jira, not verified: 0");
@@ -1516,6 +1598,26 @@ test("a finding that is valid again says that no check has run since its work it
   await showsLozenges(page, ["Selected check passed", "Jira: To Do"]);
 
   expect(workItemTextsOf(page)).toEqual(["MHI-1", "Jira: To Do", "Created for an earlier artifact revision.", "No check has run since this work item was created."]);
+});
+
+// The check that passes resolves the finding
+// on the artifact as it is, without a new revision. ContextGuard changes no status in Jira: the
+// work item is To Do before the check and after it.
+test("a passing check resolves the finding of order-e without a new revision, and its work item stays To Do in Jira", async () => {
+  const page = openApp(ADMIN);
+  setBothClocks(page, LOADED_AT);
+  await inspects(page, "order-e");
+  await showsVerdict(page, "Revalidation required");
+  setBothClocks(page, "2026-12-12T03:02:00.000Z");
+  pressOnScreen(page, CREATE);
+  await showsLozenges(page, ["Revalidation required", "Jira: To Do"]);
+
+  setBothClocks(page, "2026-12-12T03:03:00.000Z");
+  press(page, "Run check");
+  await showsLozenges(page, ["Selected check passed", "Jira: To Do"]);
+
+  expect(workItemTextsOf(page)).toEqual(["MHI-1", "Jira: To Do", resolvedBy("2026-12-12T03:03:00.000Z")]);
+  expect(page.jira.created.map((issue) => issue.status)).toEqual([{ statusName: "To Do", category: "new" }]);
 });
 
 // When Jira does not answer, the assessment says "Jira
@@ -3699,14 +3801,14 @@ test("Onboarding says what the app shows and how it works in three numbered step
     ["small", "How it works"],
   ]);
   expect(textsOf(doc, "Text")).toEqual([
-    "When a FHIR specification changes, ContextGuard shows which recorded verification evidence still holds, which claims need a new check, and which are in conflict. Jira work items for those claims close only when a passing check proves the fix.",
+    "When a FHIR specification changes, ContextGuard shows which recorded verification evidence still holds, which claims need a new check, and which are in conflict. Only a passing check resolves a finding; moving its Jira work item to Done does not.",
     "Sample data is synthetic. Specifications are published HL7 US Core profiles, plus any synthetic specification marked as such.",
   ]);
   expect(elementsOf(doc, "List").map((list) => list.props.type)).toEqual(["ordered"]);
   expect(textsOf(doc, "ListItem")).toEqual([
     "Load the sample, or import an assessment bundle with your specifications, artifacts and recorded evidence.",
     "ContextGuard compares each claim’s evidence with the target specification and gives it a verdict.",
-    "For a claim that needs action, create a work item, then update the artifact and revalidate. A passing check closes the work item.",
+    "For a claim that needs action, create a work item to track the fix, then update the artifact and revalidate. ContextGuard doesn’t change the work item’s status in Jira.",
   ]);
   expect(typesIn(doc, ["Heading", "Text", "List", "SectionMessage"])).toEqual(["Heading", "Text", "Heading", "List", "SectionMessage", "Text"]);
   // The message and the row of buttons are the ones of before.

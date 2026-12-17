@@ -1290,6 +1290,26 @@ test("getFinding says who checked last, and whether a check after the work item 
   });
 });
 
+// A check that passes on the artifact as it is
+// resolves the finding. It needs no new revision, and the work item keeps its status in Jira.
+test("a passing check without a new revision resolves the finding of order-e, and Jira keeps the status of its work item", async () => {
+  const at = site();
+  const jira = fakeJira({ permissions: ADMIN });
+  const { findingOf } = await loadedSample(at);
+  const findingId = findingOf("order-e");
+  expect(await HANDLERS.createRemediation(at.as(ADMIN, jira.client), request({ findingId }))).toMatchObject({ ok: true });
+  expect(jira.created.map((issue) => issue.status)).toEqual([TO_DO]);
+
+  at.setNow("2026-12-11T03:10:00.000Z");
+  expect(await HANDLERS.runCheck(at.as(ADMIN, jira.client), request({ findingId }))).toEqual({ ok: true, data: { verdict: "VERIFIED", reasonCode: "CURRENT_CHECK_PASSED" } });
+
+  expect(await HANDLERS.getFinding(at.as(BROWSE_ONLY, jira.client), request({ findingId }))).toMatchObject({
+    ok: true,
+    data: { row: { verdict: "VERIFIED", workItem: FIRST_WORK_ITEM }, closedByCheckAfterWorkItem: true },
+  });
+  expect(jira.created.map((issue) => issue.status)).toEqual([TO_DO]);
+});
+
 // The message of an error of the repository is for the log
 // only: the user gets one of these texts, and the log gets the name of the error and its key.
 function failingRepository(error: Error): HandlerDeps["repoFor"] {

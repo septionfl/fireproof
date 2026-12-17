@@ -367,12 +367,14 @@ function RevalidationModal({ view, guard }: PageProps) {
 
 // The two texts are for a work item that is known, of a finding whose evidence is valid
 // again. closedByCheckAfterWorkItem is there for such a work item and for no other.
-function closingText(view: FindingView): string | undefined {
+// What the check resolves is the finding. ContextGuard
+// changes no status in Jira, and the text says so, where it said "Closed by a check run on".
+function resolutionText(view: FindingView): string | undefined {
   if (view.closedByCheckAfterWorkItem === undefined || verdictGroup(view.row.verdict) !== "STILL_VALID") {
     return undefined;
   }
   return view.closedByCheckAfterWorkItem && view.lastCheck !== undefined
-    ? `Closed by a check run on ${formatTime(view.lastCheck.at)}`
+    ? `Finding resolved by a check run on ${formatTime(view.lastCheck.at)}. ContextGuard doesn’t change the work item’s status in Jira.`
     : "No check has run since this work item was created.";
 }
 
@@ -391,7 +393,7 @@ function WorkItem({ view, guard }: PageProps) {
   const { workItem } = row;
   const failure = guard.drawn.workItemFailure;
   const duplicates = recovery !== undefined && isMultipleMatch(recovery, failure) ? failure : undefined;
-  const closing = closingText(view);
+  const resolution = resolutionText(view);
 
   return (
     <>
@@ -431,7 +433,7 @@ function WorkItem({ view, guard }: PageProps) {
         {recovery === undefined && typeof workItem === "string" && workItem !== "NONE" && (
           <Text>{workItem === "UNAVAILABLE" ? "Work item unavailable" : workItemText(workItem)}</Text>
         )}
-        {closing !== undefined && <Text>{closing}</Text>}
+        {resolution !== undefined && <Text>{resolution}</Text>}
         {duplicates !== undefined && (
           <SectionMessage appearance="error">
             <Text>{duplicates}</Text>

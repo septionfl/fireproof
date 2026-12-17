@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { AssessmentListItem } from "../resolvers/views";
 import { load, type Loaded } from "./api";
 import { useAssuranceAgent, type AssuranceAgent } from "./assurance-agent";
-import { chosenValue, formatTime, newestFirst } from "./labels";
+import { assessmentOptions, chosenValue } from "./labels";
 import { AssessmentDetail } from "./screens/AssessmentDetail";
 import { FindingDetail } from "./screens/FindingDetail";
 import { ImportBundle, Onboarding } from "./screens/Onboarding";
@@ -21,6 +21,11 @@ export function App() {
   // Counts the resets of Settings, so that the assessments are read again after each, also when
   // their screen was opened while the reset was under way.
   const [resets, setResets] = useState(0);
+  // Counts the imports of the app, so that the assessments are read again after each.
+  // The page of the assessments kept the count, and an import that was
+  // answered after the user had left that page and come back counted on the page that was gone.
+  // The page that was there kept the list of before, without the Select, and Home opened the sample.
+  const [imports, setImports] = useState(0);
   // The write that is under way is kept here, because the screen of a finding is mounted anew
   // every time the user comes back to it. It is the one write of the app, of whichever
   // screen sent it, and with it what was refused of a write whose screen can no longer show it.
@@ -53,7 +58,19 @@ export function App() {
       </ButtonGroup>
       <UnseenFailure failure={unseenFailure} onDismiss={dismiss} />
       {(view.name === "home" || view.name === "assessment") && (
-        <Assessments key={resets} openId={view.name === "assessment" ? view.id : undefined} onNavigate={setView} writes={writes} writeUnderWay={underWay} agent={agent} />
+        <Assessments
+          key={resets}
+          openId={view.name === "assessment" ? view.id : undefined}
+          imports={imports}
+          onNavigate={setView}
+          onImported={(assessmentId) => {
+            setImports((count) => count + 1);
+            setView({ name: "assessment", id: assessmentId });
+          }}
+          writes={writes}
+          writeUnderWay={underWay}
+          agent={agent}
+        />
       )}
       {view.name === "finding" && <FindingDetail key={view.id} findingId={view.id} operations={writes} />}
       {view.name === "settings" && (
@@ -98,12 +115,19 @@ function UnseenFailure({ failure, onDismiss }: { failure: FailedWrite | undefine
 
 // There is no screen with the list. Home opens the newest assessment, and a Select changes
 // to another one; a project holds at most 10.
-type AssessmentsProps = { openId: string | undefined; onNavigate: (view: View) => void; writes: Writes; writeUnderWay: Write | undefined; agent: AssuranceAgent };
+type AssessmentsProps = {
+  openId: string | undefined;
+  // The imports of the app so far: the list is read again when there is one more.
+  imports: number;
+  onNavigate: (view: View) => void;
+  onImported: (assessmentId: string) => void;
+  writes: Writes;
+  writeUnderWay: Write | undefined;
+  agent: AssuranceAgent;
+};
 
-function Assessments({ openId, onNavigate, writes, writeUnderWay, agent }: AssessmentsProps) {
+function Assessments({ openId, imports, onNavigate, onImported, writes, writeUnderWay, agent }: AssessmentsProps) {
   const [list, setList] = useState<Loaded<AssessmentListItem[]>>({ status: "loading" });
-  // Counts the imports of this screen, so that the list is read again after each.
-  const [imports, setImports] = useState(0);
 
   useEffect(() => {
     let isCurrent = true;
@@ -128,14 +152,10 @@ function Assessments({ openId, onNavigate, writes, writeUnderWay, agent }: Asses
     );
   }
   // UI pass, §4.2: the time is the one of the reader. The order is by the stored time.
-  const options = newestFirst(list.data).map((item) => ({ label: `${item.name} · ${formatTime(item.createdAt)}`, value: item.id }));
+  const options = assessmentOptions(list.data);
   const shownId = openId ?? options.at(0)?.value;
-  const openImported = (assessmentId: string): void => {
-    setImports((count) => count + 1);
-    onNavigate({ name: "assessment", id: assessmentId });
-  };
   if (shownId === undefined) {
-    return <Onboarding writes={writes} writeUnderWay={writeUnderWay} onOpened={openImported} />;
+    return <Onboarding writes={writes} writeUnderWay={writeUnderWay} onOpened={onImported} />;
   }
   return (
     <Stack space="space.200">
@@ -143,7 +163,7 @@ function Assessments({ openId, onNavigate, writes, writeUnderWay, agent }: Asses
           Beside it, the button that opens Rovo Chat with the agent of
           this app. It begins no write, so it does not wait for the one that is under way. */}
       <Inline space="space.100">
-        <ImportBundle writes={writes} writeUnderWay={writeUnderWay} onOpened={openImported} />
+        <ImportBundle writes={writes} writeUnderWay={writeUnderWay} onOpened={onImported} />
         {agent.ask !== undefined && <Button onClick={agent.ask}>Ask the Assurance Agent</Button>}
       </Inline>
       {agent.couldNotOpen && <Text>Rovo Chat could not open from this page. Open Rovo Chat from the top bar and choose ContextGuard Assurance Agent.</Text>}

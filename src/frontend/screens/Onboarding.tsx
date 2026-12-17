@@ -70,13 +70,16 @@ export function Onboarding({ writes, writeUnderWay, onOpened }: Props) {
       <Heading size="large">See which evidence still holds after a FHIR upgrade</Heading>
       <Text>
         When a FHIR specification changes, ContextGuard shows which recorded verification evidence still holds, which claims need a new check, and
-        which are in conflict. Jira work items for those claims close only when a passing check proves the fix.
+        which are in conflict. Only a passing check resolves a finding; moving its Jira work item to Done does not.
       </Text>
       <Heading size="small">How it works</Heading>
       <List type="ordered">
         <ListItem>Load the sample, or import an assessment bundle with your specifications, artifacts and recorded evidence.</ListItem>
         <ListItem>ContextGuard compares each claim’s evidence with the target specification and gives it a verdict.</ListItem>
-        <ListItem>For a claim that needs action, create a work item, then update the artifact and revalidate. A passing check closes the work item.</ListItem>
+        <ListItem>
+          For a claim that needs action, create a work item to track the fix, then update the artifact and revalidate. ContextGuard doesn’t change the work
+          item’s status in Jira.
+        </ListItem>
       </List>
       <SectionMessage appearance="information">
         <Text>

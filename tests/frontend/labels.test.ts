@@ -18,6 +18,7 @@ import {
   formatTime,
   isTooLargeToImport,
   isTooLargeToRevalidate,
+  assessmentOptions,
   newestFirst,
   nextStepText,
   questionForAgent,
@@ -205,6 +206,45 @@ test("the assessments are put newest first by createdAt, not by their place in t
   expect(newestFirst(listed).map((item) => item.id)).toEqual(["a_2", "a_3", "a_1"]);
   expect(listed.map((item) => item.id)).toEqual(["a_1", "a_2", "a_3"]);
   expect(newestFirst([])).toEqual([]);
+});
+
+function tightening(id: string, createdAt: string): AssessmentListItem {
+  return { ...assessmentOf(id, createdAt), name: "Synthetic tightening" };
+}
+
+const SAMPLE_OF_03_00: AssessmentListItem = { ...assessmentOf("a_0", "2026-12-12T03:00:00.000Z"), name: "Meridian sample migration", origin: "BUNDLED" };
+
+// The option of an assessment is its name and its time, newest first.
+test("the options of the Select are the assessments newest first, each with its name and its time", () => {
+  expect(assessmentOptions([SAMPLE_OF_03_00, tightening("a_1", "2026-12-12T03:01:00.000Z")], "en-GB", "UTC")).toEqual([
+    { label: "Synthetic tightening · 12 Dec 2026, 03:01", value: "a_1" },
+    { label: "Meridian sample migration · 12 Dec 2026, 03:00", value: "a_0" },
+  ]);
+  expect(assessmentOptions([], "en-GB", "UTC")).toEqual([]);
+});
+
+// Labels that would be the same have the time with its
+// second, and the other labels stay as they are.
+test("two assessments with one name in one minute have the second in the time of their options", () => {
+  const listed = [tightening("a_1", "2026-12-12T03:01:00.000Z"), SAMPLE_OF_03_00, tightening("a_2", "2026-12-12T03:01:25.000Z")];
+
+  expect(assessmentOptions(listed, "en-GB", "UTC")).toEqual([
+    { label: "Synthetic tightening · 12 Dec 2026, 03:01:25", value: "a_2" },
+    { label: "Synthetic tightening · 12 Dec 2026, 03:01:00", value: "a_1" },
+    { label: "Meridian sample migration · 12 Dec 2026, 03:00", value: "a_0" },
+  ]);
+});
+
+// Labels that are still the same are numbered in the order of createdAt, and the
+// first of them has no number.
+test("assessments with one name in one second are numbered in the order in which they were created", () => {
+  const listed = [tightening("a_3", "2026-12-12T03:01:25.900Z"), tightening("a_1", "2026-12-12T03:01:25.100Z"), tightening("a_2", "2026-12-12T03:01:25.500Z")];
+
+  expect(assessmentOptions(listed, "en-GB", "UTC")).toEqual([
+    { label: "Synthetic tightening · 12 Dec 2026, 03:01:25 (3)", value: "a_3" },
+    { label: "Synthetic tightening · 12 Dec 2026, 03:01:25 (2)", value: "a_2" },
+    { label: "Synthetic tightening · 12 Dec 2026, 03:01:25", value: "a_1" },
+  ]);
 });
 
 const FILTERS = [
@@ -462,8 +502,16 @@ test("a time without a locale and a zone is the one of the reader", () => {
   expect(formatTime("2026-12-17T03:42:00.000Z")).toBe(ofTheReader);
 });
 
-test.each(["", "not a time", "2026-13-45T00:00:00.000Z"])("a text that is no time is shown as it is: %j", (text) => {
+// A day that the calendar does not have is no time. Date
+// reads 30 February as 2 March, and 29 February of 2026, which is no leap year, as 1 March. A text
+// that does not begin with a day in the stored form has no day to check, and is no time.
+test.each(["", "not a time", "2026-13-45T00:00:00.000Z", "2026-02-30T03:42:00.000Z", "2026-02-29T03:42:00.000Z", "12/17/2026"])("a text that is no time is shown as it is: %j", (text) => {
   expect(formatTime(text)).toBe(text);
+  expect(formatTime(text, "en-US", "UTC")).toBe(text);
+});
+
+test("29 February of a leap year is a time", () => {
+  expect(formatTime("2028-02-29T03:42:00.000Z", "en-US", "UTC").replaceAll("\u202F", " ")).toBe("Feb 29, 2028, 3:42 AM");
 });
 
 // §2.4: a zero-width space (U+200B) after every dot, so that the cell of a claim breaks after a

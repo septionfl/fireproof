@@ -8,7 +8,7 @@ When a check is cheap, rerun it; ContextGuard's selected check is one click. The
 
 ## 2. What is new compared with traceability tools?
 
-Traceability, baselines and suspect links already exist. The difference is deciding per claim whether stored evidence still proves the new rule (including conditional rules such as us-core-21), with a stated reason and basis, and closing work only on new evidence.
+Traceability, baselines and suspect links already exist. The difference is deciding per claim whether stored evidence still proves the new rule (including conditional rules such as us-core-21), with a stated reason and basis, and treating a finding as resolved only on new evidence, whatever the Jira status says.
 
 ## 3. Did the official change cause a regression?
 
@@ -18,11 +18,11 @@ No. The requester change is a relaxation, and ContextGuard reports it as one: no
 
 Sample and custom input go through the same import path; paste the bundle from the README to see different verdicts; 50/50 defined test cases pass in the repository.
 
-The 50 cases are F01–F50. `npx vitest run` on 17 December 2026 ran 49 test files with 1866 tests, and all passed. One of those tests imports the bundle of the README through the same handler as the app.
+The 50 cases are F01–F50. `npx vitest run` on 17 December 2026 ran 49 test files with 1877 tests, and all passed. One of those tests imports the bundle of the README through the same handler as the app.
 
 ## 5. How do you know old evidence is trustworthy?
 
-Only checks run by ContextGuard's current evaluator can confirm or refute a rule. External results count only when a project admin attests them with an execution reference, and they are labelled "admin-attested, not independently verified". Anything else is "Insufficient context".
+Only checks run by ContextGuard's current evaluator can confirm or refute a rule. External results count only when a project admin attests them with an execution reference, and they are labelled "admin-attested, not independently verified". External evidence that is not approved gives "Insufficient context". Evidence without an execution reference is rejected at import. A claim with no evidence gives "Revalidation required".
 
 ## 6. Does AI decide compliance?
 
@@ -34,4 +34,4 @@ Not measured, so not claimed. The claim is coordination and evidence-backed clos
 
 ## 8. Does it handle patient data?
 
-It is designed for synthetic test data only. It does not detect or block patient data; the import screen warns against it, and payloads are not logged.
+It is designed for synthetic test data only. It does not detect or block patient data; the import screen warns against it. Resolver logs exclude request payloads.
