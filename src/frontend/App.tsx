@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 
 import type { AssessmentListItem } from "../resolvers/views";
 import { load, type Loaded } from "./api";
+import { useAssuranceAgent, type AssuranceAgent } from "./assurance-agent";
 import { chosenValue, formatTime, newestFirst } from "./labels";
 import { AssessmentDetail } from "./screens/AssessmentDetail";
 import { FindingDetail } from "./screens/FindingDetail";
@@ -24,6 +25,9 @@ export function App() {
   // every time the user comes back to it. It is the one write of the app, of whichever
   // screen sent it, and with it what was refused of a write whose screen can no longer show it.
   const { writes, underWay, unseenFailure, dismiss } = useWrites();
+  // Rovo is asked once for the app, and not at every return to the
+  // page of an assessment, so that the button is there when the page is drawn again.
+  const agent = useAssuranceAgent();
 
   return (
     <Stack space="space.300">
@@ -49,7 +53,7 @@ export function App() {
       </ButtonGroup>
       <UnseenFailure failure={unseenFailure} onDismiss={dismiss} />
       {(view.name === "home" || view.name === "assessment") && (
-        <Assessments key={resets} openId={view.name === "assessment" ? view.id : undefined} onNavigate={setView} writes={writes} writeUnderWay={underWay} />
+        <Assessments key={resets} openId={view.name === "assessment" ? view.id : undefined} onNavigate={setView} writes={writes} writeUnderWay={underWay} agent={agent} />
       )}
       {view.name === "finding" && <FindingDetail key={view.id} findingId={view.id} operations={writes} />}
       {view.name === "settings" && (
@@ -94,9 +98,9 @@ function UnseenFailure({ failure, onDismiss }: { failure: FailedWrite | undefine
 
 // There is no screen with the list. Home opens the newest assessment, and a Select changes
 // to another one; a project holds at most 10.
-type AssessmentsProps = { openId: string | undefined; onNavigate: (view: View) => void; writes: Writes; writeUnderWay: Write | undefined };
+type AssessmentsProps = { openId: string | undefined; onNavigate: (view: View) => void; writes: Writes; writeUnderWay: Write | undefined; agent: AssuranceAgent };
 
-function Assessments({ openId, onNavigate, writes, writeUnderWay }: AssessmentsProps) {
+function Assessments({ openId, onNavigate, writes, writeUnderWay, agent }: AssessmentsProps) {
   const [list, setList] = useState<Loaded<AssessmentListItem[]>>({ status: "loading" });
   // Counts the imports of this screen, so that the list is read again after each.
   const [imports, setImports] = useState(0);
@@ -135,10 +139,14 @@ function Assessments({ openId, onNavigate, writes, writeUnderWay }: AssessmentsP
   }
   return (
     <Stack space="space.200">
-      {/* A second assessment is imported from here, without a reset. */}
-      <Inline>
+      {/* A second assessment is imported from here, without a reset.
+          Beside it, the button that opens Rovo Chat with the agent of
+          this app. It begins no write, so it does not wait for the one that is under way. */}
+      <Inline space="space.100">
         <ImportBundle writes={writes} writeUnderWay={writeUnderWay} onOpened={openImported} />
+        {agent.ask !== undefined && <Button onClick={agent.ask}>Ask the Assurance Agent</Button>}
       </Inline>
+      {agent.couldNotOpen && <Text>Rovo Chat could not open from this page. Open Rovo Chat from the top bar and choose ContextGuard Assurance Agent.</Text>}
       {options.length > 1 && (
         <Stack space="space.050">
           <Label labelFor="assessment-shown">Assessments</Label>

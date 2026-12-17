@@ -66,6 +66,7 @@ modules:
       conversationStarters:
         - "Which claims need action after the specification upgrade, and why?"
         - "Which work items are Done in Jira but not yet verified?"
+        - "Summarize this project's ContextGuard assessment."
       actions:
         - get-assessment-status
   action:

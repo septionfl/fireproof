@@ -895,6 +895,11 @@ async function runOf({ beginning, steps }: Scenario): Promise<{ breaches: string
   };
 
   host.command = (name, data) => {
+    // The app asks once whether Rovo is enabled. That is no part of the rules, so
+    // it is answered at once, as on a site without Rovo, and is no progress of a run.
+    if (name === "isRovoEnabled") {
+      return false;
+    }
     known.progress += 1;
     if (name === "reconcile") {
       const { forgeDoc } = z.looseObject({ forgeDoc: z.unknown() }).parse(data);

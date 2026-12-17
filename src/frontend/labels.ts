@@ -239,3 +239,14 @@ export function formatTime(iso: string, locale?: string, timeZone?: string): str
 export function breakableClaim(elementId: string): string {
   return elementId.replaceAll(".", ".\u200B");
 }
+
+// The Rovo agent that the page of an assessment opens. rovo.open
+// takes an agent of the same app by the key and the name of its module, and
+// tests/rovo/manifest.test.ts holds these two to manifest.yml.
+export const ASSURANCE_AGENT: { agentKey: string; agentName: string } = { agentKey: "contextguard-assistant", agentName: "ContextGuard Assurance Agent" };
+
+// The question that the page hands to the agent, word for word. The key is
+// the one of the Forge context.
+export function questionForAgent(projectKey: string): string {
+  return `Summarize the ContextGuard assessment for Jira project ${projectKey}: which claims need action, and which work items are Done in Jira but not verified.`;
+}

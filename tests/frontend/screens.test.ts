@@ -1,5 +1,5 @@
 import { NeedsAuthenticationError } from "@forge/api";
-import { invoke } from "@forge/bridge";
+import { invoke, rovo } from "@forge/bridge";
 import ForgeReconciler, { Button, Stack } from "@forge/react";
 import { createElement, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -52,7 +52,19 @@ type Page = {
   setNow: (now: string) => void;
   // The next write to a key that isKey picks fails, as a crash between two steps of the repository does.
   failNextSet: (isKey: (key: string) => boolean) => void;
+  // The calls of the bridge that are neither a document nor an invoke, by their
+  // names, and what each openRovo was given.
+  asked: string[];
+  rovoChats: unknown[];
 };
+
+// What the page of Jira answers to the calls of the bridge about Rovo and about
+// the Forge context. A value is what the call is answered with, and rejectingWith(reason) rejects
+// it. A test may change opens while its app is open.
+type HostOfRovo = { isEnabled: unknown; context?: unknown; opens?: unknown };
+
+// A site without Rovo, which is what a test has that says nothing else.
+const WITHOUT_ROVO: HostOfRovo = { isEnabled: false };
 
 // The reconciler keeps the app of an earlier test, and a timer of that app can still send its
 // document. Every app has one root, so the documents of the roots of earlier tests are left out.
@@ -92,7 +104,7 @@ function rejectingWith(reason: unknown): { then: (resolved: unknown, rejected: (
 
 // One user who opens the app in project 10000. invoke is what the resolver would answer, or the
 // rejection with the reason that is given.
-function openApp(permissions: Permission[], rejection?: { reason: unknown }): Page {
+function openApp(permissions: Permission[], rejection?: { reason: unknown }, rovoOfHost: HostOfRovo = WITHOUT_ROVO): Page {
   rootsOfEarlierApps.add(rootOfThisApp);
   let failsNext: (key: string) => boolean = () => false;
   const kv = kvWithSetHook(fakeKv(), (key) => {
@@ -114,6 +126,8 @@ function openApp(permissions: Permission[], rejection?: { reason: unknown }): Pa
   };
   let sent: unknown = undefined;
   const invoked: string[] = [];
+  const asked: string[] = [];
+  const rovoChats: unknown[] = [];
   host.command = (name, data) => {
     if (name === "reconcile") {
       const { forgeDoc } = z.looseObject({ forgeDoc: z.unknown() }).parse(data);
@@ -122,6 +136,15 @@ function openApp(permissions: Permission[], rejection?: { reason: unknown }): Pa
         sent = forgeDoc;
       }
       return undefined;
+    }
+    if (name === "isRovoEnabled" || name === "getContext") {
+      asked.push(name);
+      return name === "isRovoEnabled" ? rovoOfHost.isEnabled : rovoOfHost.context;
+    }
+    if (name === "openRovo") {
+      asked.push(name);
+      rovoChats.push(data);
+      return rovoOfHost.opens;
     }
     if (name !== "invoke") {
       throw new Error(`the host has no answer to ${name}`);
@@ -143,6 +166,8 @@ function openApp(permissions: Permission[], rejection?: { reason: unknown }): Pa
   return {
     doc: () => ForgeDocSchema.parse(sent),
     invoked,
+    asked,
+    rovoChats,
     jira,
     setNow: (next) => {
       now = next;
@@ -3994,4 +4019,184 @@ test("the modal of a revalidation says below its field that the whole artifact i
 
   expect(textsOf(modalOf(page), "HelperMessage")).toEqual(["Paste the whole artifact as one FHIR resource in JSON."]);
   expect(typesIn(modalOf(page), ["SectionMessage", "Label", "TextArea", "HelperMessage"])).toEqual(["SectionMessage", "Label", "TextArea", "HelperMessage"]);
+});
+
+// The page of an assessment opens Rovo Chat with the
+// agent of this app. The bridge of @forge/bridge runs as it is, and the host answers its calls.
+
+const ASK_THE_AGENT = "Ask the Assurance Agent";
+const ROVO_DID_NOT_OPEN = "Rovo Chat could not open from this page. Open Rovo Chat from the top bar and choose ContextGuard Assurance Agent.";
+// What Forge gives a jira:projectPage as its context, as far as the app reads it. The key is synthetic.
+const CONTEXT_OF_DEMO = { extension: { type: "jira:projectPage", project: { id: "10000", key: "DEMO", type: "software" } } };
+// The key and the name of the rovo:agent module of manifest.yml (tests/rovo/manifest.test.ts).
+const AGENT_OF_THE_MANIFEST = { agentKey: "contextguard-assistant", agentName: "ContextGuard Assurance Agent" };
+const QUESTION_FOR_DEMO = "Summarize the ContextGuard assessment for Jira project DEMO: which claims need action, and which work items are Done in Jira but not verified.";
+
+function holdsTheImportButton(element: ForgeDoc): boolean {
+  return element.type === "Inline" && element.children.some((child) => child.type === "Button" && ownText(child) === "Import assessment bundle");
+}
+
+// The buttons of the row that begins something for the whole assessment, each with its appearance.
+function buttonsBesideTheImport(page: Page): [string | undefined, unknown][] {
+  return elementsOf(page.doc())
+    .filter(holdsTheImportButton)
+    .flatMap((row) => row.children.filter((child) => child.type === "Button").map((button): [string | undefined, unknown] => [ownText(button), button.props.appearance]));
+}
+
+// What stands directly below that row, with its text.
+function belowTheRowOfTheImport(page: Page): [string, string | undefined] | undefined {
+  const parent = elementsOf(page.doc()).find((element) => element.children.some(holdsTheImportButton));
+  const below = parent?.children.at(parent.children.findIndex(holdsTheImportButton) + 1);
+  return below === undefined ? undefined : [below.type, ownText(below)];
+}
+
+// The button is there only where Rovo answers that it is enabled. The context is asked
+// for after that answer, so a site without Rovo costs one call.
+test("where Rovo is not enabled the page of an assessment has no button for the agent, and the Forge context is not asked for", async () => {
+  const logged = vi.spyOn(console, "error");
+  const page = openApp(ADMIN, undefined, { isEnabled: false, context: CONTEXT_OF_DEMO, opens: true });
+  await loadsTheSample(page);
+  await callsOfThisTurnAreSent();
+
+  expect(page.asked).toEqual(["isRovoEnabled"]);
+  expect(buttonsBesideTheImport(page)).toEqual([["Import assessment bundle", undefined]]);
+  expect(logged).not.toHaveBeenCalled();
+});
+
+// Points 1 and 2: beside "Import assessment bundle", and with the default appearance.
+test("where Rovo is enabled the page of an assessment has the button of the agent beside the one of the import, and it is no primary button", async () => {
+  const page = openApp(ADMIN, undefined, { isEnabled: true, context: CONTEXT_OF_DEMO, opens: true });
+  await loadsTheSample(page);
+  await shows(page, ASK_THE_AGENT);
+
+  expect(page.asked).toEqual(["isRovoEnabled", "getContext"]);
+  expect(buttonsBesideTheImport(page)).toEqual([
+    ["Import assessment bundle", undefined],
+    [ASK_THE_AGENT, undefined],
+  ]);
+  expect(buttonOf(page, ASK_THE_AGENT).props.isDisabled).not.toBe(true);
+  expect(textsOf(page.doc())).not.toContain(ROVO_DID_NOT_OPEN);
+  // The page of an assessment alone has it: Settings does not.
+  await showsSettings(page);
+  expect(textsOf(page.doc(), "Button")).not.toContain(ASK_THE_AGENT);
+});
+
+// "false or rejected: not shown, without a message". What the bridge rejects with goes to
+// the console, as for invoke.
+test.each([
+  { question: "whether Rovo is enabled", answers: (rejected: unknown): HostOfRovo => ({ isEnabled: rejected, context: CONTEXT_OF_DEMO }), asked: ["isRovoEnabled"] },
+  { question: "for the Forge context", answers: (rejected: unknown): HostOfRovo => ({ isEnabled: true, context: rejected }), asked: ["isRovoEnabled", "getContext"] },
+])("when the host rejects the question $question, the page has no button for the agent and no message", async ({ answers, asked }) => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const reason = new Error("synthetic-rejection-marker");
+  const page = openApp(ADMIN, undefined, answers(rejectingWith(reason)));
+  await loadsTheSample(page);
+  await vi.waitFor(() => {
+    expect(logged).toHaveBeenCalledTimes(1);
+  });
+
+  expect(logged).toHaveBeenCalledWith("rovo.isEnabled or view.getContext was rejected:", reason);
+  expect(page.asked).toEqual(asked);
+  expect(buttonsBesideTheImport(page)).toEqual([["Import assessment bundle", undefined]]);
+  expect(errorsOf(page)).toEqual([]);
+  expect(JSON.stringify(page.doc())).not.toContain("synthetic-rejection-marker");
+});
+
+// The key of the question is the one of the Forge context. Without it there is no
+// question to ask, so there is no button.
+test.each([
+  { context: "no project", given: { extension: { type: "jira:projectPage" } } },
+  { context: "a project whose key is an empty text", given: { extension: { type: "jira:projectPage", project: { id: "10000", key: "" } } } },
+  { context: "a project whose key is no text", given: { extension: { type: "jira:projectPage", project: { id: "10000", key: 7 } } } },
+])("with $context in the Forge context the page has no button for the agent", async ({ given }) => {
+  const logged = vi.spyOn(console, "error");
+  const page = openApp(ADMIN, undefined, { isEnabled: true, context: given, opens: true });
+  await loadsTheSample(page);
+  await vi.waitFor(() => {
+    expect(page.asked).toEqual(["isRovoEnabled", "getContext"]);
+  });
+  await callsOfThisTurnAreSent();
+
+  expect(buttonsBesideTheImport(page)).toEqual([["Import assessment bundle", undefined]]);
+  expect(logged).not.toHaveBeenCalled();
+});
+
+// The payload of rovo.open, word for word, and what the bridge hands to the page of Jira.
+test("a press on the button opens Rovo Chat with the agent of this app and the question about the project of the Forge context", async () => {
+  const opened = vi.spyOn(rovo, "open");
+  const page = openApp(ADMIN, undefined, { isEnabled: true, context: CONTEXT_OF_DEMO, opens: true });
+  await loadsTheSample(page);
+  await shows(page, ASK_THE_AGENT);
+  const invokedBefore = [...page.invoked];
+
+  press(page, ASK_THE_AGENT);
+  await vi.waitFor(() => {
+    expect(page.rovoChats).toHaveLength(1);
+  });
+
+  expect(opened.mock.calls).toStrictEqual([[{ type: "forge", ...AGENT_OF_THE_MANIFEST, prompt: QUESTION_FOR_DEMO }]]);
+  expect(page.rovoChats).toStrictEqual([{ ...AGENT_OF_THE_MANIFEST, prompt: QUESTION_FOR_DEMO }]);
+  await callsOfThisTurnAreSent();
+  expect(textsOf(page.doc())).not.toContain(ROVO_DID_NOT_OPEN);
+  // It is no call of the resolver.
+  expect(page.invoked).toEqual(invokedBefore);
+});
+
+// It is no write, so it does not wait for the one write of the app.
+test("the button of the agent does not wait for a write that is under way", async () => {
+  const opened = vi.spyOn(rovo, "open");
+  const page = openApp(ADMIN, undefined, { isEnabled: true, context: CONTEXT_OF_DEMO, opens: true });
+  await loadsTheSample(page);
+  await shows(page, ASK_THE_AGENT);
+  const held = holdNext("importBundle");
+  await importFromThePage(page, "{");
+  await vi.waitFor(() => {
+    expect(buttonOf(page, "Import").props.isDisabled).toBe(true);
+  });
+  propFunctionOf(modalOf(page), "onClose")();
+  await vi.waitFor(() => {
+    expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+  });
+  expect(buttonOf(page, "Import assessment bundle").props.isDisabled).toBe(true);
+
+  press(page, ASK_THE_AGENT);
+  await vi.waitFor(() => {
+    expect(page.rovoChats).toHaveLength(1);
+  });
+
+  expect(opened).toHaveBeenCalledTimes(1);
+  expect(buttonOf(page, "Import assessment bundle").props.isDisabled).toBe(true);
+  held.release();
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual(["The input failed validation."]);
+  });
+});
+
+// The bridge rejects rovo.open when the page of Jira answers false (out/rovo/open.js of
+// @forge/bridge 7.5.0), and a call can be rejected by the host itself.
+test.each([
+  { answer: "answers that the chat did not open", opens: (): unknown => false, reason: (): unknown => expect.any(Error) },
+  { answer: "rejects the call", opens: (): unknown => rejectingWith("synthetic-rejection-marker"), reason: (): unknown => "synthetic-rejection-marker" },
+])("when the host $answer, the page says below the row of the button that Rovo Chat could not open", async ({ opens, reason }) => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const rovoOfHost: HostOfRovo = { isEnabled: true, context: CONTEXT_OF_DEMO, opens: opens() };
+  const page = openApp(ADMIN, undefined, rovoOfHost);
+  await loadsTheSample(page);
+  await shows(page, ASK_THE_AGENT);
+  expect(belowTheRowOfTheImport(page)).not.toEqual(["Text", ROVO_DID_NOT_OPEN]);
+
+  press(page, ASK_THE_AGENT);
+  await shows(page, ROVO_DID_NOT_OPEN);
+
+  expect(belowTheRowOfTheImport(page)).toEqual(["Text", ROVO_DID_NOT_OPEN]);
+  expect(errorsOf(page)).toEqual([]);
+  expect(logged).toHaveBeenCalledWith("rovo.open was rejected:", reason());
+  expect(JSON.stringify(page.doc())).not.toContain("synthetic-rejection-marker");
+  // The button stays, and a chat that opens takes the text away.
+  rovoOfHost.opens = true;
+  press(page, ASK_THE_AGENT);
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc())).not.toContain(ROVO_DID_NOT_OPEN);
+  });
+  expect(page.rovoChats).toHaveLength(2);
 });

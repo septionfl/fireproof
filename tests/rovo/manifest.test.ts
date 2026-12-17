@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 
 import { EXPLANATIONS, VERDICT_LABELS } from "../../src/engine/explain";
 import { GROUP_LABELS } from "../../src/engine/group";
+import { ASSURANCE_AGENT } from "../../src/frontend/labels";
 
 // The manifest is read as text. The prompt of the agent is a literal block,
 // so a label or an explanation that is in it is in the file character for character.
@@ -115,13 +116,35 @@ test("every function key of the manifest has at most 23 characters", () => {
   expect(keys).toContain("resolver");
 });
 
+// The third starter, for the project that is open.
+const STARTERS = [
+  "Which claims need action after the specification upgrade, and why?",
+  "Which work items are Done in Jira but not yet verified?",
+  "Summarize this project's ContextGuard assessment.",
+];
+
 // Decided 14 Dec: the starters name no project, because a judge has another one than MHI.
 // Forge takes at most 30 characters for the name of an agent and 85 for a starter.
 test("the conversation starters name no project, and the name and the starters are within the lengths that Forge takes", () => {
-  const starters = ["Which claims need action after the specification upgrade, and why?", "Which work items are Done in Jira but not yet verified?"];
-  expect(lines.filter((line) => /^ {8}- "/.test(line))).toEqual(starters.map((starter) => `        - "${starter}"`));
-  expect(starters.every((starter) => starter.length <= 85)).toBe(true);
+  expect(lines.filter((line) => /^ {8}- "/.test(line))).toEqual(STARTERS.map((starter) => `        - "${starter}"`));
+  expect(STARTERS.every((starter) => starter.length <= 85)).toBe(true);
   expect(manifest).not.toContain("MHI");
   expect(manifest).toContain("      name: ContextGuard Assurance Agent\n");
   expect("ContextGuard Assurance Agent".length).toBeLessThanOrEqual(30);
+});
+
+// Three starters, and each is a text. Every entry of the list is in quotes, so that YAML
+// reads none of them as anything else, and a text in those quotes is read here as JSON reads it.
+test("the agent has three conversation starters, and each is a text", () => {
+  const entries = lines.slice(lines.indexOf("      conversationStarters:") + 1, lines.indexOf("      actions:"));
+
+  expect(entries.map((entry): unknown => JSON.parse(entry.replace(/^ {8}- /, "")))).toStrictEqual(STARTERS);
+  expect(STARTERS).toHaveLength(3);
+});
+
+// Rovo.open takes an agent of the same app, by the key and the name of its module. The
+// page of the assessment has them from src/frontend/labels.ts.
+test("the agent that the page of an assessment opens is the one of the manifest", () => {
+  expect(lines).toContain(`    - key: ${ASSURANCE_AGENT.agentKey}`);
+  expect(lines).toContain(`      name: ${ASSURANCE_AGENT.agentName}`);
 });

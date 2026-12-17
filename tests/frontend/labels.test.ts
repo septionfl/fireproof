@@ -4,6 +4,7 @@ import type { EvidenceProvenance, EvidenceRecord, Remediation } from "../../src/
 import { describeConstraint } from "../../src/engine/explain";
 import type { Change, ConditionalRule, Constraint, MaxCard, Verdict } from "../../src/engine/types";
 import {
+  ASSURANCE_AGENT,
   BASIS_SHORT,
   CHANGE_CLASS_LABELS,
   SPEC_LOZENGES,
@@ -19,6 +20,7 @@ import {
   isTooLargeToRevalidate,
   newestFirst,
   nextStepText,
+  questionForAgent,
   recommendedAction,
   recoveryActions,
   ruleText,
@@ -471,4 +473,14 @@ test("the claim of a cell can break after every dot, and reads as before", () =>
   expect(breakableClaim("MedicationRequest.dispenseRequest.quantity")).toBe("MedicationRequest.\u200BdispenseRequest.\u200Bquantity");
   expect(breakableClaim("MedicationRequest")).toBe("MedicationRequest");
   expect(breakableClaim("MedicationRequest.dosageInstruction").replaceAll("\u200B", "")).toBe("MedicationRequest.dosageInstruction");
+});
+
+// The question that the button of the assessment page
+// hands to the agent, word for word, and the agent that it opens.
+test("the question for the agent names the Jira project by its key", () => {
+  expect(questionForAgent("MHI")).toBe("Summarize the ContextGuard assessment for Jira project MHI: which claims need action, and which work items are Done in Jira but not verified.");
+});
+
+test("the agent that the page opens has the key and the name of the coordinator's message", () => {
+  expect(ASSURANCE_AGENT).toStrictEqual({ agentKey: "contextguard-assistant", agentName: "ContextGuard Assurance Agent" });
 });
