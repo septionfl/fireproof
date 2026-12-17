@@ -4302,3 +4302,54 @@ test.each([
   });
   expect(page.rovoChats).toHaveLength(2);
 });
+
+// A press that arrives while the host has not answered the
+// rovo.open before it is ignored, so two quick presses open one chat. When the host has answered,
+// whatever it answered, the button opens the chat again.
+test.each([
+  { answer: "that the chat opened", answerOfHost: true, showsThatItFailed: false },
+  { answer: "that the chat did not open", answerOfHost: false, showsThatItFailed: true },
+])("two quick presses on the button call rovo.open once, and after the host answered $answer the next press calls it again", async ({ answerOfHost, showsThatItFailed }) => {
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const opened = vi.spyOn(rovo, "open");
+  let answerTheFirst = (answer: unknown): void => {
+    throw new Error(`no openRovo is held for ${String(answer)}`);
+  };
+  const rovoOfHost: HostOfRovo = {
+    isEnabled: true,
+    context: CONTEXT_OF_DEMO,
+    opens: new Promise((resolve) => {
+      answerTheFirst = resolve;
+    }),
+  };
+  const page = openApp(ADMIN, undefined, rovoOfHost);
+  await loadsTheSample(page);
+  await shows(page, ASK_THE_AGENT);
+
+  press(page, ASK_THE_AGENT);
+  press(page, ASK_THE_AGENT);
+  await vi.waitFor(() => {
+    expect(page.rovoChats).toHaveLength(1);
+  });
+  await callsOfThisTurnAreSent();
+  // A press of a later turn, while the first is still not answered, is ignored as well.
+  press(page, ASK_THE_AGENT);
+  await callsOfThisTurnAreSent();
+  expect(opened).toHaveBeenCalledTimes(1);
+  expect(page.rovoChats).toStrictEqual([{ ...AGENT_OF_THE_MANIFEST, prompt: QUESTION_FOR_DEMO }]);
+
+  // The app has taken the answer when the promise of the first rovo.open is settled.
+  const first: unknown = opened.mock.results.at(0)?.value;
+  rovoOfHost.opens = true;
+  answerTheFirst(answerOfHost);
+  await Promise.allSettled([first]);
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc()).includes(ROVO_DID_NOT_OPEN)).toBe(showsThatItFailed);
+  });
+
+  press(page, ASK_THE_AGENT);
+  await vi.waitFor(() => {
+    expect(page.rovoChats).toHaveLength(2);
+  });
+  expect(opened).toHaveBeenCalledTimes(2);
+});

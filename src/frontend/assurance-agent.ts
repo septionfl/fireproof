@@ -1,5 +1,5 @@
 import { rovo, view } from "@forge/bridge";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ASSURANCE_AGENT, questionForAgent } from "./labels";
 
@@ -31,6 +31,10 @@ async function projectKeyWhereRovoIsEnabled(): Promise<string | undefined> {
 export function useAssuranceAgent(): AssuranceAgent {
   const [projectKey, setProjectKey] = useState<string | undefined>(undefined);
   const [couldNotOpen, setCouldNotOpen] = useState(false);
+  // A press that arrives while the rovo.open before it is not
+  // answered is ignored, so that two quick presses open one chat. It is a ref, because the second
+  // press can arrive before the page is drawn again.
+  const isOpening = useRef(false);
 
   useEffect(() => {
     let isCurrent = true;
@@ -58,11 +62,17 @@ export function useAssuranceAgent(): AssuranceAgent {
     couldNotOpen,
     // Opening the chat is no write, so it does not go through writes.ts and waits for none.
     ask: () => {
+      if (isOpening.current) {
+        return;
+      }
+      isOpening.current = true;
       rovo.open({ type: "forge", ...ASSURANCE_AGENT, prompt: questionForAgent(projectKey) }).then(
         () => {
+          isOpening.current = false;
           setCouldNotOpen(false);
         },
         (reason: unknown) => {
+          isOpening.current = false;
           console.error("rovo.open was rejected:", reason);
           setCouldNotOpen(true);
         },

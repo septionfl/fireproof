@@ -18,7 +18,7 @@ No. The requester change is a relaxation, and ContextGuard reports it as one: no
 
 Sample and custom input go through the same import path; paste the bundle from the README to see different verdicts; 50/50 defined test cases pass in the repository.
 
-The 50 cases are F01–F50. `npx vitest run` on 17 December 2026 ran 49 test files with 1877 tests, and all passed. One of those tests imports the bundle of the README through the same handler as the app.
+The 50 cases are F01–F50. `npx vitest run` on 17 December 2026 ran 49 test files with 1879 tests, and all passed. One of those tests imports the bundle of the README through the same handler as the app.
 
 ## 5. How do you know old evidence is trustworthy?
 
@@ -30,7 +30,7 @@ No. Verdicts are deterministic; the Rovo agent only translates the codes.
 
 ## 7. How much time does it save?
 
-Not measured, so not claimed. The claim is coordination and evidence-backed closure.
+Not measured, so not claimed. What ContextGuard offers is coordination, and findings that are resolved only on new evidence.
 
 ## 8. Does it handle patient data?
 
