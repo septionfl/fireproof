@@ -149,7 +149,7 @@ export function assertBelowLimit(key: string, count: number, limit: number): voi
 }
 
 // The limit is in UTF-8 bytes of the JSON text of a value. KVS took 245,760
-// characters in one value in the spike, and the limit is below that.
+// characters in one value in the tenant test, and the limit is below that.
 // The KVS repository checks it before every write, and the import checks it for every record
 // before its first write.
 export function assertFitsInOneValue(key: string, value: unknown): void {

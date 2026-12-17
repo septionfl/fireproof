@@ -26,7 +26,7 @@ export function isNeedsAuthenticationError(error: unknown): boolean {
   return typeof error === "object" && error !== null && "name" in error && error.name === "NEEDS_AUTHENTICATION_ERR";
 }
 
-// The route is built from text without validation, so a
+// The route is built from text without validation (tenant test, assumeTrustedRoute), so a
 // value goes into a path only after it passed its pattern.
 export class JiraPathError extends Error {
   constructor(message: string) {
@@ -243,7 +243,7 @@ export function createJiraClient(requestJira: RequestJira): JiraClient {
       }
     },
 
-    // The property is set in the body of the create (accepted there).
+    // The property is set in the body of the create (accepted in the tenant test).
     async createIssue({ projectId, issueTypeId, summary, description, labels, binding }) {
       const response = await request("/rest/api/3/issue", {
         method: "POST",

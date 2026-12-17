@@ -1,8 +1,10 @@
 import {
+  Box,
   Button,
   ButtonGroup,
   DynamicTable,
   Heading,
+  HelperMessage,
   Inline,
   Label,
   Link,
@@ -21,6 +23,7 @@ import {
   Text,
   TextArea,
   User,
+  xcss,
 } from "@forge/react";
 import { useEffect, useState } from "react";
 
@@ -28,7 +31,19 @@ import type { EvidenceRecord, HistoryEntry } from "../../app/types";
 import { VERDICT_LABELS, describeConstraint, describeProven } from "../../engine/explain";
 import { verdictGroup } from "../../engine/group";
 import type { FindingView, Recovery } from "../../resolvers/views";
-import { BASIS_SHORT, VERDICT_APPEARANCE, evidenceSourceLabel, recoveryActions, specPrefix, workItemText } from "../labels";
+import {
+  BASIS_SHORT,
+  VERDICT_APPEARANCE,
+  evidenceSourceLabel,
+  formatTime,
+  nextStepText,
+  recommendedAction,
+  recoveryActions,
+  ruleText,
+  specPrefix,
+  workItemText,
+  type FindingAction,
+} from "../labels";
 import type { Writes } from "../writes";
 import { isBusy, isIdle, needsAction, offersCheck, offersCheckAgain, offersCreate, offersCreateAnyway, offersRevalidation, useFindingGuard, type FindingGuard } from "./finding-guard";
 
@@ -87,35 +102,26 @@ export function FindingDetail({ findingId, operations }: Props) {
 
 type PageProps = { view: FindingView; guard: FindingGuard };
 
+// UI pass: the panel of the decision, and then the
+// sections, which have no button of an action.
 function PageOfFinding({ view, guard }: PageProps) {
   const { row, live, spec } = view;
-  const { drawn } = guard;
 
   return (
     <Stack space="space.200">
-      <Inline>
-        <Lozenge appearance={VERDICT_APPEARANCE[row.verdict]}>{VERDICT_LABELS[row.verdict]}</Lozenge>
-      </Inline>
-      <Heading size="medium">
-        {row.artifactName} · {row.elementId}
-      </Heading>
-      <Text>{live.explanation}</Text>
-      {row.stale && (
-        <SectionMessage appearance="information">
-          <Text>This verdict was recalculated from stored evidence. History updates on the next check.</Text>
-        </SectionMessage>
-      )}
+      <Decision view={view} guard={guard} />
       <Heading size="small">Claim</Heading>
       <Text>
         {row.elementId} on artifact revision {shortHash(live.artifactHash)}
       </Text>
       <Heading size="small">Rule</Heading>
+      {/* UI pass, §4.1: the line says what the cardinality means. The engine words the rule. */}
       <Stack space="space.050">
         <Text>
-          {specPrefix(spec.label)} {spec.sourceVersion}: {describeConstraint(live.sourceConstraint)}
+          {specPrefix(spec.label)} {spec.sourceVersion}: {ruleText(live.sourceConstraint, describeConstraint(live.sourceConstraint))}
         </Text>
         <Text>
-          {specPrefix(spec.label)} {spec.targetVersion}: {describeConstraint(live.targetConstraint)}
+          {specPrefix(spec.label)} {spec.targetVersion}: {ruleText(live.targetConstraint, describeConstraint(live.targetConstraint))}
         </Text>
       </Stack>
       <Heading size="small">Evidence</Heading>
@@ -134,42 +140,114 @@ function PageOfFinding({ view, guard }: PageProps) {
           <ListItem key={limitation}>{limitation}</ListItem>
         ))}
       </List>
-      {offersRevalidation(view) && (
-        <Inline space="space.100" alignBlock="center">
-          <ButtonGroup>
-            {offersCheck(view) && (
-              <Button
-                isDisabled={!isIdle(drawn)}
-                onClick={() => {
-                  guard.runCheck(drawn.turn);
-                }}
-              >
-                Run check
-              </Button>
-            )}
-            {/* The button waits for every write of the app and for the reading after it. */}
-            <Button
-              isDisabled={!isIdle(drawn)}
-              onClick={() => {
-                guard.openRevalidation(drawn.turn);
-              }}
-            >
-              Update artifact and revalidate
-            </Button>
-          </ButtonGroup>
-          {drawn.operation?.kind === "CHECK" && <Spinner />}
-        </Inline>
-      )}
       <RevalidationModal view={view} guard={guard} />
-      {drawn.checkFailure !== undefined && (
-        <SectionMessage appearance="error">
-          <Text>{drawn.checkFailure}</Text>
-        </SectionMessage>
-      )}
       <WorkItem view={view} guard={guard} />
       <Heading size="small">History</Heading>
       <DynamicTable head={HISTORY_HEAD} rows={view.history.map(historyRowOf)} />
     </Stack>
+  );
+}
+
+// UI pass, §3.1: the border of the panel is the one of a card of the summary ("radius.large",
+// where the spec has a radius that @forge/react 12.6.1 does not offer). Its width keeps the lines
+// of the explanation short.
+const PANEL = xcss({ borderColor: "color.border", borderWidth: "border.width", borderStyle: "solid", borderRadius: "radius.large", padding: "space.200", maxWidth: "760px" });
+
+// UI pass, §3.2: the one button of the page that is primary is the action of the next step.
+function appearanceOf(action: FindingAction, recommended: FindingAction | undefined): "primary" | "default" {
+  return action === recommended ? "primary" : "default";
+}
+
+// UI pass, §3: the panel of the decision is the first thing of a finding: the verdict, the claim,
+// the explanation, the next step, and every button that acts on the finding. A button is there and
+// waits under the conditions that it had in its section; the panel changes where
+// it stands and which one is primary.
+function Decision({ view, guard }: PageProps) {
+  const { row, live, recovery } = view;
+  const { drawn } = guard;
+  const finding = { verdict: row.verdict, workItem: row.workItem, hasRecovery: recovery !== undefined, offersCreate: offersCreate(view), offersCheck: offersCheck(view) };
+  const recommended = recommendedAction(finding);
+  // What the resolver refused of "Create work item". With an open outcome the answer is the one
+  // of the recovery, which says it in the section of the work item (UI pass, §3.4).
+  const createFailure = recovery === undefined ? drawn.workItemFailure : undefined;
+
+  return (
+    <Box xcss={PANEL}>
+      <Stack space="space.150">
+        <Inline>
+          <Lozenge appearance={VERDICT_APPEARANCE[row.verdict]}>{VERDICT_LABELS[row.verdict]}</Lozenge>
+        </Inline>
+        <Heading size="medium">{`${row.elementId} in ${row.artifactName}`}</Heading>
+        <Text>{live.explanation}</Text>
+        {row.stale && (
+          <SectionMessage appearance="information">
+            <Text>This verdict was recalculated from stored evidence. History updates on the next check.</Text>
+          </SectionMessage>
+        )}
+        {/* Strong of @forge/react 12.6.1 is a UI Kit 1 component, so the bold part is a Text. */}
+        <Text>
+          <Text as="strong">Next step:</Text>
+          {` ${nextStepText(finding)}`}
+        </Text>
+        {(offersRevalidation(view) || offersCreate(view)) && (
+          <Inline space="space.100" alignBlock="center" shouldWrap>
+            <ButtonGroup>
+              {offersCheck(view) && (
+                <Button
+                  appearance={appearanceOf("RUN_CHECK", recommended)}
+                  isDisabled={!isIdle(drawn)}
+                  onClick={() => {
+                    guard.runCheck(drawn.turn);
+                  }}
+                >
+                  Run check
+                </Button>
+              )}
+              {/* The button waits for every write of the app and for the reading after it. */}
+              {offersRevalidation(view) && (
+                <Button
+                  appearance={appearanceOf("REVALIDATE", recommended)}
+                  isDisabled={!isIdle(drawn)}
+                  onClick={() => {
+                    guard.openRevalidation(drawn.turn);
+                  }}
+                >
+                  Update artifact and revalidate
+                </Button>
+              )}
+              {offersCreate(view) && (
+                <Button
+                  appearance={appearanceOf("CREATE_WORK_ITEM", recommended)}
+                  isDisabled={!isIdle(drawn)}
+                  onClick={() => {
+                    guard.createWorkItem(drawn.turn);
+                  }}
+                >
+                  Create work item
+                </Button>
+              )}
+            </ButtonGroup>
+            {/* UI pass, §3.1: why the buttons wait, in the place of the spinner of each button. */}
+            {!isIdle(drawn) && (
+              <>
+                <Spinner />
+                <Text>Waiting for the current action to finish.</Text>
+              </>
+            )}
+          </Inline>
+        )}
+        {drawn.checkFailure !== undefined && (
+          <SectionMessage appearance="error">
+            <Text>{drawn.checkFailure}</Text>
+          </SectionMessage>
+        )}
+        {createFailure !== undefined && (
+          <SectionMessage appearance="error">
+            <Text>{createFailure}</Text>
+          </SectionMessage>
+        )}
+      </Stack>
+    </Box>
   );
 }
 
@@ -182,7 +260,8 @@ function evidenceRowOf(record: EvidenceRecord, targetHash: string) {
       { key: "revision", content: shortHash(record.artifactHash) },
       { key: "rule", content: record.specHash === targetHash ? "target" : "source" },
       { key: "evaluator", content: `${record.evaluator.name} ${record.evaluator.version}` },
-      { key: "recorded", content: record.createdAt },
+      // UI pass, §4.2: every time that the screen shows is the one of the reader.
+      { key: "recorded", content: formatTime(record.createdAt) },
     ],
   };
 }
@@ -194,7 +273,7 @@ function historyRowOf(entry: HistoryEntry, index: number, history: readonly Hist
   return {
     key: `${entry.at} ${String(history.length - index)}`,
     cells: [
-      { key: "when", content: entry.at },
+      { key: "when", content: formatTime(entry.at) },
       { key: "who", content: <User accountId={entry.actor} /> },
       { key: "change", content: entry.from === undefined ? label : `${VERDICT_LABELS[entry.from]} → ${label}` },
       { key: "basis", content: entry.basis === null ? "" : BASIS_SHORT[entry.basis] },
@@ -250,6 +329,7 @@ function RevalidationModal({ view, guard }: PageProps) {
                   }
                 }}
               />
+              <HelperMessage>Paste the whole artifact as one FHIR resource in JSON.</HelperMessage>
               {modal.failure !== undefined && (
                 <SectionMessage appearance="error">
                   <Text>{modal.failure}</Text>
@@ -292,26 +372,27 @@ function closingText(view: FindingView): string | undefined {
     return undefined;
   }
   return view.closedByCheckAfterWorkItem && view.lastCheck !== undefined
-    ? `Closed by a check run on ${view.lastCheck.at}`
+    ? `Closed by a check run on ${formatTime(view.lastCheck.at)}`
     : "No check has run since this work item was created.";
 }
 
-// The work item of the finding, and the calls that
-// create it or look for it. The section is there when it has something to show.
+// More than one issue with the label is an error. The resolver answers
+// CONFLICT for it as for an open outcome, so it is known by its text, which is the plan's.
+function isMultipleMatch(recovery: Recovery, failure: string | undefined): boolean {
+  return failure === `More than one work item has label ${recovery.label}. Delete the duplicates in Jira, then choose Check again.`;
+}
+
+// The work item of the finding, and the recovery of
+// one whose outcome is open. UI pass, §3.6: the section is always there, and says so when the
+// finding has no work item. "Create work item" and what the resolver refused of it are in the
+// panel (§3.1).
 function WorkItem({ view, guard }: PageProps) {
   const { row, recovery } = view;
   const { workItem } = row;
-  const { drawn } = guard;
-  const failure = drawn.workItemFailure;
-  // More than one issue with the label is an error. The resolver answers
-  // CONFLICT for it as for an open outcome, so it is known by its text, which is the plan's.
-  const isMultipleMatch = recovery !== undefined && failure === `More than one work item has label ${recovery.label}. Delete the duplicates in Jira, then choose Check again.`;
-  const failureOfItsOwn = recovery === undefined || isMultipleMatch ? failure : undefined;
+  const failure = guard.drawn.workItemFailure;
+  const duplicates = recovery !== undefined && isMultipleMatch(recovery, failure) ? failure : undefined;
   const closing = closingText(view);
 
-  if (recovery === undefined && workItem === "NONE" && !offersCreate(view) && failure === undefined) {
-    return null;
-  }
   return (
     <>
       <Heading size="small">Work item</Heading>
@@ -322,10 +403,11 @@ function WorkItem({ view, guard }: PageProps) {
             key={recovery.retryNotBefore}
             view={view}
             recovery={recovery}
-            lastAnswer={isMultipleMatch ? undefined : failure}
+            lastAnswer={duplicates === undefined ? failure : undefined}
             guard={guard}
           />
         )}
+        {recovery === undefined && workItem === "NONE" && <Text>No work item.</Text>}
         {recovery === undefined && typeof workItem === "object" && (
           <>
             <Inline space="space.100" alignBlock="center">
@@ -350,22 +432,9 @@ function WorkItem({ view, guard }: PageProps) {
           <Text>{workItem === "UNAVAILABLE" ? "Work item unavailable" : workItemText(workItem)}</Text>
         )}
         {closing !== undefined && <Text>{closing}</Text>}
-        {offersCreate(view) && (
-          <Inline space="space.100" alignBlock="center">
-            <Button
-              isDisabled={!isIdle(drawn)}
-              onClick={() => {
-                guard.createWorkItem(drawn.turn);
-              }}
-            >
-              Create work item
-            </Button>
-            {drawn.operation?.kind === "WORK_ITEM" && <Spinner />}
-          </Inline>
-        )}
-        {failureOfItsOwn !== undefined && (
+        {duplicates !== undefined && (
           <SectionMessage appearance="error">
-            <Text>{failureOfItsOwn}</Text>
+            <Text>{duplicates}</Text>
           </SectionMessage>
         )}
       </Stack>
@@ -421,7 +490,9 @@ function OpenOutcome({ view, recovery, lastAnswer, guard }: OpenOutcomeProps) {
       {canAct && (
         <Inline space="space.100" alignBlock="center">
           <ButtonGroup>
+            {/* UI pass, §3.4: with an open outcome this is the action that the panel names. */}
             <Button
+              appearance="primary"
               isDisabled={!isIdle(drawn) || !offersCheckAgain(view, now)}
               onClick={() => {
                 guard.checkAgain(drawn.turn);

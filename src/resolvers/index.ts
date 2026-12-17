@@ -6,7 +6,7 @@ import Resolver from "@forge/resolver";
 import { createJiraClient } from "../adapters/jira";
 import { kvsAsKvLike } from "../adapters/kv";
 import { openKvsRepository, resetKvsRepository } from "../adapters/kvs-repo";
-import { HANDLERS, pingHandler, type HandlerDeps } from "./handlers";
+import { HANDLERS, type HandlerDeps } from "./handlers";
 
 // The generation of a project is 32 lower-case hex digits, where the plan has 8.
 function newGeneration(): string {
@@ -30,9 +30,6 @@ const deps: HandlerDeps = {
 };
 
 const resolver = new Resolver();
-
-// Plan refinement in "Batasan": ping stays until The final cleanup removes it before the production deploy.
-resolver.define("ping", pingHandler);
 
 for (const [name, handle] of Object.entries(HANDLERS)) {
   resolver.define(name, (req) => handle(deps, req));

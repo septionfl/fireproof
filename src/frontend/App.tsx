@@ -3,9 +3,7 @@ import { useEffect, useState } from "react";
 
 import type { AssessmentListItem } from "../resolvers/views";
 import { load, type Loaded } from "./api";
-import { DevPanel } from "./DevPanel";
-import { SHOW_DEV_PANEL } from "./flags";
-import { chosenValue, newestFirst } from "./labels";
+import { chosenValue, formatTime, newestFirst } from "./labels";
 import { AssessmentDetail } from "./screens/AssessmentDetail";
 import { FindingDetail } from "./screens/FindingDetail";
 import { ImportBundle, Onboarding } from "./screens/Onboarding";
@@ -64,7 +62,6 @@ export function App() {
           }}
         />
       )}
-      {SHOW_DEV_PANEL && <DevPanel />}
     </Stack>
   );
 }
@@ -126,7 +123,8 @@ function Assessments({ openId, onNavigate, writes, writeUnderWay }: AssessmentsP
       </SectionMessage>
     );
   }
-  const options = newestFirst(list.data).map((item) => ({ label: `${item.name} · ${item.createdAt}`, value: item.id }));
+  // UI pass, §4.2: the time is the one of the reader. The order is by the stored time.
+  const options = newestFirst(list.data).map((item) => ({ label: `${item.name} · ${formatTime(item.createdAt)}`, value: item.id }));
   const shownId = openId ?? options.at(0)?.value;
   const openImported = (assessmentId: string): void => {
     setImports((count) => count + 1);

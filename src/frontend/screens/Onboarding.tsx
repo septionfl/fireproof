@@ -3,6 +3,8 @@ import {
   Heading,
   Inline,
   Label,
+  List,
+  ListItem,
   Modal,
   ModalBody,
   ModalFooter,
@@ -31,8 +33,10 @@ type Props = {
   onOpened: (assessmentId: string) => void;
 };
 
-// Onboarding: the screen of a project that has no assessment. Every text is the
-// plan's.
+// Onboarding: the screen of a project that has no assessment. The texts above the
+// message are the ones of the UI pass, which has no
+// heading with the name of the app: the page of Jira has that name above the screen. The message
+// and the buttons are the plan's.
 export function Onboarding({ writes, writeUnderWay, onOpened }: Props) {
   const [sampleFailure, setSampleFailure] = useState<string | undefined>(undefined);
   const isThere = useIsThere();
@@ -63,8 +67,17 @@ export function Onboarding({ writes, writeUnderWay, onOpened }: Props) {
 
   return (
     <Stack space="space.200">
-      <Heading size="large">ContextGuard</Heading>
-      <Text>Find out which verification evidence still holds when a FHIR specification changes.</Text>
+      <Heading size="large">See which evidence still holds after a FHIR upgrade</Heading>
+      <Text>
+        When a FHIR specification changes, ContextGuard shows which recorded verification evidence still holds, which claims need a new check, and
+        which are in conflict. Jira work items for those claims close only when a passing check proves the fix.
+      </Text>
+      <Heading size="small">How it works</Heading>
+      <List type="ordered">
+        <ListItem>Load the sample, or import an assessment bundle with your specifications, artifacts and recorded evidence.</ListItem>
+        <ListItem>ContextGuard compares each claim’s evidence with the target specification and gives it a verdict.</ListItem>
+        <ListItem>For a claim that needs action, create a work item, then update the artifact and revalidate. A passing check closes the work item.</ListItem>
+      </List>
       <SectionMessage appearance="information">
         <Text>
           Sample data is synthetic. Specifications are published HL7 US Core profiles, plus any synthetic

@@ -11,8 +11,8 @@ function twoDigits(count: number): string {
 // D-42, R13: a bundle at the limits of an import, for the measurement of getAssessment on the
 // tenant: 8 artifacts, 16 mappings and 32 evidence seeds, 4 for each artifact. Every artifact and
 // every seed is one of its own, so that none is stored once for two.
-// D-31: the dev panel sends this bundle, so the module imports the sample of Case T and nothing
-// else, and its bundle has no type of the app.
+// The bundle is what a user pastes (scripts/make-max-bundle.ts writes it to a file), so the module
+// imports the sample of Case T and nothing else, and its bundle has no type of the app.
 export function buildMaxBundle() {
   const names = Array.from({ length: 8 }, (_, index) => `max-${twoDigits(index + 1)}`);
   const claim = (artifactName: string, elementId: string) => ({ artifactName, profileCanonical: SYNTHETIC_PROFILE, elementId, applicability: "APPLICABLE" });

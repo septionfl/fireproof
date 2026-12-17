@@ -74,8 +74,8 @@ export function buildRemediationIssue(
 }
 
 // Produces. A create that began this long ago is no longer taken to be under way,
-// and a create whose outcome is not known is searched for by its label after this long. The spike
-//  found a new issue by its label within a second ("Hasil spike"), so both stay a minute.
+// and a create whose outcome is not known is searched for by its label after this long. The tenant
+// test found a new issue by its label within a second, so both stay a minute.
 export const PENDING_TIMEOUT_MS = 60_000;
 export const RETRY_NOT_BEFORE_MS = 60_000;
 

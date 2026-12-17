@@ -24,12 +24,6 @@ export type RequestLike = {
   };
 };
 
-// Everyone who can open the app can call ping, so it reads and writes nothing and
-// answers with a fixed value. The final cleanup removes it.
-export function pingHandler(): Result<{ pong: true }> {
-  return ok({ pong: true });
-}
-
 export type HandlerDeps = {
   repoFor: (projectId: string) => Promise<Repository>;
   // A reset writes the new generation without opening the repository, so it works

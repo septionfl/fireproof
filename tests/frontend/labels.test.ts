@@ -1,24 +1,32 @@
 import { expect, test } from "vitest";
 
 import type { EvidenceProvenance, EvidenceRecord, Remediation } from "../../src/app/types";
-import type { Change } from "../../src/engine/types";
+import { describeConstraint } from "../../src/engine/explain";
+import type { Change, ConditionalRule, Constraint, MaxCard, Verdict } from "../../src/engine/types";
 import {
   BASIS_SHORT,
   CHANGE_CLASS_LABELS,
   SPEC_LOZENGES,
   VERDICT_APPEARANCE,
+  breakableClaim,
+  cardinalityGloss,
   chosenValue,
   describeChange,
+  displayOrder,
   evidenceSourceLabel,
+  formatTime,
   isTooLargeToImport,
   isTooLargeToRevalidate,
   newestFirst,
+  nextStepText,
+  recommendedAction,
   recoveryActions,
+  ruleText,
   specHeading,
   utf8Bytes,
   workItemText,
 } from "../../src/frontend/labels";
-import { recoveryOf, type AssessmentListItem, type WorkItemView } from "../../src/resolvers/views";
+import { recoveryOf, type AssessmentListItem, type FindingRow, type WorkItemView } from "../../src/resolvers/views";
 
 // Produces: every value below is the plan's, and the mapping gives the first label of
 // the change classes.
@@ -261,4 +269,206 @@ test.each([
   const findingId = `f_${"0".repeat(32)}`;
   expect(utf8Bytes(JSON.stringify({ findingId, revisionJson })) > 110_000).toBe(isTooLarge);
   expect(isTooLargeToRevalidate(findingId, revisionJson)).toBe(isTooLarge);
+});
+
+// The UI pass from here on. Every text and every order
+// below is the one of that spec.
+
+function findingRow(id: string, verdict: Verdict, artifactName: string, elementId: string): FindingRow {
+  return { id, verdict, artifactName, elementId, reasonCode: "EVIDENCE_INSUFFICIENT", basis: null, explanation: "", stale: false, workItem: "NONE" };
+}
+
+// §2.3: a confirmed conflict first, then what needs a check, then what needs context, then the
+// rest; within one of the four by the name of the artifact, then the claim, then the id.
+test("the rows of an assessment are shown with the conflicts first, then by artifact, claim and id", () => {
+  const rows = [
+    findingRow("f_07", "RETAINED", "plan-a", "MedicationRequest.requester"),
+    findingRow("f_06", "NOT_APPLICABLE", "order-b", "MedicationRequest.requester"),
+    findingRow("f_05", "UNKNOWN", "integration-f", "MedicationRequest.requester"),
+    findingRow("f_04", "REVALIDATE", "order-e", "MedicationRequest.requester"),
+    findingRow("f_03", "REVALIDATE", "case-t", "MedicationRequest.dosageInstruction"),
+    findingRow("f_02", "VERIFIED", "order-d", "MedicationRequest.requester"),
+    findingRow("f_01", "CONFLICT", "order-d", "MedicationRequest.dosageInstruction"),
+  ];
+
+  expect(displayOrder(rows).map((row) => row.id)).toEqual(["f_01", "f_03", "f_04", "f_05", "f_06", "f_02", "f_07"]);
+  // The rows that were given keep their order.
+  expect(rows.map((row) => row.id)).toEqual(["f_07", "f_06", "f_05", "f_04", "f_03", "f_02", "f_01"]);
+  expect(displayOrder([])).toEqual([]);
+});
+
+test("rows of one verdict and one artifact are ordered by their claim, and then by their id", () => {
+  const rows = [
+    findingRow("f_b", "CONFLICT", "case-t", "MedicationRequest.requester"),
+    findingRow("f_c", "CONFLICT", "case-t", "MedicationRequest.dosageInstruction"),
+    findingRow("f_a", "CONFLICT", "case-t", "MedicationRequest.requester"),
+  ];
+
+  expect(displayOrder(rows).map((row) => row.id)).toEqual(["f_c", "f_a", "f_b"]);
+});
+
+// §2.3: the texts are compared as they are, not by a locale, where "a" would stand before "Z" and
+// "ä" beside "a". The order is the same in every browser.
+test("the names of the artifacts are compared as texts, not by a locale", () => {
+  const rows = [findingRow("f_1", "RETAINED", "artifact", ""), findingRow("f_2", "RETAINED", "Zeta", ""), findingRow("f_3", "RETAINED", "ärtifact", ""), findingRow("f_4", "RETAINED", "b", "")];
+
+  expect(displayOrder(rows).map((row) => row.artifactName)).toEqual(["Zeta", "artifact", "b", "ärtifact"]);
+});
+
+const OPEN_WORK_ITEM: WorkItemView = { key: "MHI-1", status: TO_DO, forCurrentRevision: true };
+const DONE_WORK_ITEM: WorkItemView = { key: "MHI-1", status: { statusName: "Done", category: "done" }, forCurrentRevision: true };
+const CHECK_FIRST = "Check whether the work item was created before you try again.";
+const UPDATE_WITH_THE_FIX = "Update the artifact with the fix, then revalidate.";
+const RUN_THE_CHECK = "Run the selected check to see whether the evidence still holds.";
+
+// §3.3: the table of the spec, row by row and in its order. The button of the action is the one
+// button of the panel that is primary.
+test.each<{ name: string; finding: Parameters<typeof recommendedAction>[0]; action: ReturnType<typeof recommendedAction>; text: string }>([
+  {
+    name: "a conflict whose work item has an open outcome",
+    finding: { verdict: "CONFLICT", workItem: "UNCERTAIN", hasRecovery: true, offersCreate: false, offersCheck: true },
+    action: undefined,
+    text: CHECK_FIRST,
+  },
+  {
+    name: "a finding to revalidate whose work item is being created",
+    finding: { verdict: "REVALIDATE", workItem: "PENDING", hasRecovery: true, offersCreate: false, offersCheck: true },
+    action: undefined,
+    text: CHECK_FIRST,
+  },
+  {
+    name: "a conflict without a work item, for a user who can create one",
+    finding: { verdict: "CONFLICT", workItem: "NONE", hasRecovery: false, offersCreate: true, offersCheck: true },
+    action: "CREATE_WORK_ITEM",
+    text: "Create a work item to track the fix, then update the artifact and revalidate.",
+  },
+  {
+    name: "a conflict whose work item is Done",
+    finding: { verdict: "CONFLICT", workItem: DONE_WORK_ITEM, hasRecovery: false, offersCreate: false, offersCheck: true },
+    action: "REVALIDATE",
+    text: "The work item is Done, but no passing check proves the fix. Update the artifact and revalidate.",
+  },
+  {
+    name: "a conflict whose work item is not Done",
+    finding: { verdict: "CONFLICT", workItem: OPEN_WORK_ITEM, hasRecovery: false, offersCreate: false, offersCheck: true },
+    action: "REVALIDATE",
+    text: UPDATE_WITH_THE_FIX,
+  },
+  {
+    name: "a conflict without a work item, for a user who cannot create one",
+    finding: { verdict: "CONFLICT", workItem: "NONE", hasRecovery: false, offersCreate: false, offersCheck: true },
+    action: "REVALIDATE",
+    text: UPDATE_WITH_THE_FIX,
+  },
+  {
+    name: "a conflict whose work item Jira does not show",
+    finding: { verdict: "CONFLICT", workItem: "UNAVAILABLE", hasRecovery: false, offersCreate: false, offersCheck: true },
+    action: "REVALIDATE",
+    text: UPDATE_WITH_THE_FIX,
+  },
+  {
+    name: "a finding to revalidate whose check can be run",
+    finding: { verdict: "REVALIDATE", workItem: "NONE", hasRecovery: false, offersCreate: true, offersCheck: true },
+    action: "RUN_CHECK",
+    text: RUN_THE_CHECK,
+  },
+  {
+    name: "a finding to revalidate that offers no check",
+    finding: { verdict: "REVALIDATE", workItem: "NONE", hasRecovery: false, offersCreate: true, offersCheck: false },
+    action: undefined,
+    text: RUN_THE_CHECK,
+  },
+  {
+    name: "a finding without enough context",
+    finding: { verdict: "UNKNOWN", workItem: "NONE", hasRecovery: false, offersCreate: false, offersCheck: true },
+    action: undefined,
+    text: "ContextGuard cannot decide this claim. Confirm with the integration owner whether it applies.",
+  },
+  { name: "a check that passed", finding: { verdict: "VERIFIED", workItem: DONE_WORK_ITEM, hasRecovery: false, offersCreate: false, offersCheck: true }, action: undefined, text: "No action needed." },
+  { name: "evidence that is retained", finding: { verdict: "RETAINED", workItem: "NONE", hasRecovery: false, offersCreate: false, offersCheck: true }, action: undefined, text: "No action needed." },
+  { name: "a claim out of scope", finding: { verdict: "NOT_APPLICABLE", workItem: "NONE", hasRecovery: false, offersCreate: false, offersCheck: false }, action: undefined, text: "No action needed." },
+])("the next step of $name is $action, with the text of the spec", ({ finding, action, text }) => {
+  expect(recommendedAction(finding)).toBe(action);
+  expect(nextStepText(finding)).toBe(text);
+});
+
+// §4.1: what a cardinality means, for the five that have a meaning in the spec.
+test.each<{ min: number; max: MaxCard; gloss: string | undefined }>([
+  { min: 0, max: 0, gloss: "not allowed" },
+  { min: 0, max: 1, gloss: "optional, at most one" },
+  { min: 0, max: "*", gloss: "optional, any number" },
+  { min: 1, max: 1, gloss: "required, exactly one" },
+  { min: 1, max: "*", gloss: "required, one or more" },
+  { min: 0, max: 2, gloss: undefined },
+  { min: 2, max: "*", gloss: undefined },
+  { min: 1, max: 3, gloss: undefined },
+])("the meaning of a cardinality from $min to $max is $gloss", ({ min, max, gloss }) => {
+  expect(cardinalityGloss(min, max)).toBe(gloss);
+});
+
+function element(min: number, max: MaxCard, conditional?: ConditionalRule): Constraint {
+  return {
+    kind: "ELEMENT",
+    profileCanonical: "https://example.org/fhir/StructureDefinition/meridian-synthetic-medicationrequest",
+    elementId: "MedicationRequest.dosageInstruction",
+    min,
+    max,
+    representation: "ARRAY",
+    valueKind: "complex",
+    allowedTypes: ["Dosage"],
+    ...(conditional === undefined ? {} : { conditional }),
+  };
+}
+
+const US_CORE_21: ConditionalRule = {
+  invariantKey: "us-core-21",
+  field: "intent",
+  values: ["order", "original-order", "reflex-order", "filler-order", "instance-order"],
+  validValues: ["proposal", "plan", "order", "original-order", "reflex-order", "filler-order", "instance-order", "option"],
+};
+
+// §4.1: the meaning stands after the cardinality, and before the condition of a rule that has
+// one. The engine words the rule (describeConstraint), and its text is not changed.
+test.each<{ name: string; constraint: Constraint; text: string }>([
+  { name: "a required element", constraint: element(1, "*"), text: "1..* (required, one or more)" },
+  {
+    name: "a rule with a condition",
+    constraint: element(0, 1, US_CORE_21),
+    text: "0..1 (optional, at most one); required when intent is one of: order, original-order, reflex-order, filler-order, instance-order (us-core-21)",
+  },
+  { name: "a cardinality without a meaning in the spec", constraint: element(2, 5), text: "2..5" },
+  {
+    name: "a rule that is not evaluated",
+    constraint: { kind: "UNSUPPORTED", profileCanonical: "https://example.org/fhir/StructureDefinition/x", elementId: "X.y", detail: "slicing is not evaluated" },
+    text: "Not evaluated: slicing is not evaluated",
+  },
+])("the line of $name is $text", ({ constraint, text }) => {
+  expect(ruleText(constraint, describeConstraint(constraint))).toBe(text);
+});
+
+// §4.2: a time is shown as a date and a time of the reader. ICU puts U+202F before "AM" from
+// version 72 on, and a space before it.
+test("a time is shown with a medium date and a short time, in the locale and the zone that are given", () => {
+  expect(formatTime("2026-12-17T03:42:00.000Z", "en-US", "UTC").replaceAll("\u202F", " ")).toBe("Dec 17, 2026, 3:42 AM");
+  expect(formatTime("2026-12-17T03:42:00.000Z", "en-US", "Asia/Jakarta").replaceAll("\u202F", " ")).toBe("Dec 17, 2026, 10:42 AM");
+  expect(formatTime("2026-12-31T23:30:00.000Z", "en-GB", "Asia/Jakarta")).toBe("1 Jan 2027, 06:30");
+});
+
+test("a time without a locale and a zone is the one of the reader", () => {
+  const ofTheReader = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date("2026-12-17T03:42:00.000Z"));
+
+  expect(formatTime("2026-12-17T03:42:00.000Z")).toBe(ofTheReader);
+});
+
+test.each(["", "not a time", "2026-13-45T00:00:00.000Z"])("a text that is no time is shown as it is: %j", (text) => {
+  expect(formatTime(text)).toBe(text);
+});
+
+// §2.4: a zero-width space (U+200B) after every dot, so that the cell of a claim breaks after a
+// dot and not within a word.
+test("the claim of a cell can break after every dot, and reads as before", () => {
+  expect(breakableClaim("MedicationRequest.dosageInstruction")).toBe("MedicationRequest.\u200BdosageInstruction");
+  expect(breakableClaim("MedicationRequest.dispenseRequest.quantity")).toBe("MedicationRequest.\u200BdispenseRequest.\u200Bquantity");
+  expect(breakableClaim("MedicationRequest")).toBe("MedicationRequest");
+  expect(breakableClaim("MedicationRequest.dosageInstruction").replaceAll("\u200B", "")).toBe("MedicationRequest.dosageInstruction");
 });

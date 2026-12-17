@@ -1,6 +1,6 @@
 import type { EvidenceRecord, SpecLabel } from "../app/types";
-import type { Card, Change, ChangeClass, EvidenceOrigin, Verdict } from "../engine/types";
-import type { AssessmentListItem, Recovery, WorkItemView } from "../resolvers/views";
+import type { Card, Change, ChangeClass, Constraint, EvidenceOrigin, MaxCard, Verdict } from "../engine/types";
+import type { AssessmentListItem, FindingRow, Recovery, WorkItemView } from "../resolvers/views";
 
 // Produces: the texts and appearances below are the plan's, word for word.
 // This module imports nothing but types, so that the browser bundle reaches no Node built-in
@@ -136,4 +136,106 @@ export function chosenValue<V extends string>(options: readonly { value: V }[], 
     return undefined;
   }
   return options.find((option) => option.value === chosen.value)?.value;
+}
+
+// The UI pass from here on: the texts and the orders are
+// the ones of that spec, word for word.
+
+// §2.3: what needs the reader first stands first.
+const DISPLAY_RANK: Record<Verdict, number> = { CONFLICT: 0, REVALIDATE: 1, UNKNOWN: 2, VERIFIED: 3, RETAINED: 3, NOT_APPLICABLE: 3 };
+
+// §2.3: the texts are compared as they are, so the order is the same for every locale of a browser.
+function plainOrder(one: string, other: string): number {
+  return one < other ? -1 : one > other ? 1 : 0;
+}
+
+export function displayOrder(rows: readonly FindingRow[]): FindingRow[] {
+  return [...rows].sort(
+    (one, other) =>
+      DISPLAY_RANK[one.verdict] - DISPLAY_RANK[other.verdict] ||
+      plainOrder(one.artifactName, other.artifactName) ||
+      plainOrder(one.elementId, other.elementId) ||
+      plainOrder(one.id, other.id),
+  );
+}
+
+// The three buttons of the panel of a finding: "Run check", "Update artifact and revalidate" and
+// "Create work item".
+export type FindingAction = "RUN_CHECK" | "REVALIDATE" | "CREATE_WORK_ITEM";
+
+type FindingToActOn = { verdict: Verdict; workItem: WorkItemView; hasRecovery: boolean; offersCreate: boolean; offersCheck: boolean };
+
+// §3.3: the table of the spec, in its order.
+function nextStep({ verdict, workItem, hasRecovery, offersCreate, offersCheck }: FindingToActOn): { action: FindingAction | undefined; text: string } {
+  if (hasRecovery) {
+    return { action: undefined, text: "Check whether the work item was created before you try again." };
+  }
+  switch (verdict) {
+    case "CONFLICT":
+      if (workItem === "NONE" && offersCreate) {
+        return { action: "CREATE_WORK_ITEM", text: "Create a work item to track the fix, then update the artifact and revalidate." };
+      }
+      return typeof workItem === "object" && workItem.status.category === "done"
+        ? { action: "REVALIDATE", text: "The work item is Done, but no passing check proves the fix. Update the artifact and revalidate." }
+        : { action: "REVALIDATE", text: "Update the artifact with the fix, then revalidate." };
+    case "REVALIDATE":
+      return { action: offersCheck ? "RUN_CHECK" : undefined, text: "Run the selected check to see whether the evidence still holds." };
+    case "UNKNOWN":
+      return { action: undefined, text: "ContextGuard cannot decide this claim. Confirm with the integration owner whether it applies." };
+    case "VERIFIED":
+    case "RETAINED":
+    case "NOT_APPLICABLE":
+      return { action: undefined, text: "No action needed." };
+  }
+}
+
+// §3.2: the one button of the panel that is primary, or none.
+export function recommendedAction(finding: FindingToActOn): FindingAction | undefined {
+  return nextStep(finding).action;
+}
+
+export function nextStepText(finding: FindingToActOn): string {
+  return nextStep(finding).text;
+}
+
+// §4.1: the five cardinalities that the spec gives a meaning.
+const CARDINALITY_GLOSSES: Record<string, string> = {
+  "0..0": "not allowed",
+  "0..1": "optional, at most one",
+  "0..*": "optional, any number",
+  "1..1": "required, exactly one",
+  "1..*": "required, one or more",
+};
+
+export function cardinalityGloss(min: number, max: MaxCard): string | undefined {
+  return CARDINALITY_GLOSSES[cardinalityText({ min, max })];
+}
+
+// §4.1: the line of a rule on the screen of a finding. described is what describeConstraint of
+// the engine gives for the constraint: this module imports nothing but types, and the
+// wording of a rule stays the engine's. The meaning follows the cardinality, which that text
+// begins with, and stands before a condition.
+export function ruleText(constraint: Constraint, described: string): string {
+  if (constraint.kind !== "ELEMENT") {
+    return described;
+  }
+  const cardinality = cardinalityText(constraint);
+  const gloss = cardinalityGloss(constraint.min, constraint.max);
+  return gloss === undefined || !described.startsWith(cardinality) ? described : `${cardinality} (${gloss})${described.slice(cardinality.length)}`;
+}
+
+// §4.2: a time that a screen shows, as a date and a time of the reader. What is compared stays in
+// the canonical form. A text that is no time is shown as it is.
+export function formatTime(iso: string, locale?: string, timeZone?: string): string {
+  const instant = new Date(iso);
+  if (Number.isNaN(instant.getTime())) {
+    return iso;
+  }
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone }).format(instant);
+}
+
+// §2.4: a zero-width space after every dot, so that the cell of a claim breaks after a dot and not
+// within a word. It is for that cell alone: no value that is stored or sent has it.
+export function breakableClaim(elementId: string): string {
+  return elementId.replaceAll(".", ".\u200B");
 }

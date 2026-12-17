@@ -23,7 +23,7 @@ test("the maximum bundle is at the limits of an import", () => {
   }
 });
 
-// The panel sends the bundle as text in the payload of importBundle, whose envelope takes 400 KB.
+// The import modal sends the bundle as text in the payload of importBundle, whose envelope takes 400 KB.
 // The text is ASCII, so that a copy of the file is the same in every encoding.
 test("the text of the maximum bundle is ASCII and fits the envelope of an import", () => {
   const bundleJson = JSON.stringify(buildMaxBundle());

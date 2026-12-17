@@ -1,4 +1,4 @@
-import { Button, DynamicTable, Heading, Inline, Label, Lozenge, SectionMessage, Select, Spinner, Stack, Text } from "@forge/react";
+import { Box, Button, DynamicTable, Heading, Inline, Label, Lozenge, SectionMessage, Select, Spinner, Stack, Text, xcss } from "@forge/react";
 import { useEffect, useState } from "react";
 
 import { VERDICT_LABELS } from "../../engine/explain";
@@ -6,7 +6,7 @@ import { GROUP_LABELS, verdictGroup, type VerdictGroup } from "../../engine/grou
 import type { ChangeClass } from "../../engine/types";
 import type { AssessmentPage, FindingRow } from "../../resolvers/views";
 import { load, type Loaded } from "../api";
-import { BASIS_SHORT, CHANGE_CLASS_LABELS, SPEC_LOZENGES, VERDICT_APPEARANCE, chosenValue, describeChange, specHeading, workItemText } from "../labels";
+import { BASIS_SHORT, CHANGE_CLASS_LABELS, SPEC_LOZENGES, VERDICT_APPEARANCE, breakableClaim, chosenValue, describeChange, displayOrder, specHeading, workItemText } from "../labels";
 
 const SUMMARY_GROUPS: readonly VerdictGroup[] = ["STILL_VALID", "NEEDS_ACTION", "NEEDS_CONTEXT", "EXCLUDED"];
 
@@ -34,6 +34,10 @@ const FINDINGS_HEAD = {
     { key: "inspect" },
   ],
 };
+
+// UI pass: the border of a card of the summary.
+// @forge/react 12.6.1 has no radius "border.radius.200", so the radius is "radius.large".
+const CARD = xcss({ borderColor: "color.border", borderWidth: "border.width", borderStyle: "solid", borderRadius: "radius.large", padding: "space.150" });
 
 type Props = { assessmentId: string; onInspect: (findingId: string) => void };
 
@@ -69,9 +73,8 @@ export function AssessmentDetail({ assessmentId, onInspect }: Props) {
 
 function PageOfAssessment({ page, onInspect }: { page: AssessmentPage; onInspect: (findingId: string) => void }) {
   const [filter, setFilter] = useState<Filter>("ALL");
-  const shown = page.findings.filter((finding) => filter === "ALL" || verdictGroup(finding.verdict) === filter);
-  // The number, or the text that Jira gave no status.
-  const doneNotVerified = page.jiraDoneNotVerified === "UNAVAILABLE" ? "Jira status unavailable" : `Done in Jira, not verified: ${String(page.jiraDoneNotVerified)}`;
+  // UI pass, §2.3: the rows that the filter leaves, with what needs the reader first.
+  const shown = displayOrder(page.findings.filter((finding) => filter === "ALL" || verdictGroup(finding.verdict) === filter));
 
   return (
     <Stack space="space.200">
@@ -82,8 +85,20 @@ function PageOfAssessment({ page, onInspect }: { page: AssessmentPage; onInspect
           <Lozenge>{SPEC_LOZENGES[spec.label]}</Lozenge>
         </Inline>
       ))}
-      <Text>{SUMMARY_GROUPS.map((group) => `${GROUP_LABELS[group]} ${String(page.summary[group])}`).join(" · ")}</Text>
-      <Text>{doneNotVerified}</Text>
+      {/* UI pass, §2.1: the number stands before its label, so that a card is read as "3 Evidence still valid". */}
+      <Inline space="space.150" shouldWrap>
+        {SUMMARY_GROUPS.map((group) => (
+          <Box key={group} xcss={CARD}>
+            <Stack space="space.050">
+              <Text size="large" weight="bold">
+                {String(page.summary[group])}
+              </Text>
+              <Text color="color.text.subtle">{GROUP_LABELS[group]}</Text>
+            </Stack>
+          </Box>
+        ))}
+      </Inline>
+      <DoneNotVerified count={page.jiraDoneNotVerified} />
       <Heading size="small">Change events</Heading>
       <Stack space="space.050" alignInline="start">
         {CHANGE_CLASSES.map((changeClass) => (
@@ -104,12 +119,29 @@ function PageOfAssessment({ page, onInspect }: { page: AssessmentPage; onInspect
   );
 }
 
+// The number, or the text that Jira gave no status.
+// UI pass, §2.2: a number above zero is a warning, and zero is a quiet line.
+function DoneNotVerified({ count }: { count: AssessmentPage["jiraDoneNotVerified"] }) {
+  if (count === "UNAVAILABLE") {
+    return <Text>Jira status unavailable</Text>;
+  }
+  if (count === 0) {
+    return <Text color="color.text.subtle">Done in Jira, not verified: 0</Text>;
+  }
+  return (
+    <SectionMessage appearance="warning" title={`Done in Jira, not verified: ${String(count)}`}>
+      <Text>These work items are Done, but no passing check proves the fix yet.</Text>
+    </SectionMessage>
+  );
+}
+
 function rowOf(finding: FindingRow, onInspect: (findingId: string) => void) {
   return {
     key: finding.id,
     cells: [
       { key: "artifact", content: finding.artifactName },
-      { key: "claim", content: finding.elementId },
+      // UI pass, §2.4: for this cell alone, so that a long claim breaks after a dot.
+      { key: "claim", content: breakableClaim(finding.elementId) },
       { key: "verdict", content: <Lozenge appearance={VERDICT_APPEARANCE[finding.verdict]}>{VERDICT_LABELS[finding.verdict]}</Lozenge> },
       { key: "basis", content: finding.basis === null ? "" : BASIS_SHORT[finding.basis] },
       { key: "reason", content: finding.explanation },

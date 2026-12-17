@@ -9,7 +9,6 @@ import { StoredValueError, openKvsRepository, resetKvsRepository } from "../../s
 import { ConcurrencyError, ImmutableRecordError, UnstorableValueError, type Repository } from "../../src/app/repository";
 import type { Remediation } from "../../src/app/types";
 import { hashJson } from "../../src/engine/canonical";
-import { isCheckAgainOffered } from "../../src/frontend/check-again";
 import { HANDLERS, type HandlerDeps, type HandlerName, type RequestLike } from "../../src/resolvers/handlers";
 import type { Result } from "../../src/resolvers/result";
 import { CASE_T } from "../../src/sample/case-t";
@@ -1073,19 +1072,20 @@ test("a done work item for an earlier artifact revision is not counted", async (
 
 // Check again sends what Create sends, so it is
 // offered only for a work item whose outcome is open, where the call looks for the issue first.
-// The recovery is read from the view that getFinding gives the dev panel.
+// The screen offers it for a view that has a recovery, so the view has one for the two
+// open states and for no other.
 const ViewWithRecovery = z.looseObject({
   recovery: z.strictObject({ state: z.enum(["PENDING_CREATE", "UNCERTAIN"]), label: z.string(), retryNotBefore: z.string() }).optional(),
 });
 
-test.each<{ name: string; arrange: (conflict: Conflict) => Promise<void>; workItem: unknown; offered: boolean }>([
-  { name: "a finding with no work item", arrange: () => Promise.resolve(), workItem: "NONE", offered: false },
+test.each<{ name: string; arrange: (conflict: Conflict) => Promise<void>; workItem: unknown; hasRecovery: boolean }>([
+  { name: "a finding with no work item", arrange: () => Promise.resolve(), workItem: "NONE", hasRecovery: false },
   {
     name: "a create that is under way",
     arrange: ({ at, findingId }) =>
       withRemediation(at, findingId, { state: "PENDING_CREATE", correlationKey: "000000000000", startedAt: "2026-12-11T02:59:59.000Z", forArtifactHash: hashJson(CASE_T.artifactMissing) }),
     workItem: "PENDING",
-    offered: true,
+    hasRecovery: true,
   },
   {
     name: "a work item whose outcome is not known",
@@ -1094,7 +1094,7 @@ test.each<{ name: string; arrange: (conflict: Conflict) => Promise<void>; workIt
       await HANDLERS.createRemediation(at.as(ADMIN, jira.client), request({ findingId }));
     },
     workItem: "UNCERTAIN",
-    offered: true,
+    hasRecovery: true,
   },
   {
     name: "a created work item",
@@ -1102,9 +1102,9 @@ test.each<{ name: string; arrange: (conflict: Conflict) => Promise<void>; workIt
       await HANDLERS.createRemediation(at.as(ADMIN, jira.client), request({ findingId }));
     },
     workItem: FIRST_WORK_ITEM,
-    offered: false,
+    hasRecovery: false,
   },
-])("Check again is offered for $name: $offered", async ({ arrange, workItem, offered }) => {
+])("the view of $name has a recovery to check again with: $hasRecovery", async ({ arrange, workItem, hasRecovery }) => {
   const conflict = await conflictOfCaseT();
   const { at, jira, findingId } = conflict;
   await arrange(conflict);
@@ -1115,11 +1115,7 @@ test.each<{ name: string; arrange: (conflict: Conflict) => Promise<void>; workIt
     throw new Error(`getFinding failed: ${view.error.code}`);
   }
   expect(view.data).toMatchObject({ row: { workItem } });
-  expect(isCheckAgainOffered(ViewWithRecovery.parse(view.data).recovery)).toBe(offered);
-});
-
-test("Check again is not offered when the view of the finding is not shown, and so has no recovery", () => {
-  expect(isCheckAgainOffered(undefined)).toBe(false);
+  expect(ViewWithRecovery.parse(view.data).recovery !== undefined).toBe(hasRecovery);
 });
 
 // An issue as a create of the work item of case-t makes it, with the key that site() gives.

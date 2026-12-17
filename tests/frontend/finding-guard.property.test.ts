@@ -78,18 +78,6 @@ function textsOf(doc: ForgeDoc, type?: string): string[] {
   return elementsOf(doc, type).flatMap((element) => ownText(element) ?? []);
 }
 
-// The elements of the screen that is shown, without the dev panel below it, which has buttons with
-// the texts of the screen until the UI update.
-function screenOf(doc: ForgeDoc): ForgeDoc[] {
-  const all = elementsOf(doc);
-  const devPanel = all.findIndex((element) => element.type === "Heading" && ownText(element) === "Dev panel");
-  return devPanel === -1 ? all : all.slice(0, devPanel);
-}
-
-function textsOnScreen(doc: ForgeDoc, type?: string): string[] {
-  return screenOf(doc).flatMap((element) => (type === undefined || element.type === type ? (ownText(element) ?? []) : []));
-}
-
 type Callback = (...given: unknown[]) => unknown;
 
 function isCallback(value: unknown): value is Callback {
@@ -203,7 +191,7 @@ function modalOfAct(act: Act): ModalKind | undefined {
 type Offered = { act: Act; callback: Callback };
 
 function modalWithTitle(doc: ForgeDoc, title: string): ForgeDoc | undefined {
-  return screenOf(doc).find((element) => element.type === "Modal" && textsOf(element, "ModalTitle").includes(title));
+  return elementsOf(doc).find((element) => element.type === "Modal" && textsOf(element, "ModalTitle").includes(title));
 }
 
 function enabledButton(within: ForgeDoc[], text: string): Callback | undefined {
@@ -214,7 +202,7 @@ function enabledButton(within: ForgeDoc[], text: string): Callback | undefined {
 // The elements of the screen that are in no modal.
 function pageOf(doc: ForgeDoc): ForgeDoc[] {
   const inModals = new Set(MODAL_KINDS.flatMap((kind) => elementsOf(modalWithTitle(doc, MODALS[kind].title) ?? { type: "None", props: {}, children: [] })));
-  return screenOf(doc).filter((element) => !inModals.has(element));
+  return elementsOf(doc).filter((element) => !inModals.has(element));
 }
 
 // Every act that this document offers: a button that is enabled, a modal that can be closed, and
@@ -258,7 +246,7 @@ const OptionsSchema = z.array(z.looseObject({ label: z.string(), value: z.string
 // After an import the page has the assessment that was imported, which has no case-t. The
 // Select of a project with more than one assessment goes back to the sample.
 function choiceOfTheSample(doc: ForgeDoc): (() => void) | undefined {
-  const select = screenOf(doc).find((element) => element.type === "Select");
+  const select = elementsOf(doc).find((element) => element.type === "Select");
   const onChange = select === undefined ? undefined : callbackOf(select, "onChange");
   const options = OptionsSchema.safeParse(select?.props.options);
   const sample = options.success ? options.data.find((option) => option.label.startsWith("Meridian sample migration")) : undefined;
@@ -717,19 +705,19 @@ function noteTheScreen(known: Known): void {
   }
   const offered = new Set(offeredIn(doc).map(({ act }) => act));
   if (known.view.status === "loading") {
-    if (screenOf(doc).filter((element) => element.type === "Spinner").length !== 1 || offered.size > 0) {
+    if (elementsOf(doc).filter((element) => element.type === "Spinner").length !== 1 || offered.size > 0) {
       breach(known, "the screen shows more than that it is loading, before a reading was answered");
     }
     return;
   }
   if (known.view.status === "failed") {
-    if (!textsOnScreen(doc).includes(known.view.message) || offered.size > 0) {
+    if (!textsOf(doc).includes(known.view.message) || offered.size > 0) {
       breach(known, "the screen does not show the failure of the newest reading alone");
     }
     return;
   }
   const shown = known.view.data;
-  if (!textsOnScreen(doc).includes(`MedicationRequest.dosageInstruction on artifact revision ${shown.live.artifactHash.slice(0, 12)}`) || textsOnScreen(doc, "Lozenge").at(0) !== VERDICT_LABELS[shown.row.verdict]) {
+  if (!textsOf(doc).includes(`MedicationRequest.dosageInstruction on artifact revision ${shown.live.artifactHash.slice(0, 12)}`) || textsOf(doc, "Lozenge").at(0) !== VERDICT_LABELS[shown.row.verdict]) {
     breach(known, "the screen does not show the finding of the newest reading");
   }
   if (!isWriteUnderWay(known) && known.open.REVALIDATION === undefined && known.open.QUESTION === undefined) {
@@ -1121,7 +1109,7 @@ async function runOf({ beginning, steps }: Scenario): Promise<{ breaches: string
         await HANDLERS.runCheck(deps, request({ findingId }));
         return;
       case "go": {
-        const button = doc === undefined ? undefined : enabledButton(screenOf(doc), PLACES[step.to]);
+        const button = doc === undefined ? undefined : enabledButton(elementsOf(doc), PLACES[step.to]);
         if (button === undefined) {
           throw new Error(`the app has no button ${PLACES[step.to]}`);
         }

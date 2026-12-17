@@ -8,29 +8,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// Everyone who can open the app can call ping, so it
-// reads and writes nothing. The Jira of this test would say that the caller may browse and no
-// more, and ping does not ask it.
-test("the deployed ping function answers with a fixed value, and sends nothing to Forge storage or to Jira", async () => {
-  const storage = fakeForgeStorage();
-  const requests: string[] = [];
-  vi.stubGlobal("__forge_fetch__", (target: object, path: string, init: { body: string }) => {
-    requests.push(path);
-    if ("remote" in target && target.remote === "jira") {
-      return Promise.resolve(Response.json({ permissions: { BROWSE_PROJECTS: { havePermission: true } } }));
-    }
-    return storage.fetch(target, path, init);
-  });
+// Ping was there for the first deploy and is removed before the one to
+// production. A function key that is not defined is an error of @forge/resolver.
+// @forge/resolver takes the account id from the runtime payload's principal, not from `context`.
+test("ping is no deployed function", async () => {
+  const call = handler({ call: { functionKey: "ping", payload: {} }, context: { extension: { project: { id: "10000" } } } }, { principal: { accountId: "acc-1" } });
 
-  // @forge/resolver takes the account id from the runtime payload's principal, not from `context`.
-  const response = await handler(
-    { call: { functionKey: "ping", payload: {} }, context: { extension: { project: { id: "10000" } } } },
-    { principal: { accountId: "acc-1" } },
-  );
-
-  expect(response).toEqual({ ok: true, data: { pong: true } });
-  expect(requests).toEqual([]);
-  expect(storage.stored.size).toBe(0);
+  await expect(call).rejects.toThrow("Resolver has no definition for 'ping'.");
 });
 
 // Every handler is a deployed function. An unknown function key is an error
