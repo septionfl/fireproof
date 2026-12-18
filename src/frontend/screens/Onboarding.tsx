@@ -1,4 +1,5 @@
 import {
+  Box,
   Button,
   Heading,
   Inline,
@@ -16,6 +17,7 @@ import {
   Stack,
   Text,
   TextArea,
+  xcss,
 } from "@forge/react";
 import { useRef, useState } from "react";
 
@@ -32,6 +34,10 @@ type Props = {
   writeUnderWay: Write | undefined;
   onOpened: (assessmentId: string) => void;
 };
+
+// The content is as wide as the panel of a decision at most, so
+// that its lines stay short on a wide page.
+const CONTENT = xcss({ maxWidth: "760px" });
 
 // Onboarding: the screen of a project that has no assessment. The texts above the
 // message are the ones of the UI pass, which has no
@@ -66,40 +72,42 @@ export function Onboarding({ writes, writeUnderWay, onOpened }: Props) {
   }
 
   return (
-    <Stack space="space.200">
-      <Heading size="large">See which evidence still holds after a FHIR upgrade</Heading>
-      <Text>
-        When a FHIR specification changes, ContextGuard shows which recorded verification evidence still holds, which claims need a new check, and
-        which are in conflict. Only a passing check resolves a finding; moving its Jira work item to Done does not.
-      </Text>
-      <Heading size="small">How it works</Heading>
-      <List type="ordered">
-        <ListItem>Load the sample, or import an assessment bundle with your specifications, artifacts and recorded evidence.</ListItem>
-        <ListItem>ContextGuard compares each claim’s evidence with the target specification and gives it a verdict.</ListItem>
-        <ListItem>
-          For a claim that needs action, create a work item to track the fix, then update the artifact and revalidate. ContextGuard doesn’t change the work
-          item’s status in Jira.
-        </ListItem>
-      </List>
-      <SectionMessage appearance="information">
+    <Box xcss={CONTENT}>
+      <Stack space="space.200">
+        <Heading size="large">See which evidence still holds after a FHIR upgrade</Heading>
         <Text>
-          Sample data is synthetic. Specifications are published HL7 US Core profiles, plus any synthetic
-          specification marked as such.
+          When a FHIR specification changes, ContextGuard shows which recorded verification evidence still holds, which claims need a new check, and
+          which are in conflict. Only a passing check resolves a finding; moving its Jira work item to Done does not.
         </Text>
-      </SectionMessage>
-      {sampleFailure !== undefined && (
-        <SectionMessage appearance="error">
-          <Text>{sampleFailure}</Text>
+        <Heading size="small">How it works</Heading>
+        <List type="ordered">
+          <ListItem>Load the sample, or import an assessment bundle with your specifications, artifacts and recorded evidence.</ListItem>
+          <ListItem>ContextGuard compares each claim’s evidence with the target specification and gives it a verdict.</ListItem>
+          <ListItem>
+            For a claim that needs action, create a work item to track the fix, then update the artifact and revalidate. ContextGuard doesn’t change the work
+            item’s status in Jira.
+          </ListItem>
+        </List>
+        <SectionMessage appearance="information">
+          <Text>
+            Sample data is synthetic. Specifications are published HL7 US Core profiles, plus any synthetic
+            specification marked as such.
+          </Text>
         </SectionMessage>
-      )}
-      <Inline space="space.100" alignBlock="center">
-        <Button appearance="primary" isDisabled={writeUnderWay !== undefined} onClick={loadSample}>
-          Load sample migration (US Core 3.1.1 → 6.1.0)
-        </Button>
-        <ImportBundle writes={writes} writeUnderWay={writeUnderWay} onOpened={onOpened} />
-        {writeUnderWay?.kind === "SAMPLE" && <Spinner />}
-      </Inline>
-    </Stack>
+        {sampleFailure !== undefined && (
+          <SectionMessage appearance="error">
+            <Text>{sampleFailure}</Text>
+          </SectionMessage>
+        )}
+        <Inline space="space.100" alignBlock="center">
+          <Button appearance="primary" isDisabled={writeUnderWay !== undefined} onClick={loadSample}>
+            Load sample migration (US Core 3.1.1 → 6.1.0)
+          </Button>
+          <ImportBundle writes={writes} writeUnderWay={writeUnderWay} onOpened={onOpened} />
+          {writeUnderWay?.kind === "SAMPLE" && <Spinner />}
+        </Inline>
+      </Stack>
+    </Box>
   );
 }
 

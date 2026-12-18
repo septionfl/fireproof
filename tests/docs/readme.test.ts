@@ -4,6 +4,8 @@ import { expect, test } from "vitest";
 import { z } from "zod";
 
 import { openKvsRepository } from "../../src/adapters/kvs-repo";
+import type { KvLike } from "../../src/adapters/kv-types";
+import { VERDICT_LABELS } from "../../src/engine/explain";
 import { HANDLERS, type HandlerDeps, type RequestLike } from "../../src/resolvers/handlers";
 import fixedArtifact from "../../src/sample/fixtures/case-t.fixed.json";
 import { fakeJira } from "../helpers/fake-jira";
@@ -53,7 +55,10 @@ const PageSchema = z.looseObject({
   }),
 });
 
-test("the bundle of the README is imported as it is pasted, its two artifacts have different verdicts, and the check of the one that is to revalidate is a conflict", async () => {
+// Project 10000 of a judge who may do what the walkthrough asks for.
+type ProjectOfAJudge = { deps: HandlerDeps; kv: KvLike; newGeneration: () => string };
+
+function projectOfAJudge(): ProjectOfAJudge {
   const kv = fakeKv();
   const newGeneration = seqGen();
   const deps: HandlerDeps = {
@@ -63,12 +68,22 @@ test("the bundle of the README is imported as it is pasted, its two artifacts ha
     now: () => "2026-12-17T03:00:00.000Z",
     newKey: () => "000000000000",
   };
+  return { deps, kv, newGeneration };
+}
 
-  expect(await HANDLERS.importBundle(deps, request({ bundleJson: textOfTheBundle() }))).toMatchObject({ ok: true, data: { created: true } });
-
+async function pageOfTheOneAssessment({ deps, kv, newGeneration }: ProjectOfAJudge): Promise<z.infer<typeof PageSchema>["data"]> {
   const repo = await openKvsRepository(kv, "10000", newGeneration);
   const assessmentId = (await repo.listAssessments()).at(0)?.id;
-  const page = PageSchema.parse(await HANDLERS.getAssessment(deps, request({ assessmentId }))).data;
+  return PageSchema.parse(await HANDLERS.getAssessment(deps, request({ assessmentId }))).data;
+}
+
+test("the bundle of the README is imported as it is pasted, its two artifacts have different verdicts, and the check of the one that is to revalidate is a conflict", async () => {
+  const judge = projectOfAJudge();
+
+  expect(await HANDLERS.importBundle(judge.deps, request({ bundleJson: textOfTheBundle() }))).toMatchObject({ ok: true, data: { created: true } });
+
+  const { deps } = judge;
+  const page = await pageOfTheOneAssessment(judge);
   expect(page.assessment.name).toBe("Synthetic tightening");
   // A specification of a bundle that is pasted is custom, whatever the bundle says of it (AUD-12).
   expect(page.specs.map((spec) => spec.label)).toEqual(["CUSTOM"]);
@@ -79,4 +94,29 @@ test("the bundle of the README is imported as it is pasted, its two artifacts ha
 
   const toRevalidate = page.findings.find((finding) => finding.artifactName === "without-dosage");
   expect(await HANDLERS.runCheck(deps, request({ findingId: toRevalidate?.id }))).toEqual({ ok: true, data: { verdict: "CONFLICT", reasonCode: "CURRENT_CHECK_FAILED" } });
+});
+
+// The README says, artifact by artifact, what the sample holds
+// and which verdict it gets. A row of that table begins with the name of an artifact, and its
+// fourth cell is the verdict, in the words of the screen. The verdicts are the ones that the app
+// gives after "Load sample", so the table cannot say what the engine does not.
+const ARTIFACTS_OF_THE_SAMPLE = ["plan-a", "order-b", "plan-c", "order-d", "order-e", "integration-f", "case-t"];
+
+function sampleRowsOfTheReadme(): (string | undefined)[][] {
+  return readFileSync("README.md", "utf8")
+    .split(/\r?\n/)
+    .map((line) => line.split("|").map((cell) => cell.trim()))
+    .filter((cells) => cells.at(0) === "" && ARTIFACTS_OF_THE_SAMPLE.includes(cells.at(1) ?? ""))
+    .map((cells) => [cells.at(1), cells.at(4)]);
+}
+
+test("the table of the sample in the README has the seven artifacts, each with the verdict that the app gives it", async () => {
+  const judge = projectOfAJudge();
+  expect(await HANDLERS.loadSample(judge.deps, request({}))).toMatchObject({ ok: true, data: { created: true } });
+  const labels = new Map(Object.entries(VERDICT_LABELS));
+
+  const ofTheApp = (await pageOfTheOneAssessment(judge)).findings.map((finding) => [finding.artifactName, labels.get(finding.verdict)]);
+
+  expect(ofTheApp.map(([artifactName]) => artifactName)).toEqual(ARTIFACTS_OF_THE_SAMPLE);
+  expect(sampleRowsOfTheReadme()).toEqual(ofTheApp);
 });

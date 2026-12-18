@@ -38,7 +38,9 @@ export function App() {
     <Stack space="space.300">
       <ButtonGroup>
         <Button
-          isSelected={view.name === "home" || view.name === "assessment"}
+          // A finding is of an assessment, so the button stays
+          // selected on its screen.
+          isSelected={view.name !== "settings"}
           onClick={() => {
             // The plan has no button that goes back from a finding, so this one opens the
             // assessment of the finding that is shown.

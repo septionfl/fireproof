@@ -5,9 +5,11 @@ import { z } from "zod";
 
 import { JiraError, type Permission } from "../../src/adapters/jira";
 import { openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-repo";
+import { hashJson } from "../../src/engine/canonical";
 import { IssuePanel } from "../../src/frontend/screens/IssuePanel";
 import { HANDLERS, issueFinding, type HandlerDeps } from "../../src/resolvers/handlers";
 import { CASE_T } from "../../src/sample/case-t";
+import { SYNTHETIC, mapping, medicationRequest, syntheticPair } from "../helpers/bundles";
 import { fakeJira, type FakeJira } from "../helpers/fake-jira";
 import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
@@ -174,7 +176,9 @@ function shownTime(iso: string): string {
 }
 
 const NOT_LINKED = "This work item is not linked to a ContextGuard finding.";
-const CLAIM_OF_CASE_T = "MedicationRequest.dosageInstruction in case-t";
+// The claim has a name, and its path stands below the line that names it.
+const CLAIM_OF_CASE_T = "Dosage instructions in case-t";
+const PATH_OF_CASE_T = "MedicationRequest.dosageInstruction";
 const ASSESSMENT_OF_CASE_T = "Assessment: Meridian sample migration";
 const OPEN_CONTEXTGUARD = "Open ContextGuard on the project page to act on it.";
 const DONE_NOT_VERIFIED =
@@ -203,9 +207,19 @@ test("the panel of a work item that is open shows the verdict, the claim, the as
   expect(lozengesOf(panel)).toEqual([{ appearance: "removed", text: "Confirmed conflict" }]);
   expect(textsOf(panel.doc(), "Text")).toEqual([
     CLAIM_OF_CASE_T,
+    PATH_OF_CASE_T,
     ASSESSMENT_OF_CASE_T,
     "Next step: Update the artifact with the fix, then revalidate.",
     OPEN_CONTEXTGUARD,
+  ]);
+  // The path is small and subtle, below the line that names the claim.
+  expect(
+    elementsOf(panel.doc(), "Text")
+      .slice(0, 2)
+      .map((text) => [ownText(text), text.props.size, text.props.color]),
+  ).toEqual([
+    [CLAIM_OF_CASE_T, undefined, undefined],
+    [PATH_OF_CASE_T, "small", "color.text.subtle"],
   ]);
   expect(messagesOf(panel)).toEqual([]);
   expectsAPanelThatOnlyReads(panel);
@@ -222,7 +236,7 @@ test("the panel of a work item that is Done in Jira while no check passed warns 
 
   expect(lozengesOf(panel)).toEqual([{ appearance: "removed", text: "Confirmed conflict" }]);
   expect(messagesOf(panel)).toEqual([{ appearance: "warning", title: "Done in Jira, not verified", texts: [DONE_NOT_VERIFIED] }]);
-  expect(textsOf(panel.doc(), "Text")).toEqual([CLAIM_OF_CASE_T, ASSESSMENT_OF_CASE_T, DONE_NOT_VERIFIED]);
+  expect(textsOf(panel.doc(), "Text")).toEqual([CLAIM_OF_CASE_T, PATH_OF_CASE_T, ASSESSMENT_OF_CASE_T, DONE_NOT_VERIFIED]);
   expectsAPanelThatOnlyReads(panel);
 });
 
@@ -242,7 +256,7 @@ test("the panel of a work item whose finding a check resolved says when, and tha
   await shows(panel, resolved);
 
   expect(lozengesOf(panel)).toEqual([{ appearance: "success", text: "Selected check passed" }]);
-  expect(textsOf(panel.doc(), "Text")).toEqual([CLAIM_OF_CASE_T, ASSESSMENT_OF_CASE_T, resolved]);
+  expect(textsOf(panel.doc(), "Text")).toEqual([CLAIM_OF_CASE_T, PATH_OF_CASE_T, ASSESSMENT_OF_CASE_T, resolved]);
   expect(messagesOf(panel)).toEqual([]);
   expect(at.jira.created.map((issue) => issue.status.category)).toEqual(["done"]);
   expectsAPanelThatOnlyReads(panel);
@@ -260,6 +274,7 @@ test("the panel says that the Jira status is unavailable when Jira does not answ
 
   expect(textsOf(panel.doc(), "Text")).toEqual([
     CLAIM_OF_CASE_T,
+    PATH_OF_CASE_T,
     ASSESSMENT_OF_CASE_T,
     "Jira status unavailable",
     "Next step: Update the artifact with the fix, then revalidate.",
@@ -293,5 +308,32 @@ test("the panel shows the fixed text when invoke is rejected, and the reason goe
 
   expect(messagesOf(panel)).toEqual([{ appearance: "error", title: undefined, texts: [COULD_NOT_COMPLETE] }]);
   expect(consoleError.mock.calls).toEqual([["invoke issueFinding was rejected:", reason]]);
+  expectsAPanelThatOnlyReads(panel);
+});
+
+// MedicationRequest.intent has no name, so the first line is the one of before the
+// names, "<elementId> in <artifactName>". The finding is given a work item as
+// tests/resolvers/handlers.test.ts gives one, because no work item is created for its verdict.
+test("the panel of a finding whose claim has no name shows the path in its first line, and no line of the path below it", async () => {
+  const at = site();
+  const revision = medicationRequest({ intent: "order" });
+  const bundle = { name: "Synthetic unsupported claim", specPairs: [syntheticPair()], artifacts: [{ name: "x", revisions: [revision] }], evidence: [], mappings: [mapping("x", SYNTHETIC, "MedicationRequest.intent")] };
+  expect(await HANDLERS.importBundle(at.deps, { payload: { bundleJson: JSON.stringify(bundle) }, context: PROJECT })).toMatchObject({ ok: true, data: { created: true } });
+  const repo = await at.deps.repoFor("10000");
+  const findingId = (await repo.listAssessments()).at(0)?.mappings.at(0)?.findingId;
+  const stored = findingId === undefined ? undefined : await repo.getFinding(findingId);
+  if (stored === undefined) {
+    throw new Error("the bundle has no finding");
+  }
+  await repo.putFinding(
+    { ...stored, remediation: { state: "CREATED", correlationKey: "0123456789ab", issueId: "10005", issueKey: "MHI-5", createdAt: "2026-12-12T03:10:00.000Z", forArtifactHash: hashJson(revision) } },
+    stored.revision,
+  );
+
+  const panel = openPanel(at.deps, "10005");
+  await shows(panel, OPEN_CONTEXTGUARD);
+
+  expect(textsOf(panel.doc(), "Text").slice(0, 2)).toEqual(["MedicationRequest.intent in x", "Assessment: Synthetic unsupported claim"]);
+  expect(elementsOf(panel.doc(), "Text").filter((text) => text.props.size === "small")).toEqual([]);
   expectsAPanelThatOnlyReads(panel);
 });

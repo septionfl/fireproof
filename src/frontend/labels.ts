@@ -257,12 +257,6 @@ function timeText(iso: string, timeStyle: "short" | "medium", locale: string | u
   return instant === undefined ? iso : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle, timeZone }).format(instant);
 }
 
-// The options of the Select that changes to another assessment, newest first, each with the
-// name and the time of its assessment (§4.2 of the UI pass).
-// Two imports of one name in one minute had one label,
-// and the reader could not tell them apart. Labels that would be the same have the time with its
-// second. Labels that are still the same are numbered in the order of createdAt, and the first
-// of them has no number.
 // What a check resolves is the
 // finding, and ContextGuard changes no status in Jira. The screen of the finding and the panel of
 // an issue say it with this one text.
@@ -274,6 +268,12 @@ export function resolvedByCheckText(checkedAt: string): string {
 // panel of an issue has it too.
 export const JIRA_STATUS_UNAVAILABLE = "Jira status unavailable";
 
+// The options of the Select that changes to another assessment, newest first, each with the
+// name and the time of its assessment (§4.2 of the UI pass).
+// Two imports of one name in one minute had one label,
+// and the reader could not tell them apart. Labels that would be the same have the time with its
+// second. Labels that are still the same are numbered in the order of createdAt, and the first
+// of them has no number.
 export function assessmentOptions(assessments: readonly AssessmentListItem[], locale?: string, timeZone?: string): { label: string; value: string }[] {
   const labelOf = (item: AssessmentListItem, timeStyle: "short" | "medium"): string => `${item.name} · ${timeText(item.createdAt, timeStyle, locale, timeZone)}`;
   const newest = newestFirst(assessments);
@@ -290,6 +290,25 @@ export function assessmentOptions(assessments: readonly AssessmentListItem[], lo
 // within a word. It is for that cell alone: no value that is stored or sent has it.
 export function breakableClaim(elementId: string): string {
   return elementId.replaceAll(".", ".\u200B");
+}
+
+// The names of the two claims of the sample, word for word. A
+// name is for the reader of a screen. What is stored, what the agent says and what a work item
+// says keep the path. The names are in a Map: a path is a text of a bundle, and an object would
+// answer "constructor" with a member of its own.
+const CLAIM_NAMES: ReadonlyMap<string, string> = new Map([
+  ["MedicationRequest.requester", "Who requested the medication"],
+  ["MedicationRequest.dosageInstruction", "Dosage instructions"],
+]);
+
+export function claimName(elementId: string): string | undefined {
+  return CLAIM_NAMES.get(elementId);
+}
+
+// The line that names the claim of a finding, in the panel of its decision (§3.1) and in the
+// panel of an issue: "<name> in <artifactName>", with the path where the claim has no name.
+export function claimHeading(elementId: string, artifactName: string): string {
+  return `${claimName(elementId) ?? elementId} in ${artifactName}`;
 }
 
 // The Rovo agent that the page of an assessment opens. rovo.open

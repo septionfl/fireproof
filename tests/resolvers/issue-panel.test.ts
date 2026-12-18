@@ -22,7 +22,8 @@ const lines = manifest.split("\n");
 
 // A native module with the title "ContextGuard" and no display conditions, whose resolver
 // and resource are its own. Forge needs a label beside the title (manifest reference, "Jira issue
-// context").
+// context"). The head of the folded panel read "ContextGuard ContextGuard" on the
+// tenant, so the label is "Finding status".
 test("the manifest has the panel of an issue, with a resolver and a resource of its own and no display conditions", () => {
   expect(manifest).toContain(
     [
@@ -33,7 +34,7 @@ test("the manifest has the panel of an issue, with a resolver and a resource of 
       "        function: issue-panel",
       "      render: native",
       "      title: ContextGuard",
-      "      label: ContextGuard",
+      "      label: Finding status",
       "",
     ].join("\n"),
   );

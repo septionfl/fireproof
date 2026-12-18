@@ -305,9 +305,10 @@ function shownTimeWithSeconds(iso: string): string {
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" }).format(new Date(iso));
 }
 
-// §2.4: the cell of a claim has a zero-width space after every dot.
-const DOSAGE_CELL = "MedicationRequest.\u200BdosageInstruction";
-const REQUESTER_CELL = "MedicationRequest.\u200Brequester";
+// §2.4: the cell of a claim has a zero-width space after every dot. The two claims of
+// the sample have a name, which stands above the path in the cell, and everyText joins the two.
+const DOSAGE_CELL = "Dosage instructions | MedicationRequest.\u200BdosageInstruction";
+const REQUESTER_CELL = "Who requested the medication | MedicationRequest.\u200Brequester";
 const LOAD_SAMPLE = "Load sample migration (US Core 3.1.1 → 6.1.0)";
 
 // The numbers and the texts are the
@@ -939,8 +940,10 @@ function pressIn(element: ForgeDoc, text: string): void {
   propFunctionOf(button, "onClick")();
 }
 
-// §3.1 of the UI pass: "<elementId> in <artifactName>".
-const CASE_T_HEADING = "MedicationRequest.dosageInstruction in case-t";
+// §3.1 of the UI pass: "<elementId> in <artifactName>". A claim that has a name is
+// named with it, "<name> in <artifactName>".
+const CASE_T_HEADING = "Dosage instructions in case-t";
+const ORDER_D_HEADING = "Who requested the medication in order-d";
 const MISSING_12 = hashJson(CASE_T.artifactMissing).slice(0, 12);
 const FIXED_12 = hashJson(CASE_T.artifactFixed).slice(0, 12);
 const LOADED_AT = "2026-12-12T03:00:00.000Z";
@@ -1922,12 +1925,12 @@ test("an answer to an earlier reading of the finding that arrives last is droppe
     expect(firstReading.isAnswered()).toBe(true);
   });
   press(page, "Show the other finding");
-  await shows(page, "MedicationRequest.requester in order-d");
+  await shows(page, ORDER_D_HEADING);
 
   firstReading.release();
   await callsOfThisTurnAreSent();
 
-  expect(textsOf(page.doc(), "Heading")).toContain("MedicationRequest.requester in order-d");
+  expect(textsOf(page.doc(), "Heading")).toContain(ORDER_D_HEADING);
   expect(textsOf(page.doc(), "Heading")).not.toContain(CASE_T_HEADING);
   expect(textsOf(page.doc(), "Lozenge")).toEqual(["Confirmed conflict"]);
 });
@@ -3924,11 +3927,18 @@ test("a finding begins with the panel of its decision: the verdict, the claim as
   const panel = panelOf(page);
   expect(panel.props.xcss).toEqual({ ...BORDER, padding: "space.200", maxWidth: "760px" });
   expect(typesIn(page.doc(), ["Box", "Heading"]).slice(0, 2)).toEqual(["Box", "Heading"]);
-  // The explanation, and the next step with its bold part.
-  expect(typesIn(panel, ["Lozenge", "Heading", "Text", "Button"])).toEqual(["Lozenge", "Heading", "Text", "Text", "Text", "Button", "Button", "Button"]);
+  // The path of the claim, the explanation, and the next step with its bold part.
+  expect(typesIn(panel, ["Lozenge", "Heading", "Text", "Button"])).toEqual(["Lozenge", "Heading", "Text", "Text", "Text", "Text", "Button", "Button", "Button"]);
   expect(textsOf(panel, "Lozenge")).toEqual(["Revalidation required"]);
-  expect(elementsOf(panel, "Heading").map((heading) => [heading.props.size, ownText(heading)])).toEqual([["medium", "MedicationRequest.dosageInstruction in case-t"]]);
-  expect(textsOf(panel, "Text").at(0)).toBe(
+  // The heading names the claim, and the path stands below it, small and subtle. It is
+  // the path as it is stored: the zero-width spaces are for the cell of the table alone (§2.4).
+  expect(elementsOf(panel, "Heading").map((heading) => [heading.props.size, ownText(heading)])).toEqual([["medium", "Dosage instructions in case-t"]]);
+  expect(elementsOf(panel, "Text").map((text) => ({ text: ownText(text), size: text.props.size, color: text.props.color })).at(0)).toEqual({
+    text: "MedicationRequest.dosageInstruction",
+    size: "small",
+    color: "color.text.subtle",
+  });
+  expect(textsOf(panel, "Text").at(1)).toBe(
     "The recorded evidence does not prove the target rule for this artifact revision. The specification may have tightened. " +
       "Based on simulated evidence included with the demo data.",
   );
@@ -4103,15 +4113,16 @@ test("a user who can neither edit nor create issues has the panel without a butt
 test("the rule of a US Core claim says what its cardinality means, before its condition", async () => {
   const page = openApp(ADMIN);
   await inspects(page, "order-d");
-  await shows(page, "MedicationRequest.requester in order-d");
+  await shows(page, ORDER_D_HEADING);
 
   const texts = textsOf(page.doc());
   expect(texts).toContain("US Core 3.1.1: 1..1 (required, exactly one)");
   expect(texts).toContain("US Core 6.1.0: 0..1 (optional, at most one); required when intent is one of: order, original-order, reflex-order, filler-order, instance-order (us-core-21)");
 });
 
-// §4.3: the modal of a revalidation says what its field takes, below the field.
-test("the modal of a revalidation says below its field that the whole artifact is pasted", async () => {
+// §4.3: the modal of a revalidation says what its field takes, below the field. And
+// where the fixed artifact of the sample is, in the original words.
+test("the modal of a revalidation says below its field that the whole artifact is pasted, and where the one of the sample is", async () => {
   const page = openApp(ADMIN);
   await inspects(page, "case-t");
   await showsVerdict(page, "Revalidation required");
@@ -4119,7 +4130,7 @@ test("the modal of a revalidation says below its field that the whole artifact i
   press(page, REVALIDATE_OPENER);
   await shows(page, REVALIDATE_LABEL);
 
-  expect(textsOf(modalOf(page), "HelperMessage")).toEqual(["Paste the whole artifact as one FHIR resource in JSON."]);
+  expect(textsOf(modalOf(page), "HelperMessage")).toEqual(["Paste the whole artifact as one FHIR resource in JSON. To try the sample, paste case-t.fixed.json from the README."]);
   expect(typesIn(modalOf(page), ["SectionMessage", "Label", "TextArea", "HelperMessage"])).toEqual(["SectionMessage", "Label", "TextArea", "HelperMessage"]);
 });
 
@@ -4386,4 +4397,96 @@ test.each([
     expect(page.rovoChats).toHaveLength(2);
   });
   expect(opened).toHaveBeenCalledTimes(2);
+});
+
+
+
+// The content of Onboarding has the width of the panel of a decision, so that its lines stay short
+// on a wide page.
+test("Onboarding keeps its content in a box that is at most 760px wide", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, ONBOARDING_HEADING);
+
+  const doc = page.doc();
+  const boxes = elementsOf(doc, "Box");
+  expect(boxes.map((box) => box.props.xcss)).toEqual([{ maxWidth: "760px" }]);
+  const box = boxes.at(0) ?? doc;
+  expect(textsOf(box, "Heading")).toEqual(ONBOARDING_HEADINGS);
+  expect(elementsOf(box, "List")).toHaveLength(1);
+  expect(elementsOf(box, "SectionMessage")).toHaveLength(1);
+  // The two buttons of the app are above the screen, outside its box.
+  expect(textsOf(box, "Button")).toEqual([LOAD_SAMPLE, "Import assessment bundle"]);
+});
+
+// A finding is of an assessment, so the button of the assessments says where the user is.
+test("the button Assessments is the selected one on the screen of a finding, as on the page of its assessment", async () => {
+  const page = openApp(ADMIN);
+  const selected = (): unknown[] => ["Assessments", "Settings"].map((name) => buttonOf(page, name).props.isSelected);
+  await loadsTheSample(page);
+  expect(selected()).toEqual([true, false]);
+
+  pressInspect(page, "case-t");
+  await shows(page, CASE_T_HEADING);
+  expect(selected()).toEqual([true, false]);
+
+  press(page, "Settings");
+  await shows(page, "Supported claims");
+  expect(selected()).toEqual([false, true]);
+});
+
+// The cell of the claim in the row of an artifact, which is the second cell of that row.
+function claimCellOf(page: Page, artifactName: string): ForgeDoc {
+  for (const row of elementsOf(page.doc(), "Row")) {
+    const cells = elementsOf(row, "Cell");
+    const [artifact, claim] = [cells.at(0), cells.at(1)];
+    if (artifact !== undefined && claim !== undefined && everyText(artifact) === artifactName) {
+      return claim;
+    }
+  }
+  throw new Error(`there is no row of ${artifactName}`);
+}
+
+function textLinesOf(element: ForgeDoc): unknown[] {
+  return elementsOf(element, "Text").map((text) => ({ text: ownText(text), size: text.props.size, color: text.props.color }));
+}
+
+// The name is for the reader, and the path stays for the one who looks the rule up. §2.4: the
+// path of the cell still breaks after its dots.
+test("the cell of a claim that has a name shows the name, and below it the path, small and subtle, with its zero-width spaces", async () => {
+  const page = openApp(ADMIN);
+  await loadsTheSample(page);
+
+  expect(textLinesOf(claimCellOf(page, "case-t"))).toEqual([
+    { text: "Dosage instructions", size: undefined, color: undefined },
+    { text: "MedicationRequest.\u200BdosageInstruction", size: "small", color: "color.text.subtle" },
+  ]);
+  expect(textLinesOf(claimCellOf(page, "order-d"))).toEqual([
+    { text: "Who requested the medication", size: undefined, color: undefined },
+    { text: "MedicationRequest.\u200Brequester", size: "small", color: "color.text.subtle" },
+  ]);
+  // The cell has no text beside these two lines.
+  expect(ownText(claimCellOf(page, "case-t"))).toBeUndefined();
+});
+
+// MedicationRequest.intent has no name. This holds what the cell showed before the names.
+test("the cell of a claim that has no name shows its path alone", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  await importFromThePage(page, unsupportedClaimBundle());
+  await opens(page, "Synthetic unsupported claim");
+
+  const cell = claimCellOf(page, "x");
+  expect(ownText(cell)).toBe("MedicationRequest.\u200Bintent");
+  expect(elementsOf(cell, "Text")).toEqual([]);
+});
+
+// This holds the heading of before the names, "<elementId> in <artifactName>".
+test("the panel of a finding whose claim has no name has the path in its heading, and no line of the path below it", async () => {
+  const page = openApp(ADMIN);
+  await inspectsTheUnsupportedClaim(page);
+
+  const panel = panelOf(page);
+  expect(elementsOf(panel, "Heading").map((heading) => [heading.props.size, ownText(heading)])).toEqual([["medium", "MedicationRequest.intent in x"]]);
+  expect(elementsOf(panel, "Text").filter((text) => text.props.size === "small")).toEqual([]);
+  expect(textsOf(panel, "Text")).not.toContain("MedicationRequest.intent");
 });

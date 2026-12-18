@@ -34,6 +34,8 @@ import type { FindingView, Recovery } from "../../resolvers/views";
 import {
   BASIS_SHORT,
   VERDICT_APPEARANCE,
+  claimHeading,
+  claimName,
   evidenceSourceLabel,
   formatTime,
   nextStepText,
@@ -178,7 +180,15 @@ function Decision({ view, guard }: PageProps) {
         <Inline>
           <Lozenge appearance={VERDICT_APPEARANCE[row.verdict]}>{VERDICT_LABELS[row.verdict]}</Lozenge>
         </Inline>
-        <Heading size="medium">{`${row.elementId} in ${row.artifactName}`}</Heading>
+        {/* A claim that has a name is named with it, and keeps its path below the heading. */}
+        <Stack space="space.050">
+          <Heading size="medium">{claimHeading(row.elementId, row.artifactName)}</Heading>
+          {claimName(row.elementId) !== undefined && (
+            <Text size="small" color="color.text.subtle">
+              {row.elementId}
+            </Text>
+          )}
+        </Stack>
         <Text>{live.explanation}</Text>
         {row.stale && (
           <SectionMessage appearance="information">
@@ -330,7 +340,7 @@ function RevalidationModal({ view, guard }: PageProps) {
                   }
                 }}
               />
-              <HelperMessage>Paste the whole artifact as one FHIR resource in JSON.</HelperMessage>
+              <HelperMessage>Paste the whole artifact as one FHIR resource in JSON. To try the sample, paste case-t.fixed.json from the README.</HelperMessage>
               {modal.failure !== undefined && (
                 <SectionMessage appearance="error">
                   <Text>{modal.failure}</Text>

@@ -12,6 +12,8 @@ import {
   breakableClaim,
   cardinalityGloss,
   chosenValue,
+  claimHeading,
+  claimName,
   describeChange,
   displayOrder,
   evidenceSourceLabel,
@@ -531,6 +533,32 @@ test("the claim of a cell can break after every dot, and reads as before", () =>
   expect(breakableClaim("MedicationRequest.dispenseRequest.quantity")).toBe("MedicationRequest.\u200BdispenseRequest.\u200Bquantity");
   expect(breakableClaim("MedicationRequest")).toBe("MedicationRequest");
   expect(breakableClaim("MedicationRequest.dosageInstruction").replaceAll("\u200B", "")).toBe("MedicationRequest.dosageInstruction");
+});
+
+// The two claims of the sample have a name that a reader
+// understands, word for word. Any other path has none, and is shown as it is.
+test("claimName names the requester and the dosage instructions, and no other path", () => {
+  expect(claimName("MedicationRequest.requester")).toBe("Who requested the medication");
+  expect(claimName("MedicationRequest.dosageInstruction")).toBe("Dosage instructions");
+  expect(["MedicationRequest.intent", "MedicationRequest.requester.reference", "medicationrequest.requester", "MedicationRequest", ""].map((path) => claimName(path))).toEqual([
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  ]);
+});
+
+// The path of a claim is a text of a bundle. Every object has members by these names, and a name
+// that was read from an object would be one of them.
+test("claimName has no name for a path that is the name of a member of every object", () => {
+  expect(["constructor", "toString", "hasOwnProperty", "__proto__"].map((path) => claimName(path))).toEqual([undefined, undefined, undefined, undefined]);
+});
+
+test("claimHeading names a claim in its artifact by its name, or by its path where it has no name", () => {
+  expect(claimHeading("MedicationRequest.dosageInstruction", "case-t")).toBe("Dosage instructions in case-t");
+  expect(claimHeading("MedicationRequest.requester", "order-d")).toBe("Who requested the medication in order-d");
+  expect(claimHeading("MedicationRequest.intent", "x")).toBe("MedicationRequest.intent in x");
 });
 
 // The question that the button of the assessment page

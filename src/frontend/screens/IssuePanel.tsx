@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { VERDICT_LABELS } from "../../engine/explain";
 import type { IssueFinding } from "../../resolvers/views";
 import { load, type Loaded } from "../api";
-import { JIRA_STATUS_UNAVAILABLE, VERDICT_APPEARANCE, resolvedByCheckText } from "../labels";
+import { JIRA_STATUS_UNAVAILABLE, VERDICT_APPEARANCE, claimHeading, claimName, resolvedByCheckText } from "../labels";
 
 type LinkedFinding = Exclude<IssueFinding, "NOT_LINKED">;
 
@@ -67,7 +67,15 @@ export function IssuePanel() {
       <Inline>
         <Lozenge appearance={VERDICT_APPEARANCE[finding.data.verdict]}>{VERDICT_LABELS[finding.data.verdict]}</Lozenge>
       </Inline>
-      <Text>{`${finding.data.elementId} in ${finding.data.artifactName}`}</Text>
+      {/* As the panel of the decision names the claim, with its path below the name. */}
+      <Stack space="space.050">
+        <Text>{claimHeading(finding.data.elementId, finding.data.artifactName)}</Text>
+        {claimName(finding.data.elementId) !== undefined && (
+          <Text size="small" color="color.text.subtle">
+            {finding.data.elementId}
+          </Text>
+        )}
+      </Stack>
       <Text>{`Assessment: ${finding.data.assessmentName}`}</Text>
       <Outcome finding={finding.data} />
     </Stack>

@@ -6,7 +6,7 @@ import { GROUP_LABELS, verdictGroup, type VerdictGroup } from "../../engine/grou
 import type { ChangeClass } from "../../engine/types";
 import type { AssessmentPage, FindingRow } from "../../resolvers/views";
 import { load, type Loaded } from "../api";
-import { BASIS_SHORT, CHANGE_CLASS_LABELS, JIRA_STATUS_UNAVAILABLE, SPEC_LOZENGES, VERDICT_APPEARANCE, breakableClaim, chosenValue, describeChange, displayOrder, specHeading, workItemText } from "../labels";
+import { BASIS_SHORT, CHANGE_CLASS_LABELS, JIRA_STATUS_UNAVAILABLE, SPEC_LOZENGES, VERDICT_APPEARANCE, breakableClaim, chosenValue, claimName, describeChange, displayOrder, specHeading, workItemText } from "../labels";
 
 const SUMMARY_GROUPS: readonly VerdictGroup[] = ["STILL_VALID", "NEEDS_ACTION", "NEEDS_CONTEXT", "EXCLUDED"];
 
@@ -135,13 +135,30 @@ function DoneNotVerified({ count }: { count: AssessmentPage["jiraDoneNotVerified
   );
 }
 
+// UI pass, §2.4: the path breaks after a dot in this cell alone, so that a long claim does not
+// widen the table. A claim that has a name shows it, with the path below it.
+function claimCell(elementId: string) {
+  const name = claimName(elementId);
+  const path = breakableClaim(elementId);
+  if (name === undefined) {
+    return path;
+  }
+  return (
+    <Stack>
+      <Text>{name}</Text>
+      <Text size="small" color="color.text.subtle">
+        {path}
+      </Text>
+    </Stack>
+  );
+}
+
 function rowOf(finding: FindingRow, onInspect: (findingId: string) => void) {
   return {
     key: finding.id,
     cells: [
       { key: "artifact", content: finding.artifactName },
-      // UI pass, §2.4: for this cell alone, so that a long claim breaks after a dot.
-      { key: "claim", content: breakableClaim(finding.elementId) },
+      { key: "claim", content: claimCell(finding.elementId) },
       { key: "verdict", content: <Lozenge appearance={VERDICT_APPEARANCE[finding.verdict]}>{VERDICT_LABELS[finding.verdict]}</Lozenge> },
       { key: "basis", content: finding.basis === null ? "" : BASIS_SHORT[finding.basis] },
       { key: "reason", content: finding.explanation },
