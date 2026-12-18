@@ -6,17 +6,25 @@ import { checkRun } from "../helpers/app-records";
 import { fakeGraph, type FakeGraph } from "../helpers/fake-graph";
 import { documentId, findingsForGraph } from "../helpers/graph-findings";
 
-type Site = { deps: SyncDeps; graph: FakeGraph; holds(findings: FindingForGraph[]): void };
+type Site = { deps: SyncDeps; graph: FakeGraph; holds(findings: FindingForGraph[]): void; at(time: string): void };
 
-// A site whose projects hold these findings, with Teamwork Graph empty.
+const MIDNIGHT = "2026-12-18T00:00:00.000Z";
+const FIVE_PAST = "2026-12-18T00:05:00.000Z";
+
+// A site whose projects hold these findings, with Teamwork Graph empty. The clock stands at
+// MIDNIGHT, which is later than every stored time of the findings, until a test sets it.
 function siteWith(findings: FindingForGraph[], unreadableProjects = 0): Site {
   const graph = fakeGraph();
   let held = findings;
+  let time = MIDNIGHT;
   return {
     graph,
-    deps: { graph: graph.port, findings: () => Promise.resolve({ findings: held, unreadableProjects }) },
+    deps: { graph: graph.port, findings: () => Promise.resolve({ findings: held, unreadableProjects }), now: () => time },
     holds(next) {
       held = next;
+    },
+    at(next) {
+      time = next;
     },
   };
 }
@@ -29,7 +37,7 @@ test("every finding is sent as the document of the mapper", async () => {
 
   expect(counts).toEqual({ accepted: 3, rejected: 0, unreadableProjects: 0 });
   expect(graph.documentIdsOf("connection-1")).toEqual([documentId(0), documentId(1), documentId(2)]);
-  expect(graph.documentOf("connection-1", documentId(1))).toEqual(findingToGraphObject(findings[1] ?? findingsForGraph(1)[0]));
+  expect(graph.documentOf("connection-1", documentId(1))).toEqual(findingToGraphObject(findings[1] ?? findingsForGraph(1)[0], MIDNIGHT));
 });
 
 // Spec, "Sinkron penuh": at most 100 objects in one call of setObjects.
@@ -117,11 +125,51 @@ test("a sync of one connection leaves the documents of another", async () => {
   expect(site.graph.documentIdsOf("connection-10")).toEqual([documentId(0), documentId(1)]);
 });
 
+// Review of f1fc994, M1: a verdict changes without a new stored time when a check run is read
+// before its evidence, or with another version of the evaluator. The fake of Teamwork Graph keeps
+// the document with the greater sequence number, as Teamwork Graph is documented to.
+test("a verdict that changed without a new stored time replaces the document at the next sync", async () => {
+  const site = siteWith(findingsForGraph(1));
+  await syncFindings(site.deps, "connection-1");
+  expect(site.graph.documentOf("connection-1", documentId(0))).toMatchObject({ displayName: "ContextGuard: Who requested the medication — Confirmed conflict", updateSequenceNumber: 1797552000000 });
+  site.holds(findingsForGraph(1).map((given) => ({ ...given, verdict: "UNKNOWN" })));
+
+  site.at(FIVE_PAST);
+  await syncFindings(site.deps, "connection-1");
+
+  expect(site.graph.documentOf("connection-1", documentId(0))).toMatchObject({
+    displayName: "ContextGuard: Who requested the medication — Insufficient context",
+    lastUpdatedAt: "2026-12-10T01:00:00.000Z",
+    updateSequenceNumber: 1797552300000,
+  });
+});
+
+// The start of a sync is read before the findings are, so every document of one sync has one
+// number.
+test("the start of the sync is taken once, before the findings are read", async () => {
+  const site = siteWith(findingsForGraph(120));
+  const read = site.deps.findings;
+
+  await syncFindings(
+    {
+      ...site.deps,
+      findings: () => {
+        site.at(FIVE_PAST);
+        return read();
+      },
+    },
+    "connection-1",
+  );
+
+  expect(new Set(site.graph.requests.setObjects.flatMap((request) => request.objects.map((object) => object.updateSequenceNumber)))).toEqual(new Set([1797552000000]));
+});
+
 test("a finding that changed is sent again under the same id, with its new content", async () => {
   const site = siteWith(findingsForGraph(1));
   await syncFindings(site.deps, "connection-1");
   site.holds(findingsForGraph(1).map((given) => ({ ...given, verdict: "VERIFIED", checkRuns: [checkRun("2026-12-12T00:00:00.000Z")] })));
 
+  site.at(FIVE_PAST);
   await syncFindings(site.deps, "connection-1");
 
   expect(site.graph.documentOf("connection-1", documentId(0))).toMatchObject({

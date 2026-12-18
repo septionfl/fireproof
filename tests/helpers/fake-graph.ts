@@ -2,6 +2,7 @@ import type { GraphPort } from "../../src/connector/ports";
 
 type Operation = keyof GraphPort;
 type Requests = { [Name in Operation]: Parameters<GraphPort[Name]>[0][] };
+type SentObject = Parameters<GraphPort["setObjects"]>[0]["objects"][number];
 
 export type FakeGraph = {
   port: GraphPort;
@@ -9,7 +10,7 @@ export type FakeGraph = {
   requests: Requests;
   // The ids of the documents that a connection holds now, in order.
   documentIdsOf(connectionId: string): string[];
-  // The document of a connection with this id, as it was sent last.
+  // The document of a connection with this id that Teamwork Graph holds.
   documentOf(connectionId: string, id: string): unknown;
   // From now on setObjects rejects a document with one of these ids.
   rejectDocuments(ids: readonly string[]): void;
@@ -24,16 +25,21 @@ const MAX_PER_REQUEST = 100;
 // it sends it and throws when the request is not valid (out/utils/validators.js), and answers a
 // refusal of the platform with an error text and never with a throw (out/utils/error-handling.js).
 // Every operation yields one tick first, so two syncs at the same time interleave.
+//
+// An object with a greater updateSequenceNumber replaces the one that is held, as
+// the reference of the Document object says. One with the same number or a smaller one is
+// accepted and changes nothing; that reading is the original, and what Teamwork Graph does
+// with such an object is not proven on a tenant.
 export function fakeGraph(): FakeGraph {
-  const documents = new Map<string, Map<string, unknown>>();
+  const documents = new Map<string, Map<string, SentObject>>();
   const requests: Requests = { setObjects: [], scheduleOrUpdateTask: [], updateTaskStatus: [] };
   const rejected = new Set<string>();
   const failing = new Set<Operation>();
   const tick = (): Promise<void> => Promise.resolve();
   // What the SDK gives as originalError for an answer of the platform: an error with the HTTP status.
   const forbidden = (): unknown => Object.assign(new Error("Forbidden - synthetic refusal"), { status: 403 });
-  const documentsOf = (connectionId: string): Map<string, unknown> => {
-    const held = documents.get(connectionId) ?? new Map<string, unknown>();
+  const documentsOf = (connectionId: string): Map<string, SentObject> => {
+    const held = documents.get(connectionId) ?? new Map<string, SentObject>();
     documents.set(connectionId, held);
     return held;
   };
@@ -64,7 +70,10 @@ export function fakeGraph(): FakeGraph {
           return { success: false, error: "Failed to set objects: Forbidden - synthetic refusal", originalError: forbidden() };
         }
         const accepted = request.objects.filter((object) => !rejected.has(object.id));
-        accepted.forEach((object) => documentsOf(request.connectionId).set(object.id, structuredClone(object)));
+        const held = documentsOf(request.connectionId);
+        accepted
+          .filter((object) => object.updateSequenceNumber > (held.get(object.id)?.updateSequenceNumber ?? Number.NEGATIVE_INFINITY))
+          .forEach((object) => held.set(object.id, structuredClone(object)));
         return {
           success: true,
           results: {

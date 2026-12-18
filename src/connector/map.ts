@@ -75,15 +75,15 @@ function earliestOf(first: string, others: readonly string[]): string {
   return others.reduce((earliest, time) => (time < earliest ? time : earliest), first);
 }
 
-// One finding as one document of Teamwork Graph. The result depends on what is given and on
-// nothing else, so two syncs of the same data send the same documents.
-export function findingToGraphObject({ projectId, siteUrl, assessmentCreatedAt, finding, verdict, checkRuns }: FindingForGraph): GraphDocument {
+// One finding as one document of Teamwork Graph, as the sync that began at syncStartedAt
+// sends it. The result depends on what is given and on nothing else, so two syncs of the same
+// data send documents that differ in their sequence number only.
+export function findingToGraphObject({ projectId, siteUrl, assessmentCreatedAt, finding, verdict, checkRuns }: FindingForGraph, syncStartedAt: string): GraphDocument {
   const { remediation } = finding;
   const workItemKey = remediation?.state === "CREATED" && WORK_ITEM_KEY.test(remediation.issueKey) ? remediation.issueKey : undefined;
   const lastCheck = latestOf(checkRuns.map((run) => run.at));
-  // Every stored change of what the document shows has its time: a recorded verdict, a
-  // check and a step of a work item. The latest of them is the sequence number, in milliseconds,
-  // so the number rises with each of them and does not depend on when a sync runs.
+  // A recorded verdict, a check and a step of a work item each have a stored time, and
+  // the latest of them is the time of the last change.
   const facts = [
     ...finding.history.map((entry) => entry.at),
     ...checkRuns.map((run) => run.at),
@@ -94,7 +94,13 @@ export function findingToGraphObject({ projectId, siteUrl, assessmentCreatedAt, 
   return {
     schemaVersion: "1.0",
     id: graphObjectId(projectId, finding.id),
-    updateSequenceNumber: Date.parse(lastUpdatedAt),
+    // What the document shows also changes without a new
+    // stored time: a check run that is read before its evidence, another version of the
+    // evaluator, the host of the site, a try of a work item that is deleted. Teamwork Graph
+    // takes the greater number for the newer document, so the number is the start of the sync in
+    // milliseconds. A stored time that is ahead of that clock is the number, so that a document
+    // never has a number below its own last change.
+    updateSequenceNumber: Math.max(Date.parse(syncStartedAt), Date.parse(lastUpdatedAt)),
     // The name of an artifact is not sent, so the key of the work item, which the
     // text has too, tells apart the findings of one claim with one verdict.
     displayName: `ContextGuard: ${claim.title} — ${VERDICT_LABELS[verdict]}${workItemKey === undefined ? "" : ` (${workItemKey})`}`,

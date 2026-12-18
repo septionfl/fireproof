@@ -34,16 +34,24 @@ function textOf(object: ReturnType<typeof findingToGraphObject>): string[] {
   return object["atlassian:document"].content.text.split("\n");
 }
 
+// The start of the sync of the examples: later than every stored time of theirs.
+const SYNC_STARTED = "2026-12-18T00:00:00.000Z";
+
+function documentOf(given: FindingForGraph, syncStartedAt = SYNC_STARTED): ReturnType<typeof findingToGraphObject> {
+  return findingToGraphObject(given, syncStartedAt);
+}
+
 test("a finding with a work item and a check is one document, with the values of the spec", () => {
-  const object = findingToGraphObject(
+  const object = documentOf(
     input({ finding: finding("f_1", { remediation: created("CG-7") }), checkRuns: [checkRun("2026-12-12T04:05:06.007Z")] }),
   );
 
   expect(object).toEqual({
     schemaVersion: "1.0",
     id: "10000-f_1",
-    // 2026-12-12T04:05:06.007Z in milliseconds: the time of the check, which is the latest fact.
-    updateSequenceNumber: 1797048306007,
+    // 2026-12-18T00:00:00.000Z in milliseconds, the start of the sync, which is
+    // later than the check.
+    updateSequenceNumber: 1797552000000,
     // Review of bb92b43: the key of the work item ends the title.
     displayName: "ContextGuard: Who requested the medication — Confirmed conflict (CG-7)",
     url: "https://example.atlassian.net/browse/CG-7",
@@ -68,12 +76,12 @@ test("a finding with a work item and a check is one document, with the values of
 });
 
 test("a finding without a work item and without a check has neither line, and its link is the site", () => {
-  const object = findingToGraphObject(input());
+  const object = documentOf(input());
 
   expect(textOf(object)).toEqual(["Status: Needs action", "Verdict: Confirmed conflict", "Claim: Who requested the medication (MedicationRequest.requester)", SENTENCE]);
   expect(object.url).toBe(SITE);
-  // 2026-12-10T01:00:00.000Z, the time of the import.
-  expect(object.updateSequenceNumber).toBe(1796864400000);
+  // The last change is the import, and stays so; the number is the start of the sync.
+  expect(object.updateSequenceNumber).toBe(1797552000000);
   expect(object.lastUpdatedAt).toBe("2026-12-10T01:00:00.000Z");
 });
 
@@ -86,20 +94,20 @@ test.each([
   { verdict: "UNKNOWN", label: "Insufficient context", status: "Needs context" },
   { verdict: "NOT_APPLICABLE", label: "Out of scope", status: "Excluded by approved scope" },
 ] satisfies { verdict: Verdict; label: string; status: string }[])("the verdict $verdict is named $label, in the title and in the text", ({ verdict, label, status }) => {
-  const object = findingToGraphObject(input({ verdict }));
+  const object = documentOf(input({ verdict }));
 
   expect(object.displayName).toBe(`ContextGuard: Who requested the medication — ${label}`);
   expect(textOf(object).slice(0, 2)).toEqual([`Status: ${status}`, `Verdict: ${label}`]);
 });
 
 test("the verdict that is given is the one that is named, and not the one that the finding recorded", () => {
-  const object = findingToGraphObject(input({ verdict: "VERIFIED" }));
+  const object = documentOf(input({ verdict: "VERIFIED" }));
 
   expect(object.displayName).toBe("ContextGuard: Who requested the medication — Selected check passed");
 });
 
 test("the second claim of the registry has its name and its path", () => {
-  const object = findingToGraphObject(input({ finding: finding("f_1", { elementId: "MedicationRequest.dosageInstruction" }) }));
+  const object = documentOf(input({ finding: finding("f_1", { elementId: "MedicationRequest.dosageInstruction" }) }));
 
   expect(object.displayName).toBe("ContextGuard: Dosage instructions — Confirmed conflict");
   expect(textOf(object)).toContain("Claim: Dosage instructions (MedicationRequest.dosageInstruction)");
@@ -112,7 +120,7 @@ test("every claim of the registry has a name", () => {
 
 // The id of an element of a custom bundle is text of its author.
 test("a claim that the registry does not have is named without its path", () => {
-  const object = findingToGraphObject(input({ finding: finding("f_1", { elementId: "MedicationRequest.note" }) }));
+  const object = documentOf(input({ finding: finding("f_1", { elementId: "MedicationRequest.note" }) }));
 
   expect(object.displayName).toBe("ContextGuard: Custom claim — Confirmed conflict");
   expect(textOf(object)).toContain("Claim: Custom claim");
@@ -126,17 +134,17 @@ test.each([
     remediation: { state: "UNCERTAIN", correlationKey: "000000000000", since: "2026-12-11T02:00:00.000Z", retryNotBefore: "2026-12-11T02:10:00.000Z", forArtifactHash: "artifact-1" },
   },
 ] satisfies { state: string; remediation: Remediation }[])("$state names no work item, and its time counts", ({ remediation }) => {
-  const object = findingToGraphObject(input({ finding: finding("f_1", { remediation }) }));
+  const object = documentOf(input({ finding: finding("f_1", { remediation }) }));
 
   expect(textOf(object).filter((line) => line.startsWith("Work item"))).toEqual([]);
   expect(object.displayName).toBe("ContextGuard: Who requested the medication — Confirmed conflict");
   expect(object.url).toBe(SITE);
-  // 2026-12-11T02:00:00.000Z. The time before which a retry is not offered is no fact of the past.
-  expect(object.updateSequenceNumber).toBe(1796954400000);
+  // The time before which a retry is not offered is no fact of the past.
+  expect(object.lastUpdatedAt).toBe("2026-12-11T02:00:00.000Z");
 });
 
 test.each(["cg-7", "CG-07", "CG-7/../../x", "CG-7 and more", "-7", "C-7"])("a stored key of a work item that has not the form of a key (%s) is not sent", (issueKey) => {
-  const object = findingToGraphObject(input({ finding: finding("f_1", { remediation: created(issueKey) }) }));
+  const object = documentOf(input({ finding: finding("f_1", { remediation: created(issueKey) }) }));
 
   expect(textOf(object).filter((line) => line.startsWith("Work item"))).toEqual([]);
   expect(object.displayName).toBe("ContextGuard: Who requested the medication — Confirmed conflict");
@@ -147,27 +155,47 @@ test.each(["cg-7", "CG-07", "CG-7/../../x", "CG-7 and more", "-7", "C-7"])("a st
 // claim with one verdict had one title. The key of the work item, which the text already has,
 // tells them apart.
 test("two findings of one claim with one verdict and a work item each have two titles", () => {
-  const titles = ["CG-7", "CG-8"].map((issueKey) => findingToGraphObject(input({ finding: finding("f_1", { remediation: created(issueKey) }) })).displayName);
+  const titles = ["CG-7", "CG-8"].map((issueKey) => documentOf(input({ finding: finding("f_1", { remediation: created(issueKey) }) })).displayName);
 
   expect(titles).toEqual(["ContextGuard: Who requested the medication — Confirmed conflict (CG-7)", "ContextGuard: Who requested the medication — Confirmed conflict (CG-8)"]);
 });
 
 test("the last check is the latest run, in whatever order the runs are given", () => {
-  const object = findingToGraphObject(input({ checkRuns: [checkRun("2026-12-13T00:00:00.000Z"), checkRun("2026-12-12T00:00:00.000Z")] }));
+  const object = documentOf(input({ checkRuns: [checkRun("2026-12-13T00:00:00.000Z"), checkRun("2026-12-12T00:00:00.000Z")] }));
 
   expect(textOf(object)).toContain("Last check: 2026-12-13T00:00:00.000Z");
 });
 
 test("the same finding in two projects is two documents", () => {
-  expect(findingToGraphObject(input({ projectId: "10001" })).id).toBe("10001-f_1");
-  expect(findingToGraphObject(input({ projectId: "10000" })).id).toBe("10000-f_1");
+  expect(documentOf(input({ projectId: "10001" })).id).toBe("10001-f_1");
+  expect(documentOf(input({ projectId: "10000" })).id).toBe("10000-f_1");
 });
 
 test("a finding without history is as old as its assessment", () => {
-  const object = findingToGraphObject(input({ finding: finding("f_1", { history: [] }) }));
+  const object = documentOf(input({ finding: finding("f_1", { history: [] }) }));
 
   expect(object.createdAt).toBe("2026-12-10T01:00:00.000Z");
-  expect(object.updateSequenceNumber).toBe(1796864400000);
+  expect(object.lastUpdatedAt).toBe("2026-12-10T01:00:00.000Z");
+});
+
+// What a document shows can change without a new stored
+// time, so the number by which Teamwork Graph knows the newer document is the start of the sync.
+test("the sequence number is the start of the sync, and the time of the last change stays the last stored time", () => {
+  const given = input({ checkRuns: [checkRun("2026-12-12T04:05:06.007Z")] });
+
+  const first = documentOf(given, "2026-12-18T00:00:00.000Z");
+  const second = documentOf({ ...given, verdict: "UNKNOWN" }, "2026-12-18T00:05:00.000Z");
+
+  expect([first.updateSequenceNumber, second.updateSequenceNumber]).toEqual([1797552000000, 1797552300000]);
+  expect([first.lastUpdatedAt, second.lastUpdatedAt]).toEqual(["2026-12-12T04:05:06.007Z", "2026-12-12T04:05:06.007Z"]);
+  expect(second.displayName).toBe("ContextGuard: Who requested the medication — Insufficient context");
+});
+
+// 2026-12-12T04:05:06.007Z in milliseconds: the time of the check.
+test("a stored time that is ahead of the start of the sync is the sequence number", () => {
+  const object = documentOf(input({ checkRuns: [checkRun("2026-12-12T04:05:06.007Z")] }), "2026-12-12T04:00:00.000Z");
+
+  expect(object.updateSequenceNumber).toBe(1797048306007);
 });
 
 // The properties. A value that must not leave the app has "leak-" in it, and no label, no name of
@@ -246,7 +274,7 @@ const LINES_OF_THE_SPEC = [
 test("a document has the fields of the allowlist and no other, whatever the finding holds", () => {
   fc.assert(
     fc.property(anyInput, (given) => {
-      const object = findingToGraphObject(given);
+      const object = documentOf(given);
       expect(Object.keys(object).sort()).toEqual(
         ["atlassian:document", "createdAt", "displayName", "id", "lastUpdatedAt", "permissions", "schemaVersion", "updateSequenceNumber", "url"].sort(),
       );
@@ -270,39 +298,56 @@ test("a document has the fields of the allowlist and no other, whatever the find
 test("a document holds no text of the finding beside the allowlist", () => {
   fc.assert(
     fc.property(anyInput, (given) => {
-      expect(JSON.stringify(findingToGraphObject(given))).not.toContain("leak-");
+      expect(JSON.stringify(documentOf(given))).not.toContain("leak-");
     }),
     RUNS,
   );
 });
 
-test("the same finding gives the same document", () => {
+test("the same finding in the same sync gives the same document", () => {
   fc.assert(
     fc.property(anyInput, (given) => {
-      expect(findingToGraphObject(structuredClone(given))).toEqual(findingToGraphObject(given));
+      expect(documentOf(structuredClone(given))).toEqual(documentOf(given));
     }),
     RUNS,
   );
 });
 
-// What the document shows changes with a check, a work item or a recorded verdict, and each has
-// its time. A later one of them gives a greater number.
-test("the sequence number is the latest time of the finding, and a later check raises it", () => {
-  fc.assert(
-    fc.property(anyInput, fc.integer({ min: 1, max: 1_000_000 }), (given, later) => {
-      const before = findingToGraphObject(given);
-      const facts = [
-        given.assessmentCreatedAt,
-        ...given.finding.history.map((ofHistory) => ofHistory.at),
-        ...given.checkRuns.map((ofRun) => ofRun.at),
-        ...(given.finding.remediation === undefined ? [] : [timeOf(given.finding.remediation)]),
-      ].map((at) => Date.parse(at));
-      expect(before.updateSequenceNumber).toBe(Math.max(...facts));
-      expect(before.lastUpdatedAt).toBe(new Date(before.updateSequenceNumber).toISOString());
+// The stored times of what a document shows: the import, a recorded verdict, a check and a step
+// of a work item.
+function lastStoredTimeOf(given: FindingForGraph): number {
+  return Math.max(
+    ...[
+      given.assessmentCreatedAt,
+      ...given.finding.history.map((ofHistory) => ofHistory.at),
+      ...given.checkRuns.map((ofRun) => ofRun.at),
+      ...(given.finding.remediation === undefined ? [] : [timeOf(given.finding.remediation)]),
+    ].map((at) => Date.parse(at)),
+  );
+}
 
-      const nextCheck = { ...checkRun(new Date(before.updateSequenceNumber + later).toISOString()) };
-      const after = findingToGraphObject({ ...given, checkRuns: [...given.checkRuns, nextCheck] });
-      expect(after.updateSequenceNumber).toBe(before.updateSequenceNumber + later);
+
+test("the sequence number is the later of the start of the sync and the last stored time, and lastUpdatedAt is that time", () => {
+  fc.assert(
+    fc.property(anyInput, instant, (given, syncStartedAt) => {
+      const object = documentOf(given, syncStartedAt);
+      expect(object.updateSequenceNumber).toBe(Math.max(Date.parse(syncStartedAt), lastStoredTimeOf(given)));
+      expect(object.lastUpdatedAt).toBe(new Date(lastStoredTimeOf(given)).toISOString());
+    }),
+    RUNS,
+  );
+});
+
+// Review of f1fc994, M1: the document of a later sync must be the newer one, whatever the finding
+// has become by then: a verdict that changed without a new time, a time that is gone. That holds
+// while no stored time is ahead of the clock of the sync that sent the earlier document.
+test("a later sync gives a greater sequence number, whatever the finding has become", () => {
+  fc.assert(
+    fc.property(anyInput, anyInput, fc.integer({ min: 0, max: 1_000_000 }), fc.integer({ min: 1, max: 1_000_000 }), (earlier, later, behind, between) => {
+      const firstSync = lastStoredTimeOf(earlier) + behind;
+      const first = documentOf(earlier, new Date(firstSync).toISOString());
+      const second = documentOf(later, new Date(firstSync + between).toISOString());
+      expect(second.updateSequenceNumber).toBeGreaterThan(first.updateSequenceNumber);
     }),
     RUNS,
   );

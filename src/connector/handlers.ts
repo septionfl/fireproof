@@ -12,8 +12,6 @@ export type ConnectorDeps = SyncDeps & {
   graph: GraphPort;
   kv: PrefixKv;
   newTaskId: () => string;
-  // The time of now in the canonical form, as the app has it.
-  now: () => string;
   log: (line: ConnectorLogLine) => void;
 };
 

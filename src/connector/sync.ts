@@ -7,6 +7,8 @@ import type { FindingsOfTheSite } from "./read";
 export type SyncDeps = {
   graph: Pick<GraphPort, "setObjects">;
   findings: () => Promise<FindingsOfTheSite>;
+  // The time of now in the canonical form, as the app has it.
+  now: () => string;
 };
 
 export type SyncCounts = { accepted: number; rejected: number; unreadableProjects: number };
@@ -46,11 +48,13 @@ function chunksOf<Item>(items: readonly Item[], size: number): Item[][] {
 
 // One full sync of a connection, as an upsert. Teamwork Graph gets one document
 // for every finding of the site, and the sync deletes none: the document of a finding that is
-// gone stays until the admin disconnects. The documents depend only on what is stored, so two
-// syncs at the same time send the same ones.
-export async function syncFindings({ graph, findings }: SyncDeps, connectionId: string): Promise<SyncCounts> {
+// gone stays until the admin disconnects. The start of the sync is taken before the findings are
+// read: every document of the sync has it as its sequence number, and a sync that begins later
+// sends greater numbers, so its documents are the newer ones (review of f1fc994, M1).
+export async function syncFindings({ graph, findings, now }: SyncDeps, connectionId: string): Promise<SyncCounts> {
+  const startedAt = now();
   const { findings: ofTheSite, unreadableProjects } = await findings();
-  const documents = ofTheSite.map((ofAFinding) => findingToGraphObject(ofAFinding));
+  const documents = ofTheSite.map((ofAFinding) => findingToGraphObject(ofAFinding, startedAt));
 
   let accepted = 0;
   let rejected = 0;
