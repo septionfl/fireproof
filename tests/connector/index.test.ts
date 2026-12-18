@@ -117,9 +117,29 @@ test("Connect schedules the task and sends the findings of the site to Teamwork 
   expect(sent).toHaveLength(7);
   expect(new Set(sent.map((document) => document.url))).toEqual(new Set(["https://example.atlassian.net"]));
   expect(sent.map((document) => document.displayName)).toContain("ContextGuard: Dosage instructions — Revalidation required");
-  expect(runtime.storedKeys().filter((key) => key.startsWith("v1:twg:sent:connection-1:10000-f_"))).toHaveLength(7);
+  // The connector stores the connection and its TaskInfo, and no key for a document.
+  expect(runtime.storedKeys().filter((key) => key.startsWith("v1:twg:")).map((key) => key.split(":")[2])).toEqual(["connection", "task"]);
   // The one line of a sync, with numbers only.
-  expect(logged(info)).toEqual([{ handler: "onConnectionChange", accepted: 7, rejected: 0, deleted: 0, unreadableProjects: 0 }]);
+  expect(logged(info)).toEqual([{ handler: "onConnectionChange", accepted: 7, rejected: 0, unreadableProjects: 0 }]);
+});
+
+// After a reset the findings are gone, and the next run asks
+// Teamwork Graph for no deletion. Its only requests are the site and the status.
+test("a run after a reset of the project sends no document and asks for no deletion", async () => {
+  const runtime = forgeRuntime();
+  vi.spyOn(console, "info").mockImplementation(() => undefined);
+  await projectWithTheSample("10000");
+  await onConnectionChange({ action: "CREATED", connectionId: "connection-1" });
+  const taskId = z.object({ task: z.object({ taskId: z.string() }) }).parse(runtime.toGateway[0]?.body).task.taskId;
+  await (await openKvsRepository(kvsAsKvLike, "10000", seqGen())).reset();
+  const before = runtime.toGateway.length;
+
+  expect(await taskRunner({ connectionId: "connection-1", taskId, scanId: "scan-1", taskExecutionId: "execution-1" })).toEqual({ success: true });
+
+  expect(runtime.toGateway.slice(before).map((sent) => [sent.method, sent.path])).toEqual([
+    ["POST", "/graphql"],
+    ["POST", "/graph/connector/{contextAri}/scan/scan-1/taskExecution/execution-1/status"],
+  ]);
 });
 
 test("a run of the scheduled task syncs and reports its status under the ids of the run", async () => {

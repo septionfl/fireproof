@@ -98,11 +98,13 @@ modules:
             The key of the Jira project, in capital letters. Leave it out to
             use the Jira project that is open.
   # D-56: the findings as documents of Teamwork Graph, for Rovo Search and Rovo Chat. The
-  # connector reads app storage only and takes no configuration, so it has no form and no
-  # validation of a connection. replicatesPermissions false: the permissions of a Jira project
-  # are not copied, so every finding is visible to everyone in the workspace; the admin is shown
-  # this at Connect. The icons are files of this repository that GitHub serves, so they are
-  # shown only while the repository is public and has them on master.
+  # connector only reads the findings, keeps its own state beside them and takes no
+  # configuration, so it has no form and no validation of a connection. syncFidelity upsert
+  # (D-56 point 13): a sync sends documents and deletes none, so the document of a finding that
+  # is gone stays until the admin disconnects. replicatesPermissions false: the permissions of a
+  # Jira project are not copied, so every finding is visible to everyone in the workspace; the
+  # admin is shown this at Connect. The icons are files of this repository that GitHub serves,
+  # so they are shown only while the repository is public and has them on master.
   graph:connector:
     - key: contextguard-connector
       name: ContextGuard
@@ -110,7 +112,7 @@ modules:
         - atlassian:document
       capabilities:
         replicatesPermissions: false
-        syncFidelity: mirror
+        syncFidelity: upsert
         supportsIncrementalSync: false
       icons:
         light: https://raw.githubusercontent.com/septionfl/contextguard/master/assets/icons/contextguard-light.png

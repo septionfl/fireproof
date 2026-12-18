@@ -97,7 +97,7 @@ test("reading writes nothing", async () => {
 test("a key that is not of a project names no project", async () => {
   const kv = fakePrefixKv();
   await projectWithTheSample(kv, "10000");
-  await kv.set("v1:twg:sent:connection-1:10002-f_1", true);
+  await kv.set("v1:twg:task:00000000-0000-4000-8000-000000010002", { synthetic: "a key of the connector" });
   await kv.set("v1:p:not-a-project:generation", "initial");
 
   const { findings, unreadableProjects } = await read(kv);

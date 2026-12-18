@@ -29,7 +29,7 @@ test("the connector is the module of the spec, without a form and without a vali
     "        - atlassian:document",
     "      capabilities:",
     "        replicatesPermissions: false",
-    "        syncFidelity: mirror",
+    "        syncFidelity: upsert",
     "        supportsIncrementalSync: false",
     "      icons:",
     `        light: ${RAW}${ICONS[0]}`,

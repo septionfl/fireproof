@@ -3,13 +3,14 @@ import { z } from "zod";
 
 import { KeyExistsError } from "../adapters/kv-types";
 import { COULD_NOT_COMPLETE } from "../resolvers/handlers";
-import { connectionKey, forEachKey, scanKey, scanPrefix, sentPrefix, taskKey } from "./keys";
+import { connectionKey, forEachKey, scanKey, scanPrefix, taskKey } from "./keys";
 import type { GraphPort, PrefixKv } from "./ports";
 import { SiteUrlUnavailable, textOf } from "./site-url";
 import { GraphRefused, refusalOf, syncFindings, type GraphOperation, type SyncCounts, type SyncDeps } from "./sync";
 
 export type ConnectorDeps = SyncDeps & {
   graph: GraphPort;
+  kv: PrefixKv;
   newTaskId: () => string;
   // The time of now in the canonical form, as the app has it.
   now: () => string;
@@ -153,7 +154,7 @@ async function forgetConnection(kv: PrefixKv, connectionId: string): Promise<voi
   if (stored !== undefined) {
     await kv.delete(taskKey(storedAs(ConnectionSchema, key, stored).taskId));
   }
-  await forEachKey([...(await kv.keysWithPrefix(sentPrefix(connectionId))), ...(await kv.keysWithPrefix(scanPrefix(connectionId)))], (ofTheConnection) => kv.delete(ofTheConnection));
+  await forEachKey(await kv.keysWithPrefix(scanPrefix(connectionId)), (ofAScan) => kv.delete(ofAScan));
   await kv.delete(key);
 }
 

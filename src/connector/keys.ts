@@ -16,16 +16,6 @@ export function taskKey(taskId: string): string {
   return `${CONNECTOR}task:${taskId}`;
 }
 
-// One key for each document that was sent to a connection (addition on concurrency): two syncs at
-// the same time write and delete keys of their own, and none overwrites a list of the other.
-export function sentPrefix(connectionId: string): string {
-  return `${CONNECTOR}sent:${connectionId}:`;
-}
-
-export function sentKey(connectionId: string, documentId: string): string {
-  return `${sentPrefix(connectionId)}${documentId}`;
-}
-
 // One key for each scan that a task runner took. Teamwork Graph documents no form of a scan id,
 // and a key of Forge storage takes few characters, so the key ends in the SHA-256 of the id.
 export function scanPrefix(connectionId: string): string {
@@ -36,9 +26,8 @@ export function scanKey(connectionId: string, scanId: string): string {
   return `${scanPrefix(connectionId)}${createHash("sha256").update(scanId).digest("hex")}`;
 }
 
-// The sync at Connect has the time of an ordinary function. Keys are written and deleted this many
-// at a time, so that a first sync of a few hundred findings does not spend it on one write after
-// another.
+// A function has a limited time, so the keys of the scans of a connection are read and deleted
+// this many at a time, and not one after another.
 const KEYS_AT_A_TIME = 10;
 
 export async function forEachKey(keys: readonly string[], act: (key: string) => Promise<void>): Promise<void> {

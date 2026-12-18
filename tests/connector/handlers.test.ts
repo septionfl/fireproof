@@ -84,7 +84,7 @@ test("CREATED stores the connection and a TaskInfo, schedules a full ingestion e
   expect(kv.entries().get("v1:twg:connection:connection-1")).toEqual({ connectionId: "connection-1", taskId: TASK_1 });
   expect(kv.entries().get(`v1:twg:task:${TASK_1}`)).toEqual({ taskId: TASK_1, connectionId: "connection-1", taskType: "entity_ingestion_full" });
   expect(graph.documentIdsOf("connection-1")).toEqual([documentId(0), documentId(1)]);
-  expect(lines).toEqual([{ handler: "onConnectionChange", accepted: 2, rejected: 0, deleted: 0, unreadableProjects: 0 }]);
+  expect(lines).toEqual([{ handler: "onConnectionChange", accepted: 2, rejected: 0, unreadableProjects: 0 }]);
 });
 
 // The type of a task is a value of the SDK.
@@ -172,8 +172,9 @@ test("a first sync that fails is logged and does not fail the change", async () 
   expect(lines).toEqual([{ handler: "onConnectionChange", error: "GraphRefused", operation: "setObjects", status: 403 }]);
 });
 
-// Atlassian deletes the data of the graph.
-test("DELETED removes what the connector stored for the connection, and deletes nothing in Teamwork Graph", async () => {
+// Atlassian deletes the data of the graph. The
+// connector has no call that deletes a document.
+test("DELETED removes what the connector stored for the connection, and asks Teamwork Graph for nothing", async () => {
   const { deps, graph, kv } = connectorOf(findingsForGraph(2));
   await onConnectionChange(deps, change("CREATED"));
   await onConnectionChange(deps, change("CREATED", "connection-2"));
@@ -183,18 +184,27 @@ test("DELETED removes what the connector stored for the connection, and deletes 
   await taskRunner(deps, run("scan-2", "execution-3"));
   expect(keysOf(kv)).toContain(scanKeyOf("connection-1", "scan-1"));
   expect(keysOf(kv)).toContain(scanKeyOf("connection-1", "scan-2"));
+  const sentBefore = graph.requests.setObjects.length;
 
   expect(await onConnectionChange(deps, change("DELETED"))).toEqual({ success: true });
 
-  expect(keysOf(kv)).toEqual([
-    "v1:twg:connection:connection-2",
-    scanKeyOf("connection-2", "scan-1"),
-    `v1:twg:sent:connection-2:${documentId(0)}`,
-    `v1:twg:sent:connection-2:${documentId(1)}`,
-    `v1:twg:task:${TASK_2}`,
-  ]);
-  expect(graph.requests.deleteObjectsByExternalId).toEqual([]);
+  expect(keysOf(kv)).toEqual(["v1:twg:connection:connection-2", scanKeyOf("connection-2", "scan-1"), `v1:twg:task:${TASK_2}`]);
+  expect(Object.keys(graph.requests).sort()).toEqual(["scheduleOrUpdateTask", "setObjects", "updateTaskStatus"]);
+  expect(graph.requests.setObjects).toHaveLength(sentBefore);
   expect(graph.requests.scheduleOrUpdateTask).toHaveLength(2);
+});
+
+// No key for a document that was sent, so a sync writes nothing but the key of its
+// scan.
+test("a run of the task stores the key of its scan and nothing else", async () => {
+  const { deps, kv } = connectorOf(findingsForGraph(3));
+  await onConnectionChange(deps, change("CREATED"));
+  const afterConnect = keysOf(kv);
+  expect(afterConnect).toEqual(["v1:twg:connection:connection-1", `v1:twg:task:${TASK_1}`]);
+
+  await taskRunner(deps, run("scan-1", "execution-1"));
+
+  expect(keysOf(kv)).toEqual(["v1:twg:connection:connection-1", scanKeyOf("connection-1", "scan-1"), `v1:twg:task:${TASK_1}`]);
 });
 
 test("DELETED of a connection that is not stored succeeds", async () => {
@@ -231,7 +241,7 @@ test("a run of the task sends 250 findings in three calls and reports success", 
   expect(connector.graph.requests.updateTaskStatus).toEqual([
     { scanId: "scan-1", taskExecutionId: "execution-1", connectionId: "connection-1", status: "success", task: { taskId: TASK_1 } },
   ]);
-  expect(connector.lines.at(-1)).toEqual({ handler: "taskRunner", accepted: 250, rejected: 0, deleted: 0, unreadableProjects: 0 });
+  expect(connector.lines.at(-1)).toEqual({ handler: "taskRunner", accepted: 250, rejected: 0, unreadableProjects: 0 });
 });
 
 // Spec, "Sinkron penuh": the log holds the numbers of accepted and rejected objects and nothing
@@ -244,7 +254,7 @@ test("documents that are rejected are recorded as a number in the log", async ()
 
   expect(await taskRunner(connector.deps, run("scan-1", "execution-1"))).toEqual({ success: true });
 
-  expect(connector.lines.at(-1)).toEqual({ handler: "taskRunner", accepted: 3, rejected: 2, deleted: 0, unreadableProjects: 0 });
+  expect(connector.lines.at(-1)).toEqual({ handler: "taskRunner", accepted: 3, rejected: 2, unreadableProjects: 0 });
   expect(JSON.stringify(connector.lines)).not.toContain("f_00");
 });
 

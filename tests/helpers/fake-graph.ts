@@ -26,7 +26,7 @@ const MAX_PER_REQUEST = 100;
 // Every operation yields one tick first, so two syncs at the same time interleave.
 export function fakeGraph(): FakeGraph {
   const documents = new Map<string, Map<string, unknown>>();
-  const requests: Requests = { setObjects: [], deleteObjectsByExternalId: [], scheduleOrUpdateTask: [], updateTaskStatus: [] };
+  const requests: Requests = { setObjects: [], scheduleOrUpdateTask: [], updateTaskStatus: [] };
   const rejected = new Set<string>();
   const failing = new Set<Operation>();
   const tick = (): Promise<void> => Promise.resolve();
@@ -74,16 +74,6 @@ export function fakeGraph(): FakeGraph {
               .map((object) => ({ key: { entityType: "atlassian:document", entityId: { id: object.id } }, errors: [{ key: "url", message: "synthetic rejection" }] })),
           },
         };
-      },
-      async deleteObjectsByExternalId(request) {
-        assertAtMostAHundred(request.externalIds);
-        requests.deleteObjectsByExternalId.push(structuredClone(request));
-        await tick();
-        if (failing.has("deleteObjectsByExternalId")) {
-          return { success: false, error: "Failed to delete objects by external ID: Forbidden - synthetic refusal", originalError: forbidden() };
-        }
-        request.externalIds.forEach((id) => documentsOf(request.connectionId).delete(id));
-        return { success: true };
       },
       async scheduleOrUpdateTask(request) {
         requests.scheduleOrUpdateTask.push(structuredClone(request));
