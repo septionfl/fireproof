@@ -250,9 +250,21 @@ type FailureReason = NonNullable<Parameters<GraphPort["updateTaskStatus"]>[0]["f
 
 type TaskOutcome = { status: "success" } | { status: "failure"; failureReason: FailureReason };
 
+// The reason for an HTTP status with which Teamwork Graph
+// refused a call. A refusal that a later try cannot change is not reported as one to try again.
+function reasonOfAStatus(status: number): FailureReason {
+  if (status === 401 || status === 403) {
+    return "UNAUTHORIZED";
+  }
+  if (status === 429) {
+    return "RATE_LIMITED";
+  }
+  return status >= 400 && status < 500 ? "NON_RETRYABLE_ERROR" : "RETRYABLE_ERROR";
+}
+
 // A connection that is gone is no error to try again, and neither is a sync of
 // which Teamwork Graph took no document (review m1). RETRYABLE_ERROR is the reason that Teamwork
-// Graph documents for an error of no other kind.
+// Graph documents for an error of no other kind, and so that of a refusal without a status.
 function failureReasonOf(error: unknown): FailureReason {
   if (error instanceof SyncFailed) {
     return failureReasonOf(error.cause);
@@ -262,6 +274,9 @@ function failureReasonOf(error: unknown): FailureReason {
   }
   if (error instanceof EveryDocumentRejected) {
     return "NON_RETRYABLE_ERROR";
+  }
+  if (error instanceof GraphRefused && error.status !== undefined) {
+    return reasonOfAStatus(error.status);
   }
   return "RETRYABLE_ERROR";
 }

@@ -449,9 +449,46 @@ test("a sync that fails reports failure with the ids as given, and is logged", a
   expect(await taskRunner(deps, run("scan-1", "execution-1"))).toEqual(COULD_NOT_COMPLETE);
 
   expect(graph.requests.updateTaskStatus).toEqual([
-    { scanId: "scan-1", taskExecutionId: "execution-1", connectionId: "connection-1", status: "failure", failureReason: "RETRYABLE_ERROR", task: { taskId: TASK_1 } },
+    { scanId: "scan-1", taskExecutionId: "execution-1", connectionId: "connection-1", status: "failure", failureReason: "UNAUTHORIZED", task: { taskId: TASK_1 } },
   ]);
   expect(lines.at(-1)).toEqual({ handler: "taskRunner", error: "GraphRefused", operation: "setObjects", status: 403, accepted: 0, rejected: 0, unreadableProjects: 0 });
+});
+
+// The reason of a failure follows the HTTP status with
+// which Teamwork Graph refused setObjects. The reasons are those of TaskStatusUpdateRequest of
+// the SDK.
+test.each([
+  { status: 401, failureReason: "UNAUTHORIZED" },
+  { status: 403, failureReason: "UNAUTHORIZED" },
+  { status: 429, failureReason: "RATE_LIMITED" },
+  { status: 400, failureReason: "NON_RETRYABLE_ERROR" },
+  { status: 404, failureReason: "NON_RETRYABLE_ERROR" },
+  { status: 413, failureReason: "NON_RETRYABLE_ERROR" },
+  { status: 500, failureReason: "RETRYABLE_ERROR" },
+  { status: 503, failureReason: "RETRYABLE_ERROR" },
+])("a sync that Teamwork Graph refuses with HTTP $status reports the failure $failureReason", async ({ status, failureReason }) => {
+  const { deps, graph, lines } = connectorOf(findingsForGraph(1));
+  await onConnectionChange(deps, change("CREATED"));
+  graph.failEvery("setObjects", status);
+
+  expect(await taskRunner(deps, run("scan-1", "execution-1"))).toEqual(COULD_NOT_COMPLETE);
+
+  expect(graph.requests.updateTaskStatus.map((request) => [request.status, request.failureReason])).toEqual([["failure", failureReason]]);
+  expect(lines.at(-1)).toMatchObject({ handler: "taskRunner", error: "GraphRefused", operation: "setObjects", status });
+});
+
+test("a refusal without an HTTP status reports the failure RETRYABLE_ERROR", async () => {
+  const { deps, graph, lines } = connectorOf(findingsForGraph(1));
+  await onConnectionChange(deps, change("CREATED"));
+  const refusedWithoutAStatus: ConnectorDeps = {
+    ...deps,
+    graph: { ...graph.port, setObjects: () => Promise.resolve({ success: false, error: "Failed to set objects: synthetic", originalError: new Error("synthetic") }) },
+  };
+
+  expect(await taskRunner(refusedWithoutAStatus, run("scan-1", "execution-1"))).toEqual(COULD_NOT_COMPLETE);
+
+  expect(graph.requests.updateTaskStatus.map((request) => [request.status, request.failureReason])).toEqual([["failure", "RETRYABLE_ERROR"]]);
+  expect(lines.at(-1)).toEqual({ handler: "taskRunner", error: "GraphRefused", operation: "setObjects", accepted: 0, rejected: 0, unreadableProjects: 0 });
 });
 
 // A sync of which Teamwork Graph took no document did not
