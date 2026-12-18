@@ -16,16 +16,20 @@ const COULD_NOT_COMPLETE = { success: false, message: "ContextGuard could not co
 const TASK_1 = "00000000-0000-4000-8000-000000000001";
 const TASK_2 = "00000000-0000-4000-8000-000000000002";
 
-type Connector = { deps: ConnectorDeps; graph: FakeGraph; kv: FakePrefixKv; lines: ConnectorLogLine[]; holds(findings: FindingForGraph[]): void };
+type Connector = { deps: ConnectorDeps; graph: FakeGraph; kv: FakePrefixKv; lines: ConnectorLogLine[]; holds(findings: FindingForGraph[]): void; at(time: string): void };
+
+const MIDNIGHT = "2026-12-18T00:00:00.000Z";
 
 // The connector of a site whose projects hold these findings. The ids of new tasks are TASK_1,
-// TASK_2 and so on, in the order in which they are drawn.
+// TASK_2 and so on, in the order in which they are drawn. The clock stands at MIDNIGHT until a
+// test sets it.
 function connectorOf(findings: FindingForGraph[]): Connector {
   const graph = fakeGraph();
   const kv = fakePrefixKv();
   const lines: ConnectorLogLine[] = [];
   let held = findings;
   let drawn = 0;
+  let time = MIDNIGHT;
   return {
     graph,
     kv,
@@ -38,10 +42,14 @@ function connectorOf(findings: FindingForGraph[]): Connector {
         drawn += 1;
         return `00000000-0000-4000-8000-${String(drawn).padStart(12, "0")}`;
       },
+      now: () => time,
       log: (line) => lines.push(line),
     },
     holds(next) {
       held = next;
+    },
+    at(next) {
+      time = next;
     },
   };
 }
@@ -171,6 +179,10 @@ test("DELETED removes what the connector stored for the connection, and deletes 
   await onConnectionChange(deps, change("CREATED", "connection-2"));
   await taskRunner(deps, run("scan-1", "execution-1"));
   await taskRunner(deps, run("scan-1", "execution-2", TASK_2, "connection-2"));
+  // Review of bb92b43: scans of the last hour keep their keys, and DELETED removes these too.
+  await taskRunner(deps, run("scan-2", "execution-3"));
+  expect(keysOf(kv)).toContain(scanKeyOf("connection-1", "scan-1"));
+  expect(keysOf(kv)).toContain(scanKeyOf("connection-1", "scan-2"));
 
   expect(await onConnectionChange(deps, change("DELETED"))).toEqual({ success: true });
 
@@ -366,16 +378,85 @@ test("a scan id with characters that a key of the storage does not take is run o
   expect(keysOf(kv).filter((key) => !/^[a-zA-Z0-9:._#-]+$/.test(key))).toEqual([]);
 });
 
-// The task runs 288 times a day, so the key of a scan does not stay.
-test("after a scan the keys of earlier scans of the connection are gone", async () => {
-  const { deps, kv } = connectorOf(findingsForGraph(1));
-  await onConnectionChange(deps, change("CREATED"));
+// Review of bb92b43: the task runs 288 times a day, so the key of a scan holds
+// the time at which it was written, and every run deletes the keys of its connection that are
+// more than an hour old.
+test("the key of a scan holds the time at which the scan was taken", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  connector.at("2026-12-18T00:05:00.000Z");
 
-  await taskRunner(deps, run("scan-1", "execution-1"));
-  await taskRunner(deps, run("scan-2", "execution-2"));
-  await taskRunner(deps, run("scan-3", "execution-3"));
+  await taskRunner(connector.deps, run("scan-1", "execution-1"));
 
-  expect(keysOf(kv).filter((key) => key.startsWith("v1:twg:scan:"))).toEqual([scanKeyOf("connection-1", "scan-3")]);
+  expect(connector.kv.entries().get(scanKeyOf("connection-1", "scan-1"))).toBe("2026-12-18T00:05:00.000Z");
+});
+
+test("a run deletes the scan keys of its connection that are more than an hour old, and keeps the others", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  await taskRunner(connector.deps, run("scan-1", "execution-1"));
+  connector.at("2026-12-18T00:05:00.000Z");
+  await taskRunner(connector.deps, run("scan-2", "execution-2"));
+
+  connector.at("2026-12-18T01:00:00.000Z");
+  await taskRunner(connector.deps, run("scan-3", "execution-3"));
+  expect(keysOf(connector.kv).filter((key) => key.startsWith("v1:twg:scan:")).sort()).toEqual(
+    [scanKeyOf("connection-1", "scan-1"), scanKeyOf("connection-1", "scan-2"), scanKeyOf("connection-1", "scan-3")].sort(),
+  );
+
+  connector.at("2026-12-18T01:00:00.001Z");
+  await taskRunner(connector.deps, run("scan-4", "execution-4"));
+  expect(keysOf(connector.kv).filter((key) => key.startsWith("v1:twg:scan:")).sort()).toEqual(
+    [scanKeyOf("connection-1", "scan-2"), scanKeyOf("connection-1", "scan-3"), scanKeyOf("connection-1", "scan-4")].sort(),
+  );
+});
+
+test("a second delivery of a scan after more than an hour syncs nothing and keeps the key of that scan", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  await taskRunner(connector.deps, run("scan-1", "execution-1"));
+  const before = connector.graph.requests.setObjects.length;
+
+  connector.at("2026-12-18T02:00:00.000Z");
+  expect(await taskRunner(connector.deps, run("scan-1", "execution-2"))).toEqual({ success: true });
+
+  expect(connector.graph.requests.setObjects.length).toBe(before);
+  expect(connector.kv.entries().get(scanKeyOf("connection-1", "scan-1"))).toBe(MIDNIGHT);
+});
+
+test("a run does not delete the scan keys of another connection", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  await onConnectionChange(connector.deps, change("CREATED", "connection-2"));
+  await taskRunner(connector.deps, run("scan-1", "execution-1", TASK_2, "connection-2"));
+
+  connector.at("2026-12-18T02:00:00.000Z");
+  await taskRunner(connector.deps, run("scan-2", "execution-2"));
+
+  expect(keysOf(connector.kv).filter((key) => key.startsWith("v1:twg:scan:")).sort()).toEqual([scanKeyOf("connection-1", "scan-2"), scanKeyOf("connection-2", "scan-1")].sort());
+});
+
+// Development 3.0.0 (bb92b43) wrote true as the value of a scan key.
+test("a scan key whose value is no time counts as old", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  await connector.kv.set(scanKeyOf("connection-1", "scan-of-3.0.0"), true);
+
+  await taskRunner(connector.deps, run("scan-1", "execution-1"));
+
+  expect(keysOf(connector.kv).filter((key) => key.startsWith("v1:twg:scan:"))).toEqual([scanKeyOf("connection-1", "scan-1")]);
+});
+
+test("a run whose sync fails deletes the old scan keys too, and the key of its own scan", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  await taskRunner(connector.deps, run("scan-1", "execution-1"));
+  connector.graph.failEvery("setObjects");
+
+  connector.at("2026-12-18T02:00:00.000Z");
+  expect(await taskRunner(connector.deps, run("scan-2", "execution-2"))).toEqual(COULD_NOT_COMPLETE);
+
+  expect(keysOf(connector.kv).filter((key) => key.startsWith("v1:twg:scan:"))).toEqual([]);
 });
 
 test("a status that Teamwork Graph refuses is logged and fails the run", async () => {

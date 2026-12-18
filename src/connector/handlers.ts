@@ -11,6 +11,8 @@ import { GraphRefused, refusalOf, syncFindings, type GraphOperation, type SyncCo
 export type ConnectorDeps = SyncDeps & {
   graph: GraphPort;
   newTaskId: () => string;
+  // The time of now in the canonical form, as the app has it.
+  now: () => string;
   log: (line: ConnectorLogLine) => void;
 };
 
@@ -195,10 +197,11 @@ async function isTaskOfTheConnection(kv: PrefixKv, { taskId, connectionId }: Tas
 
 // A scan is taken by the delivery that writes its key first. The reference marks the task as
 // completed instead; the root task of this connector runs every 5 minutes under one task id, so
-// that mark would end every run after the first.
-async function isFirstDeliveryOf(kv: PrefixKv, key: string): Promise<boolean> {
+// that mark would end every run after the first. The value is the time of the
+// write, by which a later run finds the key old.
+async function isFirstDeliveryOf({ kv, now }: ConnectorDeps, key: string): Promise<boolean> {
   try {
-    await kv.set(key, true, { failIfExists: true });
+    await kv.set(key, now(), { failIfExists: true });
     return true;
   } catch (error) {
     if (!(error instanceof KeyExistsError)) {
@@ -206,6 +209,27 @@ async function isFirstDeliveryOf(kv: PrefixKv, key: string): Promise<boolean> {
     }
     return false;
   }
+}
+
+// The task runs 288 times a day, and DELETED deletes the keys of a connection one
+// by one in the time of one function. A second delivery of a scan comes soon after the first, so
+// a key of more than an hour has done its work.
+const SCAN_KEY_KEPT_MS = 60 * 60 * 1000;
+const TimeOfTheScanSchema = z.iso.datetime();
+
+// A value that is no time was written by development 3.0.0, which stored true: it counts as old.
+function isOlderThanKept(value: unknown, now: string): boolean {
+  const written = TimeOfTheScanSchema.safeParse(value);
+  return !written.success || Date.parse(now) - Date.parse(written.data) > SCAN_KEY_KEPT_MS;
+}
+
+async function forgetOldScans({ kv, now }: ConnectorDeps, connectionId: string, ofThisScan: string): Promise<void> {
+  const others = (await kv.keysWithPrefix(scanPrefix(connectionId))).filter((key) => key !== ofThisScan);
+  await forEachKey(others, async (key) => {
+    if (isOlderThanKept(await kv.get(key), now())) {
+      await kv.delete(key);
+    }
+  });
 }
 
 async function outcomeOf(deps: ConnectorDeps, run: TaskRun): Promise<TaskOutcome> {
@@ -218,22 +242,18 @@ async function outcomeOf(deps: ConnectorDeps, run: TaskRun): Promise<TaskOutcome
     // A delivery of a scan that is taken reports success and syncs nothing: Forge delivers at
     // least once, and a failure that a second delivery reports would replace the success of the
     // first.
-    if (!(await isFirstDeliveryOf(deps.kv, ofThisScan))) {
+    if (!(await isFirstDeliveryOf(deps, ofThisScan))) {
+      await forgetOldScans(deps, run.connectionId, ofThisScan);
       return { status: "success" };
     }
     try {
+      await forgetOldScans(deps, run.connectionId, ofThisScan);
       deps.log({ handler: "taskRunner", ...(await syncFindings(deps, run.connectionId)) });
     } catch (error) {
       // A scan whose sync failed is not done, so a later delivery of it may sync.
       await deps.kv.delete(ofThisScan);
       throw error;
     }
-    // The task runs 288 times a day. A key of an earlier scan that is deleted too early costs one
-    // sync more, which changes nothing.
-    await forEachKey(
-      (await deps.kv.keysWithPrefix(scanPrefix(run.connectionId))).filter((key) => key !== ofThisScan),
-      (key) => deps.kv.delete(key),
-    );
     return { status: "success" };
   } catch (error) {
     deps.log({ handler: "taskRunner", ...failureOf(error) });

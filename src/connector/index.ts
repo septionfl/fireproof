@@ -35,10 +35,15 @@ function siteUrl(): Promise<string> {
   );
 }
 
+function now(): string {
+  return new Date().toISOString();
+}
+
 const deps: ConnectorDeps = {
   graph,
   kv: kvsWithPrefixQuery,
-  findings: () => findingsOfEveryProject({ kv: kvsWithPrefixQuery, now: () => new Date().toISOString(), siteUrl }),
+  findings: () => findingsOfEveryProject({ kv: kvsWithPrefixQuery, now, siteUrl }),
+  now,
   // The id of a root task is a UUID v4.
   newTaskId: randomUUID,
   log,
