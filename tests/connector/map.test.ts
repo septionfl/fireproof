@@ -2,7 +2,7 @@ import fc from "fast-check";
 import { expect, test } from "vitest";
 
 import type { CheckRun, Finding, HistoryEntry, Remediation } from "../../src/app/types";
-import { findingToGraphObject, type FindingForGraph } from "../../src/connector/map";
+import { findingToGraphContent, type FindingForGraph } from "../../src/connector/map";
 import { SUPPORTED_CLAIMS } from "../../src/engine/registry-data";
 import { REASON_CODES, VERDICTS, type Verdict } from "../../src/engine/types";
 import { claimName } from "../../src/frontend/labels";
@@ -30,15 +30,14 @@ function created(issueKey: string, createdAt = "2026-12-11T02:00:00.000Z"): Reme
   return { state: "CREATED", correlationKey: "000000000000", issueId: "10001", issueKey, createdAt, forArtifactHash: "artifact-1" };
 }
 
-function textOf(object: ReturnType<typeof findingToGraphObject>): string[] {
+function textOf(object: ReturnType<typeof findingToGraphContent>): string[] {
   return object["atlassian:document"].content.text.split("\n");
 }
 
-// The start of the sync of the examples: later than every stored time of theirs.
-const SYNC_STARTED = "2026-12-18T00:00:00.000Z";
-
-function documentOf(given: FindingForGraph, syncStartedAt = SYNC_STARTED): ReturnType<typeof findingToGraphObject> {
-  return findingToGraphObject(given, syncStartedAt);
+// The mapper gives a document without its sequence number, which the sync gives
+// it (src/connector/sequence.ts).
+function documentOf(given: FindingForGraph): ReturnType<typeof findingToGraphContent> {
+  return findingToGraphContent(given);
 }
 
 test("a finding with a work item and a check is one document, with the values of the spec", () => {
@@ -49,9 +48,6 @@ test("a finding with a work item and a check is one document, with the values of
   expect(object).toEqual({
     schemaVersion: "1.0",
     id: "10000-f_1",
-    // 2026-12-18T00:00:00.000Z in milliseconds, the start of the sync, which is
-    // later than the check.
-    updateSequenceNumber: 1797552000000,
     // Review of bb92b43: the key of the work item ends the title.
     displayName: "ContextGuard: Who requested the medication — Confirmed conflict (CG-7)",
     url: "https://example.atlassian.net/browse/CG-7",
@@ -80,8 +76,7 @@ test("a finding without a work item and without a check has neither line, and it
 
   expect(textOf(object)).toEqual(["Status: Needs action", "Verdict: Confirmed conflict", "Claim: Who requested the medication (MedicationRequest.requester)", SENTENCE]);
   expect(object.url).toBe(SITE);
-  // The last change is the import, and stays so; the number is the start of the sync.
-  expect(object.updateSequenceNumber).toBe(1797552000000);
+  // The last change is the import.
   expect(object.lastUpdatedAt).toBe("2026-12-10T01:00:00.000Z");
 });
 
@@ -179,23 +174,19 @@ test("a finding without history is as old as its assessment", () => {
 });
 
 // What a document shows can change without a new stored
-// time, so the number by which Teamwork Graph knows the newer document is the start of the sync.
-test("the sequence number is the start of the sync, and the time of the last change stays the last stored time", () => {
+// time. The number by which Teamwork Graph knows the newer document is therefore not a time of
+// the finding (src/connector/sequence.ts).
+test("a verdict that changes without a new stored time changes the title, and the time of the last change stays", () => {
   const given = input({ checkRuns: [checkRun("2026-12-12T04:05:06.007Z")] });
 
-  const first = documentOf(given, "2026-12-18T00:00:00.000Z");
-  const second = documentOf({ ...given, verdict: "UNKNOWN" }, "2026-12-18T00:05:00.000Z");
+  const first = documentOf(given);
+  const second = documentOf({ ...given, verdict: "UNKNOWN" });
 
-  expect([first.updateSequenceNumber, second.updateSequenceNumber]).toEqual([1797552000000, 1797552300000]);
   expect([first.lastUpdatedAt, second.lastUpdatedAt]).toEqual(["2026-12-12T04:05:06.007Z", "2026-12-12T04:05:06.007Z"]);
-  expect(second.displayName).toBe("ContextGuard: Who requested the medication — Insufficient context");
-});
-
-// 2026-12-12T04:05:06.007Z in milliseconds: the time of the check.
-test("a stored time that is ahead of the start of the sync is the sequence number", () => {
-  const object = documentOf(input({ checkRuns: [checkRun("2026-12-12T04:05:06.007Z")] }), "2026-12-12T04:00:00.000Z");
-
-  expect(object.updateSequenceNumber).toBe(1797048306007);
+  expect([first.displayName, second.displayName]).toEqual([
+    "ContextGuard: Who requested the medication — Confirmed conflict",
+    "ContextGuard: Who requested the medication — Insufficient context",
+  ]);
 });
 
 // The properties. A value that must not leave the app has "leak-" in it, and no label, no name of
@@ -276,7 +267,7 @@ test("a document has the fields of the allowlist and no other, whatever the find
     fc.property(anyInput, (given) => {
       const object = documentOf(given);
       expect(Object.keys(object).sort()).toEqual(
-        ["atlassian:document", "createdAt", "displayName", "id", "lastUpdatedAt", "permissions", "schemaVersion", "updateSequenceNumber", "url"].sort(),
+        ["atlassian:document", "createdAt", "displayName", "id", "lastUpdatedAt", "permissions", "schemaVersion", "url"].sort(),
       );
       expect(object.permissions).toEqual([{ accessControls: [{ principals: [{ type: "EVERYONE" }] }] }]);
       expect(object["atlassian:document"]).toEqual({
@@ -304,7 +295,7 @@ test("a document holds no text of the finding beside the allowlist", () => {
   );
 });
 
-test("the same finding in the same sync gives the same document", () => {
+test("the same finding gives the same document", () => {
   fc.assert(
     fc.property(anyInput, (given) => {
       expect(documentOf(structuredClone(given))).toEqual(documentOf(given));
@@ -327,27 +318,10 @@ function lastStoredTimeOf(given: FindingForGraph): number {
 }
 
 
-test("the sequence number is the later of the start of the sync and the last stored time, and lastUpdatedAt is that time", () => {
+test("lastUpdatedAt is the last stored time of what the document shows", () => {
   fc.assert(
-    fc.property(anyInput, instant, (given, syncStartedAt) => {
-      const object = documentOf(given, syncStartedAt);
-      expect(object.updateSequenceNumber).toBe(Math.max(Date.parse(syncStartedAt), lastStoredTimeOf(given)));
-      expect(object.lastUpdatedAt).toBe(new Date(lastStoredTimeOf(given)).toISOString());
-    }),
-    RUNS,
-  );
-});
-
-// Review of f1fc994, M1: the document of a later sync must be the newer one, whatever the finding
-// has become by then: a verdict that changed without a new time, a time that is gone. That holds
-// while no stored time is ahead of the clock of the sync that sent the earlier document.
-test("a later sync gives a greater sequence number, whatever the finding has become", () => {
-  fc.assert(
-    fc.property(anyInput, anyInput, fc.integer({ min: 0, max: 1_000_000 }), fc.integer({ min: 1, max: 1_000_000 }), (earlier, later, behind, between) => {
-      const firstSync = lastStoredTimeOf(earlier) + behind;
-      const first = documentOf(earlier, new Date(firstSync).toISOString());
-      const second = documentOf(later, new Date(firstSync + between).toISOString());
-      expect(second.updateSequenceNumber).toBeGreaterThan(first.updateSequenceNumber);
+    fc.property(anyInput, (given) => {
+      expect(documentOf(given).lastUpdatedAt).toBe(new Date(lastStoredTimeOf(given)).toISOString());
     }),
     RUNS,
   );

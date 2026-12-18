@@ -1,16 +1,17 @@
 import { expect, test } from "vitest";
 
-import { findingToGraphObject } from "../../src/connector/map";
+import { findingToGraphContent, type GraphDocument } from "../../src/connector/map";
 import { fakeGraph } from "./fake-graph";
 import { documentId, findingsForGraph } from "./graph-findings";
 
 const [given] = findingsForGraph(1);
 
-function documentAt(syncStartedAt: string, verdict: "CONFLICT" | "UNKNOWN"): ReturnType<typeof findingToGraphObject> {
-  return findingToGraphObject({ ...given, verdict }, syncStartedAt);
+// A document whose sequence number is this time in milliseconds.
+function documentAt(time: string, verdict: "CONFLICT" | "UNKNOWN"): GraphDocument {
+  return { ...findingToGraphContent({ ...given, verdict }), updateSequenceNumber: Date.parse(time) };
 }
 
-async function heldAfter(sent: ReturnType<typeof findingToGraphObject>[]): Promise<{ title: unknown; accepted: number[]; rejected: number[] }> {
+async function heldAfter(sent: GraphDocument[]): Promise<{ title: unknown; accepted: number[]; rejected: number[] }> {
   const graph = fakeGraph();
   const answers = [];
   for (const object of sent) {

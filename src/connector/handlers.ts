@@ -5,7 +5,7 @@ import { KeyExistsError } from "../adapters/kv-types";
 import { COULD_NOT_COMPLETE } from "../resolvers/handlers";
 import { ConnectionGone, ensureStillConnected, liveConnection, storedConnection, UUID, type Connection } from "./connection";
 import { knownNameOf } from "./error-name";
-import { connectionKey, digestOf, forEachKey, scanKey, scanPrefix, taskKey, tombstoneKey } from "./keys";
+import { connectionKey, digestOf, forEachKey, scanKey, scanPrefix, sequenceKeys, taskKey, tombstoneKey } from "./keys";
 import type { ConnectorKv, GraphPort } from "./ports";
 import { SiteUrlUnavailable, textOf } from "./site-url";
 import { ConnectorStateUnreadable, storedAs } from "./stored";
@@ -220,7 +220,9 @@ async function forgetConnection(kv: ConnectorKv, connectionId: string): Promise<
     await kv.delete(taskKey(stored.taskId));
   }
   await kv.delete(connectionKey(connectionId));
-  await forEachKey(await kv.keysWithPrefix(scanPrefix(connectionId)), (ofAScan) => kv.delete(ofAScan));
+  // The numbers of its documents go with it: Teamwork Graph holds no document of the connection
+  // any more.
+  await forEachKey([...sequenceKeys(connectionId), ...(await kv.keysWithPrefix(scanPrefix(connectionId)))], (key) => kv.delete(key));
 }
 
 // The function behind datasource.onConnectionChange. request is the first argument of the

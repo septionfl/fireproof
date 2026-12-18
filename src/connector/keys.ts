@@ -34,6 +34,23 @@ export function leaseKey(connectionId: string, window: number): string {
   return `${CONNECTOR}lease:${digestOf(connectionId)}:${String(window)}`;
 }
 
+// The numbers of the documents of a connection (src/connector/sequence.ts), in 16
+// shards, so that no value comes near what Forge storage takes as one value (240 KiB). The shard
+// of a document is the first hex digit of the SHA-256 of its id.
+const SHARDS = Array.from({ length: 16 }, (_, index) => index.toString(16));
+
+function sequenceShardKey(connectionId: string, shard: string): string {
+  return `${CONNECTOR}sequence:${digestOf(connectionId)}:${shard}`;
+}
+
+export function sequenceKey(connectionId: string, documentId: string): string {
+  return sequenceShardKey(connectionId, digestOf(documentId).slice(0, 1));
+}
+
+export function sequenceKeys(connectionId: string): string[] {
+  return SHARDS.map((shard) => sequenceShardKey(connectionId, shard));
+}
+
 // One key for each scan that a task runner took.
 export function scanPrefix(connectionId: string): string {
   return `${CONNECTOR}scan:${digestOf(connectionId)}:`;
@@ -43,8 +60,8 @@ export function scanKey(connectionId: string, scanId: string): string {
   return `${scanPrefix(connectionId)}${digestOf(scanId)}`;
 }
 
-// A function has a limited time, so the keys of the scans of a connection are read and deleted
-// this many at a time, and not one after another.
+// A function has a limited time, so the keys of a connection are read and deleted this many at a
+// time, and not one after another.
 const KEYS_AT_A_TIME = 10;
 
 export async function forEachKey(keys: readonly string[], act: (key: string) => Promise<void>): Promise<void> {
