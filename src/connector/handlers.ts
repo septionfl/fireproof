@@ -6,7 +6,7 @@ import { COULD_NOT_COMPLETE } from "../resolvers/handlers";
 import { connectionKey, digestOf, forEachKey, scanKey, scanPrefix, taskKey } from "./keys";
 import type { GraphPort, PrefixKv } from "./ports";
 import { SiteUrlUnavailable, textOf } from "./site-url";
-import { GraphRefused, refusalOf, syncFindings, type GraphOperation, type SyncCounts, type SyncDeps } from "./sync";
+import { ConnectionGone, GraphRefused, refusalOf, syncFindings, type GraphOperation, type SyncCounts, type SyncDeps } from "./sync";
 
 export type ConnectorDeps = SyncDeps & {
   graph: GraphPort;
@@ -193,15 +193,17 @@ async function scheduleFullIngestion(deps: ConnectorDeps, connectionId: string):
 
 // Atlassian deletes the data of the graph when a connection is
 // deleted, so only what the connector stored for it goes. The TaskInfo goes first: from then on a
-// run of the task finds none and sends nothing.
+// run of the task finds none and sends nothing. The record of the
+// connection goes next, before the keys of the scans, which can be many: a sync that is under way
+// reads that record before every batch and stops when it is gone.
 async function forgetConnection(kv: PrefixKv, connectionId: string): Promise<void> {
   const key = connectionKey(connectionId);
   const stored = await kv.get(key);
   if (stored !== undefined) {
     await kv.delete(taskKey(storedAs(ConnectionSchema, key, stored).taskId));
   }
-  await forEachKey(await kv.keysWithPrefix(scanPrefix(connectionId)), (ofAScan) => kv.delete(ofAScan));
   await kv.delete(key);
+  await forEachKey(await kv.keysWithPrefix(scanPrefix(connectionId)), (ofAScan) => kv.delete(ofAScan));
 }
 
 // The function behind datasource.onConnectionChange. request is the first argument of the
@@ -304,8 +306,9 @@ async function outcomeOf(deps: ConnectorDeps, run: TaskRun): Promise<TaskOutcome
     return { status: "success" };
   } catch (error) {
     deps.log({ handler: "taskRunner", ...failureOf(error) });
-    // The reason that Teamwork Graph documents for an error of no other kind.
-    return { status: "failure", failureReason: "RETRYABLE_ERROR" };
+    // A connection that is gone is no error to try again. RETRYABLE_ERROR is the
+    // reason that Teamwork Graph documents for an error of no other kind.
+    return { status: "failure", failureReason: error instanceof ConnectionGone ? "ENTITY_NOT_FOUND" : "RETRYABLE_ERROR" };
   }
 }
 

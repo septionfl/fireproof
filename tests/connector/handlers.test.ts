@@ -1,11 +1,10 @@
-import { createHash } from "node:crypto";
-
 import { types } from "@forge/teamwork-graph";
 import { expect, test } from "vitest";
 
 import { onConnectionChange, taskRunner, type ConnectorDeps, type ConnectorLogLine } from "../../src/connector/handlers";
 import type { FindingForGraph } from "../../src/connector/map";
 import { SiteUrlUnavailable } from "../../src/connector/site-url";
+import { connectionKeyOf, scanKeyOf, sha256 } from "../helpers/connector-keys";
 import { fakeGraph, type FakeGraph } from "../helpers/fake-graph";
 import { fakePrefixKv, type FakePrefixKv } from "../helpers/fake-prefix-kv";
 import { documentId, findingsForGraph } from "../helpers/graph-findings";
@@ -66,20 +65,6 @@ function run(scanId: string, taskExecutionId: string, taskId = TASK_1, connectio
 
 function keysOf(kv: FakePrefixKv): string[] {
   return [...kv.entries().keys()];
-}
-
-function sha256(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
-}
-
-// Teamwork Graph documents no form of the id of a connection or of a scan, so a
-// key holds the SHA-256 of an id and never the id.
-function connectionKeyOf(connectionId: string): string {
-  return `v1:twg:connection:${sha256(connectionId)}`;
-}
-
-function scanKeyOf(connectionId: string, scanId: string): string {
-  return `v1:twg:scan:${sha256(connectionId)}:${sha256(scanId)}`;
 }
 
 // What the log says of a connection id that is a text: its length and the kinds of its characters.
@@ -222,6 +207,57 @@ test("a run of the task stores the key of its scan and nothing else", async () =
   await taskRunner(deps, run("scan-1", "execution-1"));
 
   expect(keysOf(kv)).toEqual([connectionKeyOf("connection-1"), scanKeyOf("connection-1", "scan-1"), `v1:twg:task:${TASK_1}`]);
+});
+
+// A sync that is under way reads the record of the
+// connection before every batch, so that record goes before the keys of the scans, which are many.
+test("DELETED deletes the TaskInfo, then the record of the connection, then the keys of its scans", async () => {
+  const { deps, kv } = connectorOf(findingsForGraph(1));
+  await onConnectionChange(deps, change("CREATED"));
+  await taskRunner(deps, run("scan-1", "execution-1"));
+  const deleted: string[] = [];
+
+  await onConnectionChange(
+    {
+      ...deps,
+      kv: {
+        ...kv,
+        async delete(key) {
+          deleted.push(key);
+          await kv.delete(key);
+        },
+      },
+    },
+    change("DELETED"),
+  );
+
+  expect(deleted).toEqual([`v1:twg:task:${TASK_1}`, connectionKeyOf("connection-1"), scanKeyOf("connection-1", "scan-1")]);
+});
+
+// A run that is past the check of its TaskInfo when the
+// connection is deleted.
+test("a run that is under way when its connection is deleted sends no further batch, and reports that the connection is gone", async () => {
+  const connector = connectorOf([]);
+  await onConnectionChange(connector.deps, change("CREATED"));
+  connector.holds(findingsForGraph(250));
+  const deletedAfterTheFirstBatch: ConnectorDeps = {
+    ...connector.deps,
+    graph: {
+      ...connector.graph.port,
+      async setObjects(request) {
+        const answer = await connector.graph.port.setObjects(request);
+        await onConnectionChange(connector.deps, change("DELETED"));
+        return answer;
+      },
+    },
+  };
+
+  expect(await taskRunner(deletedAfterTheFirstBatch, run("scan-1", "execution-1"))).toEqual(COULD_NOT_COMPLETE);
+
+  expect(connector.graph.requests.setObjects.map((request) => request.objects.length)).toEqual([100]);
+  expect(connector.graph.requests.updateTaskStatus.map((status) => [status.status, status.failureReason])).toEqual([["failure", "ENTITY_NOT_FOUND"]]);
+  expect(connector.lines.at(-1)).toMatchObject({ handler: "taskRunner", error: "ConnectionGone" });
+  expect(keysOf(connector.kv)).toEqual([]);
 });
 
 test("DELETED of a connection that is not stored succeeds", async () => {

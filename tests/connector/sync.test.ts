@@ -1,25 +1,32 @@
 import { expect, test } from "vitest";
 
 import { findingToGraphObject, type FindingForGraph } from "../../src/connector/map";
-import { GraphRefused, syncFindings, type SyncDeps } from "../../src/connector/sync";
+import type { KvLike } from "../../src/adapters/kv-types";
+import { ConnectionGone, GraphRefused, syncFindings, type SyncDeps } from "../../src/connector/sync";
 import { checkRun } from "../helpers/app-records";
+import { connectionKeyOf } from "../helpers/connector-keys";
 import { fakeGraph, type FakeGraph } from "../helpers/fake-graph";
+import { fakeKv } from "../helpers/fake-kv";
+import { observedKv } from "../helpers/observed-kv";
 import { documentId, findingsForGraph } from "../helpers/graph-findings";
 
-type Site = { deps: SyncDeps; graph: FakeGraph; holds(findings: FindingForGraph[]): void; at(time: string): void };
+type Site = { deps: SyncDeps; graph: FakeGraph; kv: KvLike; holds(findings: FindingForGraph[]): void; at(time: string): void };
 
 const MIDNIGHT = "2026-12-18T00:00:00.000Z";
 const FIVE_PAST = "2026-12-18T00:05:00.000Z";
 
-// A site whose projects hold these findings, with Teamwork Graph empty. The clock stands at
-// MIDNIGHT, which is later than every stored time of the findings, until a test sets it.
+// A site whose projects hold these findings, with Teamwork Graph empty and the connections
+// connection-1 and connection-10 stored, as after Connect. The clock stands at MIDNIGHT, which is
+// later than every stored time of the findings, until a test sets it.
 function siteWith(findings: FindingForGraph[], unreadableProjects = 0): Site {
   const graph = fakeGraph();
+  const kv = fakeKv(new Map(["connection-1", "connection-10"].map((connectionId) => [connectionKeyOf(connectionId), { connectionId, taskId: "00000000-0000-4000-8000-000000000001" }])));
   let held = findings;
   let time = MIDNIGHT;
   return {
     graph,
-    deps: { graph: graph.port, findings: () => Promise.resolve({ findings: held, unreadableProjects }), now: () => time },
+    kv,
+    deps: { graph: graph.port, kv, findings: () => Promise.resolve({ findings: held, unreadableProjects }), now: () => time },
     holds(next) {
       held = next;
     },
@@ -93,6 +100,48 @@ test("the document of a finding that is gone stays in Teamwork Graph", async () 
   expect(counts).toEqual({ accepted: 2, rejected: 0, unreadableProjects: 0 });
   expect(site.graph.documentIdsOf("connection-1")).toEqual([documentId(0), documentId(1), documentId(2)]);
   expect(site.graph.requests.setObjects.map((request) => request.objects.length)).toEqual([3, 2]);
+});
+
+// DELETED deletes the record of the connection, and a get
+// of Forge storage is consistent. A sync reads the record before every batch.
+test("a sync of a connection that is not stored sends nothing", async () => {
+  const { deps, graph } = siteWith(findingsForGraph(3));
+
+  const gone: unknown = await syncFindings(deps, "connection-2").catch((error: unknown) => error);
+
+  expect(gone).toBeInstanceOf(ConnectionGone);
+  expect(graph.requests.setObjects).toEqual([]);
+});
+
+test("a sync whose connection is deleted while it runs sends no further batch", async () => {
+  const { deps, graph, kv } = siteWith(findingsForGraph(250));
+
+  const gone: unknown = await syncFindings(
+    {
+      ...deps,
+      graph: {
+        async setObjects(request) {
+          const answer = await graph.port.setObjects(request);
+          await kv.delete(connectionKeyOf("connection-1"));
+          return answer;
+        },
+      },
+    },
+    "connection-1",
+  ).catch((error: unknown) => error);
+
+  expect(gone).toBeInstanceOf(ConnectionGone);
+  expect(graph.requests.setObjects.map((request) => request.objects.length)).toEqual([100]);
+});
+
+test("the record of the connection is read with a get before every batch", async () => {
+  const { deps, graph, kv } = siteWith(findingsForGraph(250));
+  const observed = observedKv(kv);
+
+  await syncFindings({ ...deps, kv: observed.kv }, "connection-1");
+
+  expect(graph.requests.setObjects).toHaveLength(3);
+  expect(observed.gets).toEqual([connectionKeyOf("connection-1"), connectionKeyOf("connection-1"), connectionKeyOf("connection-1")]);
 });
 
 test("setObjects is not called without a finding", async () => {

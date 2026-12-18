@@ -1,11 +1,14 @@
 import { z } from "zod";
 
+import type { KvLike } from "../adapters/kv-types";
+import { connectionKey } from "./keys";
 import { findingToGraphObject } from "./map";
 import type { GraphPort } from "./ports";
 import type { FindingsOfTheSite } from "./read";
 
 export type SyncDeps = {
   graph: Pick<GraphPort, "setObjects">;
+  kv: Pick<KvLike, "get">;
   findings: () => Promise<FindingsOfTheSite>;
   // The time of now in the canonical form, as the app has it.
   now: () => string;
@@ -38,6 +41,16 @@ export function refusalOf(operation: GraphOperation, originalError: unknown): Gr
   return new GraphRefused(operation, withStatus.success ? withStatus.data.status : undefined);
 }
 
+// The connection of a sync is not stored, as after
+// DELETED. Atlassian deletes the documents of a deleted connection, and a document that is sent
+// after that would stay.
+export class ConnectionGone extends Error {
+  constructor() {
+    super("the connection of the sync is not stored");
+    this.name = "ConnectionGone";
+  }
+}
+
 // Teamwork Graph takes at most 100 objects in a call of setObjects (out/utils/validators.js of
 // the SDK).
 const MAX_PER_REQUEST = 100;
@@ -51,7 +64,7 @@ function chunksOf<Item>(items: readonly Item[], size: number): Item[][] {
 // gone stays until the admin disconnects. The start of the sync is taken before the findings are
 // read: every document of the sync has it as its sequence number, and a sync that begins later
 // sends greater numbers, so its documents are the newer ones (review of f1fc994, M1).
-export async function syncFindings({ graph, findings, now }: SyncDeps, connectionId: string): Promise<SyncCounts> {
+export async function syncFindings({ graph, kv, findings, now }: SyncDeps, connectionId: string): Promise<SyncCounts> {
   const startedAt = now();
   const { findings: ofTheSite, unreadableProjects } = await findings();
   const documents = ofTheSite.map((ofAFinding) => findingToGraphObject(ofAFinding, startedAt));
@@ -59,6 +72,12 @@ export async function syncFindings({ graph, findings, now }: SyncDeps, connectio
   let accepted = 0;
   let rejected = 0;
   for (const batch of chunksOf(documents, MAX_PER_REQUEST)) {
+    // DELETED deletes the record of the connection, and the record is
+    // read with a get before every batch. A batch whose read came before the delete is still
+    // sent: at most 100 documents.
+    if ((await kv.get(connectionKey(connectionId))) === undefined) {
+      throw new ConnectionGone();
+    }
     const answer = await graph.setObjects({ connectionId, objects: batch });
     if (!answer.success) {
       throw refusalOf("setObjects", answer.originalError);
