@@ -37,7 +37,8 @@ type ShapeOfAnId = { type: string; length?: number; colon?: boolean; slash?: boo
 
 // At the first Connect on a tenant the connector did not take the request, and its
 // log could not say why. fields: the fields that were not taken. topLevelFields: the names of the
-// fields that came. No value of the request is in the line.
+// fields that came, of the names that the connector knows. fieldsNotNamed: how many other fields
+// came. No value of the request is in the line.
 type NotUnderstood = { error: "RequestNotUnderstood"; fields: string[]; request: string; topLevelFields: string[]; fieldsNotNamed?: number; connectionId: ShapeOfAnId };
 
 // The lines that the connector logs. A sync is logged as its numbers (spec, "Sinkron
@@ -70,10 +71,21 @@ const FULL_INGESTION: types.ForgeTaskType = "entity_ingestion_full";
 // Spec, "onConnectionChange": every 5 minutes.
 const EVERY_FIVE_MINUTES: types.ScheduleInterval = { value: 5, timeUnit: "minutes" };
 
+// A surrogate without its pair has no UTF-8 of its own
+// and is hashed as U+FFFD, so two ids that differ only in such a character would share every key.
+// An id that is hashed into a key must be well-formed text. String.prototype.isWellFormed is not
+// in the library of the compiler target (ES2022), so the same is asked with the Unicode property:
+// in Unicode mode a pair is one character, which is no surrogate.
+const SURROGATE_WITHOUT_ITS_PAIR = /\p{Surrogate}/u;
+
+function isWellFormedText(text: string): boolean {
+  return !SURROGATE_WITHOUT_ITS_PAIR.test(text);
+}
+
 // The SDK has no type for the request of a change. It takes a connection id as
 // any text that is not blank (validateRequiredString in out/utils/validators.js) and sends it in
 // a header. The id is in no key as it came (src/connector/keys.ts), so only its length is held.
-const ConnectionIdSchema = z.string().max(1024).regex(/\S/);
+const ConnectionIdSchema = z.string().max(1024).regex(/\S/).refine(isWellFormedText);
 // The ids of a scan and of an execution have no documented form: they are in no key as they come
 // and go back as they came.
 const ID_OF_THE_PLATFORM = z.string().min(1).max(512);
@@ -89,7 +101,7 @@ const ConnectionChangeSchema = z.object({
 const TaskRunSchema = z.object({
   connectionId: ConnectionIdSchema,
   taskId: z.string().regex(UUID),
-  scanId: ID_OF_THE_PLATFORM,
+  scanId: ID_OF_THE_PLATFORM.refine(isWellFormedText),
   taskExecutionId: ID_OF_THE_PLATFORM,
 });
 
@@ -117,13 +129,29 @@ function shapeOfAnId(id: unknown): ShapeOfAnId {
 }
 
 const FieldsOfARequestSchema = z.record(z.string(), z.unknown());
-// The name of a field is logged only when it is a plain name. Any other is counted.
-const NAME_OF_A_FIELD = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
+// The name of a field is a text of the caller, as its
+// value is, and a plain name can be a value. A log line has a name only when it is of this list:
+// the fields that Forge names for a change and for a run of a task, and
+// payload, under which a request comes when it is nested the wrong way.
+// Every other field is counted.
+const FIELDS_KNOWN_OF_A_REQUEST: ReadonlySet<string> = new Set([
+  "action",
+  "appId",
+  "configProperties",
+  "connectionId",
+  "connectorFormFields",
+  "environmentId",
+  "extensionKey",
+  "payload",
+  "scanId",
+  "taskExecutionId",
+  "taskId",
+]);
 
 function notUnderstood(request: unknown, error: z.ZodError): NotUnderstood {
   const given = FieldsOfARequestSchema.safeParse(request);
   const names = given.success ? Object.keys(given.data).sort() : [];
-  const named = names.filter((name) => NAME_OF_A_FIELD.test(name));
+  const named = names.filter((name) => FIELDS_KNOWN_OF_A_REQUEST.has(name));
   return {
     error: "RequestNotUnderstood",
     fields: fieldsOf(error),

@@ -54,3 +54,19 @@ test.each([
 ])("$what is logged as UnexpectedError", ({ thrown }) => {
   expect(knownNameOf(thrown)).toBe("UnexpectedError");
 });
+
+// Review of e461949, Nit 1: the name is read once. A name that is read a second time can be
+// another text than the one that was looked up.
+test("the name of an error is read once", () => {
+  let reads = 0;
+  const thrown = new Error("synthetic");
+  Object.defineProperty(thrown, "name", {
+    get: () => {
+      reads += 1;
+      return reads === 1 ? "TypeError" : "leak-synthetic-connection-id";
+    },
+  });
+
+  expect(knownNameOf(thrown)).toBe("TypeError");
+  expect(reads).toBe(1);
+});

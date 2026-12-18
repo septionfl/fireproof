@@ -455,6 +455,19 @@ test.each([
     request: { action: "CREATED", "synthetic.person@example.org": "synthetic-secret" },
     line: { fields: ["connectionId"], request: "object", topLevelFields: ["action"], fieldsNotNamed: 1, connectionId: { type: "undefined" } },
   },
+  {
+    // Review of e461949, Nit 1: the name of a field is a text of the caller, and can be a value.
+    name: "a field whose name is its connection id",
+    request: { action: "PAUSED", connectionId: "syntheticPrivate01", syntheticPrivate01: true },
+    line: { fields: ["action"], request: "object", topLevelFields: ["action", "connectionId"], fieldsNotNamed: 1, connectionId: textOf(18) },
+  },
+  {
+    // Review of e461949, Nit 2: a surrogate without its pair has no UTF-8 of its own, so two ids
+    // that differ in one would share the SHA-256 of a key.
+    name: "a connection id with a surrogate that has no pair",
+    request: change("CREATED", "prefix\uD800"),
+    line: { fields: ["connectionId"], request: "object", topLevelFields: FIELDS_OF_A_CHANGE, connectionId: textOf(7, { other: true }) },
+  },
   { name: "no request", request: undefined, line: { fields: [], request: "undefined", topLevelFields: [], connectionId: { type: "undefined" } } },
   { name: "a request that is a text", request: "synthetic-secret", line: { fields: [], request: "string", topLevelFields: [], connectionId: { type: "undefined" } } },
 ])("a change with $name is refused, and the log says what came without a value of it", async ({ request, line }) => {
@@ -1068,6 +1081,23 @@ test.each([
     request: run("scan-1", "execution-1", TASK_1, `synthetic:connection/${"c".repeat(1004)}`),
     line: { fields: ["connectionId"], request: "object", topLevelFields: FIELDS_OF_A_RUN, connectionId: textOf(1025, { colon: true, slash: true }) },
   },
+  {
+    // Review of e461949, Nit 2.
+    name: "a scan id with a surrogate that has no pair",
+    request: run("scan-\uD800", "execution-1"),
+    line: { fields: ["scanId"], request: "object", topLevelFields: FIELDS_OF_A_RUN, connectionId: textOf(12) },
+  },
+  {
+    name: "a connection id with a surrogate that has no pair",
+    request: run("scan-1", "execution-1", TASK_1, "prefix\uD801"),
+    line: { fields: ["connectionId"], request: "object", topLevelFields: FIELDS_OF_A_RUN, connectionId: textOf(7, { other: true }) },
+  },
+  {
+    // Review of e461949, Nit 1.
+    name: "a field that the connector does not know",
+    request: { connectionId: "connection-1", taskId: TASK_1, taskExecutionId: "execution-1", syntheticPrivate01: true },
+    line: { fields: ["scanId"], request: "object", topLevelFields: ["connectionId", "taskExecutionId", "taskId"], fieldsNotNamed: 1, connectionId: textOf(12) },
+  },
 ])("a run with $name is refused without a call of Teamwork Graph, and the log says what came without a value of it", async ({ request, line }) => {
   const { deps, graph, lines } = connectorOf(findingsForGraph(1));
 
@@ -1210,4 +1240,16 @@ test("a run of a task that the record of its connection does not name sends noth
   expect(graph.requests.setObjects).toEqual([]);
   expect(statusesOf(graph)).toEqual([["failure", "ENTITY_NOT_FOUND"]]);
   expect(lines).toEqual([{ handler: "taskRunner", error: "ConnectionGone" }]);
+});
+
+// Review of e461949, Nit 2: a character outside the first plane is two surrogates that belong
+// together, which is well-formed text.
+test("a connection id and a scan id with a character of two surrogates are taken", async () => {
+  const { deps, graph } = connectorOf(findingsForGraph(1));
+  const connectionId = "synthetic-\uD83D\uDE00";
+
+  expect(await onConnectionChange(deps, change("CREATED", connectionId))).toEqual({ success: true });
+  expect(await taskRunner(deps, run("scan-\uD83D\uDE00", "execution-1", TASK_1, connectionId))).toEqual({ success: true });
+
+  expect(graph.requests.setObjects).toHaveLength(1);
 });

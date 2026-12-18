@@ -45,5 +45,11 @@ const KNOWN_NAMES: ReadonlySet<string> = new Set([
 // What a log line calls an error: its name when that is known, and UnexpectedError for every
 // other error and for a value that is no error.
 export function knownNameOf(error: unknown): string {
-  return error instanceof Error && KNOWN_NAMES.has(error.name) ? error.name : "UnexpectedError";
+  if (!(error instanceof Error)) {
+    return "UnexpectedError";
+  }
+  // The name is read once. An error can answer a second
+  // read with another text than the one that was looked up.
+  const { name } = error;
+  return KNOWN_NAMES.has(name) ? name : "UnexpectedError";
 }
