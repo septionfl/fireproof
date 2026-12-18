@@ -1,7 +1,6 @@
 import type { KvLike } from "../adapters/kv-types";
-import { openKvsRepository } from "../adapters/kvs-repo";
+import { openKvsRepository, StoredValueError } from "../adapters/kvs-repo";
 import { getAssessmentView } from "../app/assessment";
-import { RepositoryError } from "../app/repository";
 import type { FindingForGraph } from "./map";
 import type { PrefixKv } from "./ports";
 
@@ -74,9 +73,11 @@ async function findingsOfProject(kv: KvLike, projectId: string, siteUrl: string,
   return findings;
 }
 
-// Every finding of every project of the site, as the mapper takes it. A project whose
-// stored data cannot be read is counted and left out, as its page shows no finding
-// either; the other projects are read. Any other error ends the read.
+// Every finding of every project of the site, as the mapper takes it. A project with a
+// stored value that cannot be read is counted and left out, as its page shows no
+// finding either; the other projects are read. Any other error ends the read.
+// That is also so when the storage itself fails, which
+// says nothing of what the project holds; the sync then fails and is tried again.
 export async function findingsOfEveryProject({ kv, now, siteUrl }: ReadDeps): Promise<FindingsOfTheSite> {
   const projectIds = await projectIdsOf(kv);
   if (projectIds.length === 0) {
@@ -90,7 +91,7 @@ export async function findingsOfEveryProject({ kv, now, siteUrl }: ReadDeps): Pr
     try {
       findings.push(...(await findingsOfProject(appData, projectId, site, now)));
     } catch (error) {
-      if (!(error instanceof RepositoryError)) {
+      if (!(error instanceof StoredValueError)) {
         throw error;
       }
       unreadableProjects += 1;

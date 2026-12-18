@@ -1,13 +1,15 @@
 import { expect, test } from "vitest";
 
-import { openKvsRepository } from "../../src/adapters/kvs-repo";
+import { openKvsRepository, StorageError } from "../../src/adapters/kvs-repo";
 import { importBundle } from "../../src/app/assessment";
 import type { Repository } from "../../src/app/repository";
 import { runCheck } from "../../src/app/revalidate";
+import type { PrefixKv } from "../../src/connector/ports";
 import { findingsOfEveryProject } from "../../src/connector/read";
 import { buildSampleBundle } from "../../src/sample/sample-bundle";
 import { fakePrefixKv, type FakePrefixKv } from "../helpers/fake-prefix-kv";
 import { seqGen } from "../helpers/generation-ids";
+import { kvWithGetFault } from "../helpers/observed-kv";
 
 const SITE = "https://example.atlassian.net";
 const IMPORTED_AT = "2026-12-10T03:00:00.000Z";
@@ -20,7 +22,7 @@ async function projectWithTheSample(kv: FakePrefixKv, projectId: string): Promis
   return repo;
 }
 
-function read(kv: FakePrefixKv): ReturnType<typeof findingsOfEveryProject> {
+function read(kv: PrefixKv): ReturnType<typeof findingsOfEveryProject> {
   return findingsOfEveryProject({ kv, now: () => NOW, siteUrl: () => Promise.resolve(SITE) });
 }
 
@@ -118,6 +120,28 @@ test("a project whose stored data cannot be read is counted, and the other proje
 
   expect(unreadableProjects).toBe(1);
   expect(new Set(findings.map((given) => given.projectId))).toEqual(new Set(["10001"]));
+});
+
+// Review of f1fc994, M2: that KVS failed says nothing of what a project holds. Such a read ends
+// with the error of the repository, so that the sync fails and is tried again; the project is
+// not counted as one whose data cannot be read.
+test("a failure of the storage ends the read with a StorageError, and counts no project as unreadable", async () => {
+  const kv = fakePrefixKv();
+  await projectWithTheSample(kv, "10000");
+  await projectWithTheSample(kv, "10001");
+  const withAnOutage: PrefixKv = {
+    ...kvWithGetFault(
+      kv,
+      (key) => key === "v1:p:10000:generation",
+      () => Promise.reject(new Error("synthetic outage")),
+    ),
+    keysWithPrefix: (prefix) => kv.keysWithPrefix(prefix),
+  };
+
+  const failure: unknown = await read(withAnOutage).catch((error: unknown) => error);
+
+  expect(failure).toBeInstanceOf(StorageError);
+  expect(failure).toMatchObject({ name: "StorageError", key: "v1:p:10000:generation" });
 });
 
 test("an error that is not of the repository ends the read", async () => {
