@@ -56,7 +56,7 @@ test("the two functions of the connector are the two exports of its entry", () =
 // document, so the scope to delete is not asked for. No egress. The whole list of scopes is held
 // by tests/resolvers/issue-panel.test.ts.
 test("the manifest has the scopes of Teamwork Graph to read and to write, none to delete, and no egress", () => {
-  expect(lines.filter((line) => line.includes(":object:"))).toEqual(["    - read:object:jira", "    - write:object:jira"]);
+  expect(lines.filter((line) => line.startsWith("    - ") && line.includes(":object:"))).toEqual(["    - read:object:jira", "    - write:object:jira"]);
   expect(lines.filter((line) => line.trim() === "external:")).toEqual([]);
 });
 

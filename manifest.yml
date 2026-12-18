@@ -144,8 +144,9 @@ resources:
   - key: issue-panel-ui
     path: src/frontend/issue-panel.tsx
 permissions:
-  # D-56: the last three are those of Teamwork Graph. The connector adds no scope of the Jira REST
-  # API and no egress.
+  # D-56: the last two are those of Teamwork Graph. Point 13: the connector deletes no document,
+  # so it does not ask for delete:object:jira. It adds no scope of the Jira REST API and no
+  # egress.
   scopes:
     - read:jira-work
     - write:jira-work
@@ -153,7 +154,6 @@ permissions:
     - storage:app
     - read:object:jira
     - write:object:jira
-    - delete:object:jira
 app:
   runtime:
     # D-25: same major version as local Node v24.23.0; the fallback is nodejs22.x.
