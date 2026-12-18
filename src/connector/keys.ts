@@ -23,6 +23,12 @@ export function taskKey(taskId: string): string {
   return `${CONNECTOR}task:${taskId}`;
 }
 
+// The lease of a connection, one key for each window of time
+// (src/connector/lease.ts). window is the number of the window since 1970.
+export function leaseKey(connectionId: string, window: number): string {
+  return `${CONNECTOR}lease:${digestOf(connectionId)}:${String(window)}`;
+}
+
 // One key for each scan that a task runner took.
 export function scanPrefix(connectionId: string): string {
   return `${CONNECTOR}scan:${digestOf(connectionId)}:`;

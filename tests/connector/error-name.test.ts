@@ -3,9 +3,10 @@ import { expect, test } from "vitest";
 import { KeyExistsError } from "../../src/adapters/kv-types";
 import { StorageError, StoredValueError } from "../../src/adapters/kvs-repo";
 import { knownNameOf } from "../../src/connector/error-name";
-import { ConnectorStateUnreadable, TaskNotKnown } from "../../src/connector/handlers";
+import { TaskNotKnown } from "../../src/connector/handlers";
 import { AppDataIsReadOnly } from "../../src/connector/read";
 import { SiteUrlUnavailable } from "../../src/connector/site-url";
+import { ConnectorStateUnreadable } from "../../src/connector/stored";
 import { ConnectionGone, EveryDocumentRejected, GraphRefused } from "../../src/connector/sync";
 
 function errorNamed(name: string): Error {

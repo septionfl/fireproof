@@ -7,6 +7,7 @@ import { knownNameOf } from "./error-name";
 import { connectionKey, digestOf, forEachKey, scanKey, scanPrefix, taskKey } from "./keys";
 import type { GraphPort, PrefixKv } from "./ports";
 import { SiteUrlUnavailable, textOf } from "./site-url";
+import { ConnectorStateUnreadable, storedAs } from "./stored";
 import { ConnectionGone, EveryDocumentRejected, GraphRefused, refusalOf, SyncFailed, syncFindings, type GraphOperation, type SyncCounts, type SyncDeps } from "./sync";
 
 export type ConnectorDeps = SyncDeps & {
@@ -47,17 +48,6 @@ export type ConnectorAnswer = { success: boolean; message?: string };
 
 // The page has this text for a failure without a text of its own; the connector has no other.
 const FAILED: ConnectorAnswer = { success: false, message: COULD_NOT_COMPLETE };
-
-// The connector found a record in the storage that it did not write in this form.
-export class ConnectorStateUnreadable extends Error {
-  readonly key: string;
-
-  constructor(key: string) {
-    super(`${key} does not hold what the connector stores there`);
-    this.name = "ConnectorStateUnreadable";
-    this.key = key;
-  }
-}
 
 // The task runner was given a task that the connector did not schedule for this connection.
 export class TaskNotKnown extends Error {
@@ -157,14 +147,6 @@ function failureOf(error: unknown): Failure {
     return { ...named, gateway: textOf(error.gateway), jira: textOf(error.jira) };
   }
   return named;
-}
-
-function storedAs<Stored>(schema: z.ZodType<Stored>, key: string, value: unknown): Stored {
-  const parsed = schema.safeParse(value);
-  if (!parsed.success) {
-    throw new ConnectorStateUnreadable(key);
-  }
-  return parsed.data;
 }
 
 // A connection has one root task, and scheduling under its id

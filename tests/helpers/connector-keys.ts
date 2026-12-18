@@ -17,3 +17,9 @@ export function scanPrefixOf(connectionId: string): string {
 export function scanKeyOf(connectionId: string, scanId: string): string {
   return `${scanPrefixOf(connectionId)}${sha256(scanId)}`;
 }
+
+// The lease of a connection in one window of 16 minutes; window is the number of
+// the window since 1970.
+export function leaseKeyOf(connectionId: string, window: number): string {
+  return `v1:twg:lease:${sha256(connectionId)}:${String(window)}`;
+}
