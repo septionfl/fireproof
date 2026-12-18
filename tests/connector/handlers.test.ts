@@ -1,6 +1,7 @@
 import { types } from "@forge/teamwork-graph";
 import { expect, test } from "vitest";
 
+import { KeyExistsError } from "../../src/adapters/kv-types";
 import { onConnectionChange, taskRunner, type ConnectorDeps, type ConnectorLogLine } from "../../src/connector/handlers";
 import type { FindingForGraph } from "../../src/connector/map";
 import { SiteUrlUnavailable } from "../../src/connector/site-url";
@@ -134,12 +135,57 @@ test("UPDATED schedules the task of the connection again under the same id", asy
   expect(keysOf(kv).filter((key) => key.startsWith("v1:twg:task:"))).toEqual([`v1:twg:task:${TASK_1}`]);
 });
 
-test("two changes of one connection at the same time schedule one task id", async () => {
-  const { deps, graph } = connectorOf(findingsForGraph(1));
+// Review of f1fc994, n1: one of the two writes the record of the connection, and the other reads
+// the id that it wrote. Both succeed, both schedule under that id, and one TaskInfo is stored.
+test("two changes of one connection at the same time both succeed and schedule the same task id twice", async () => {
+  const { deps, graph, kv } = connectorOf(findingsForGraph(1));
 
-  await Promise.all([onConnectionChange(deps, change("CREATED")), onConnectionChange(deps, change("UPDATED"))]);
+  const answers = await Promise.all([onConnectionChange(deps, change("CREATED")), onConnectionChange(deps, change("UPDATED"))]);
 
-  expect(new Set(graph.requests.scheduleOrUpdateTask.map((request) => request.task.taskId)).size).toBe(1);
+  expect(answers).toEqual([{ success: true }, { success: true }]);
+  expect(graph.requests.scheduleOrUpdateTask.map((request) => request.task.taskId)).toEqual([TASK_1, TASK_1]);
+  expect(kv.entries().get(connectionKeyOf("connection-1"))).toEqual({ connectionId: "connection-1", taskId: TASK_1 });
+  expect(keysOf(kv).filter((key) => key.startsWith("v1:twg:task:"))).toEqual([`v1:twg:task:${TASK_1}`]);
+});
+
+// Review of f1fc994, n1: the change that lost the write reads the record again, and that read
+// fails. It schedules nothing and fails; the change that won is not touched by it.
+test("of two changes at the same time, the one whose read after the conflict fails schedules nothing and fails", async () => {
+  const { deps, graph, kv, lines } = connectorOf(findingsForGraph(1));
+  let conflicts = 0;
+  let failedReads = 0;
+  const failingAfterTheConflict: ConnectorDeps = {
+    ...deps,
+    kv: {
+      ...kv,
+      async set(key, value, opts) {
+        try {
+          await kv.set(key, value, opts);
+        } catch (error) {
+          conflicts += error instanceof KeyExistsError ? 1 : 0;
+          throw error;
+        }
+      },
+      get(key) {
+        if (conflicts > failedReads && key === connectionKeyOf("connection-1")) {
+          failedReads += 1;
+          return Promise.reject(Object.assign(new Error("synthetic outage"), { name: "ForgeKvsError" }));
+        }
+        return kv.get(key);
+      },
+    },
+  };
+
+  const answers = await Promise.all([onConnectionChange(failingAfterTheConflict, change("CREATED")), onConnectionChange(failingAfterTheConflict, change("UPDATED"))]);
+
+  expect([conflicts, failedReads]).toEqual([1, 1]);
+  expect(answers).toEqual([{ success: true }, COULD_NOT_COMPLETE]);
+  expect(graph.requests.scheduleOrUpdateTask.map((request) => request.task.taskId)).toEqual([TASK_1]);
+  expect(keysOf(kv).filter((key) => key.startsWith("v1:twg:task:"))).toEqual([`v1:twg:task:${TASK_1}`]);
+  expect(lines).toEqual([
+    { handler: "onConnectionChange", error: "ForgeKvsError" },
+    { handler: "onConnectionChange", accepted: 1, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 },
+  ]);
 });
 
 test("a second connection has a task of its own", async () => {
