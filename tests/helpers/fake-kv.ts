@@ -1,7 +1,7 @@
 import { KeyExistsError, type KvLike } from "../../src/adapters/kv-types";
 
-export function fakeKv(): KvLike {
-  const store = new Map<string, unknown>();
+// store: a fake that also lists its keys (fake-prefix-kv.ts) gives the map and reads it.
+export function fakeKv(store = new Map<string, unknown>()): KvLike {
   // Every operation yields one tick first, so concurrent callers really interleave.
   const tick = (): Promise<void> => Promise.resolve();
   return {

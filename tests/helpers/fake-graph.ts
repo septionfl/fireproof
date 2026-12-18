@@ -1,0 +1,104 @@
+import type { GraphPort } from "../../src/connector/ports";
+
+type Operation = keyof GraphPort;
+type Requests = { [Name in Operation]: Parameters<GraphPort[Name]>[0][] };
+
+export type FakeGraph = {
+  port: GraphPort;
+  // Every request of each operation, in call order.
+  requests: Requests;
+  // The ids of the documents that a connection holds now, in order.
+  documentIdsOf(connectionId: string): string[];
+  // The document of a connection with this id, as it was sent last.
+  documentOf(connectionId: string, id: string): unknown;
+  // From now on setObjects rejects a document with one of these ids.
+  rejectDocuments(ids: readonly string[]): void;
+  // From now on the operation answers as the SDK does when Teamwork Graph refuses the request.
+  failEvery(operation: Operation): void;
+  succeedAgain(operation: Operation): void;
+};
+
+const MAX_PER_REQUEST = 100;
+
+// Teamwork Graph as @forge/teamwork-graph 5.5.0 gives it: an operation checks its request before
+// it sends it and throws when the request is not valid (out/utils/validators.js), and answers a
+// refusal of the platform with an error text and never with a throw (out/utils/error-handling.js).
+// Every operation yields one tick first, so two syncs at the same time interleave.
+export function fakeGraph(): FakeGraph {
+  const documents = new Map<string, Map<string, unknown>>();
+  const requests: Requests = { setObjects: [], deleteObjectsByExternalId: [], scheduleOrUpdateTask: [], updateTaskStatus: [] };
+  const rejected = new Set<string>();
+  const failing = new Set<Operation>();
+  const tick = (): Promise<void> => Promise.resolve();
+  const documentsOf = (connectionId: string): Map<string, unknown> => {
+    const held = documents.get(connectionId) ?? new Map<string, unknown>();
+    documents.set(connectionId, held);
+    return held;
+  };
+  const assertAtMostAHundred = (items: readonly unknown[]): void => {
+    if (items.length > MAX_PER_REQUEST) {
+      throw new Error(`a request holds ${String(items.length)} items, and Teamwork Graph takes at most ${String(MAX_PER_REQUEST)}`);
+    }
+  };
+  return {
+    requests,
+    documentIdsOf: (connectionId) => [...documentsOf(connectionId).keys()].sort(),
+    documentOf: (connectionId, id) => structuredClone(documentsOf(connectionId).get(id)),
+    rejectDocuments(ids) {
+      ids.forEach((id) => rejected.add(id));
+    },
+    failEvery(operation) {
+      failing.add(operation);
+    },
+    succeedAgain(operation) {
+      failing.delete(operation);
+    },
+    port: {
+      async setObjects(request) {
+        assertAtMostAHundred(request.objects);
+        requests.setObjects.push(structuredClone(request));
+        await tick();
+        if (failing.has("setObjects")) {
+          return { success: false, error: "Failed to set objects: Forbidden - synthetic refusal" };
+        }
+        const accepted = request.objects.filter((object) => !rejected.has(object.id));
+        accepted.forEach((object) => documentsOf(request.connectionId).set(object.id, structuredClone(object)));
+        return {
+          success: true,
+          results: {
+            accepted: accepted.map((object) => ({ entityType: "atlassian:document", entityId: { id: object.id } })),
+            rejected: request.objects
+              .filter((object) => rejected.has(object.id))
+              .map((object) => ({ key: { entityType: "atlassian:document", entityId: { id: object.id } }, errors: [{ key: "url", message: "synthetic rejection" }] })),
+          },
+        };
+      },
+      async deleteObjectsByExternalId(request) {
+        assertAtMostAHundred(request.externalIds);
+        requests.deleteObjectsByExternalId.push(structuredClone(request));
+        await tick();
+        if (failing.has("deleteObjectsByExternalId")) {
+          return { success: false, error: "Failed to delete objects by external ID: Forbidden - synthetic refusal" };
+        }
+        request.externalIds.forEach((id) => documentsOf(request.connectionId).delete(id));
+        return { success: true };
+      },
+      async scheduleOrUpdateTask(request) {
+        requests.scheduleOrUpdateTask.push(structuredClone(request));
+        await tick();
+        if (failing.has("scheduleOrUpdateTask")) {
+          return { status: "", message: "", taskId: "", error: "Failed to schedule task: Forbidden - synthetic refusal" };
+        }
+        return { status: "ACCEPTED", message: "Task scheduled successfully", taskId: request.task.taskId };
+      },
+      async updateTaskStatus(request) {
+        requests.updateTaskStatus.push(structuredClone(request));
+        await tick();
+        if (failing.has("updateTaskStatus")) {
+          return { status: "", message: "", error: "Failed to update task status: Forbidden - synthetic refusal" };
+        }
+        return { status: "ACCEPTED", message: "Task status updated successfully" };
+      },
+    },
+  };
+}
