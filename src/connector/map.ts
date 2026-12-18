@@ -95,7 +95,9 @@ export function findingToGraphObject({ projectId, siteUrl, assessmentCreatedAt, 
     schemaVersion: "1.0",
     id: graphObjectId(projectId, finding.id),
     updateSequenceNumber: Date.parse(lastUpdatedAt),
-    displayName: `ContextGuard: ${claim.title} — ${VERDICT_LABELS[verdict]}`,
+    // The name of an artifact is not sent, so the key of the work item, which the
+    // text has too, tells apart the findings of one claim with one verdict.
+    displayName: `ContextGuard: ${claim.title} — ${VERDICT_LABELS[verdict]}${workItemKey === undefined ? "" : ` (${workItemKey})`}`,
     url: workItemKey === undefined ? siteUrl : `${siteUrl}/browse/${workItemKey}`,
     createdAt: earliestOf(assessmentCreatedAt, facts),
     lastUpdatedAt,

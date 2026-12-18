@@ -44,7 +44,8 @@ test("a finding with a work item and a check is one document, with the values of
     id: "10000-f_1",
     // 2026-12-12T04:05:06.007Z in milliseconds: the time of the check, which is the latest fact.
     updateSequenceNumber: 1797048306007,
-    displayName: "ContextGuard: Who requested the medication — Confirmed conflict",
+    // Review of bb92b43: the key of the work item ends the title.
+    displayName: "ContextGuard: Who requested the medication — Confirmed conflict (CG-7)",
     url: "https://example.atlassian.net/browse/CG-7",
     createdAt: "2026-12-10T01:00:00.000Z",
     lastUpdatedAt: "2026-12-12T04:05:06.007Z",
@@ -128,6 +129,7 @@ test.each([
   const object = findingToGraphObject(input({ finding: finding("f_1", { remediation }) }));
 
   expect(textOf(object).filter((line) => line.startsWith("Work item"))).toEqual([]);
+  expect(object.displayName).toBe("ContextGuard: Who requested the medication — Confirmed conflict");
   expect(object.url).toBe(SITE);
   // 2026-12-11T02:00:00.000Z. The time before which a retry is not offered is no fact of the past.
   expect(object.updateSequenceNumber).toBe(1796954400000);
@@ -137,7 +139,17 @@ test.each(["cg-7", "CG-07", "CG-7/../../x", "CG-7 and more", "-7", "C-7"])("a st
   const object = findingToGraphObject(input({ finding: finding("f_1", { remediation: created(issueKey) }) }));
 
   expect(textOf(object).filter((line) => line.startsWith("Work item"))).toEqual([]);
+  expect(object.displayName).toBe("ContextGuard: Who requested the medication — Confirmed conflict");
   expect(object.url).toBe(SITE);
+});
+
+// Review of bb92b43: the name of an artifact is not sent, so findings of one
+// claim with one verdict had one title. The key of the work item, which the text already has,
+// tells them apart.
+test("two findings of one claim with one verdict and a work item each have two titles", () => {
+  const titles = ["CG-7", "CG-8"].map((issueKey) => findingToGraphObject(input({ finding: finding("f_1", { remediation: created(issueKey) }) })).displayName);
+
+  expect(titles).toEqual(["ContextGuard: Who requested the medication — Confirmed conflict (CG-7)", "ContextGuard: Who requested the medication — Confirmed conflict (CG-8)"]);
 });
 
 test("the last check is the latest run, in whatever order the runs are given", () => {

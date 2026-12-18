@@ -182,7 +182,7 @@ To see that the sample is not hard-coded, import another input. On the assessmen
 
 If Rovo is available on the site, choose "Ask the Assurance Agent" on the assessment page to ask the agent about this project in Rovo Chat. You can also open the agent "ContextGuard Assurance Agent" from the Jira project and ask "Which claims need action after the specification upgrade, and why?". The agent reads the newest assessment in the project and only explains its results.
 
-Optional, and only after an admin has connected the Teamwork Graph connector (see "Rovo Search and Chat (Teamwork Graph)"): search in Rovo Search for "ContextGuard Dosage instructions". After step 9 the connector sends the finding of case-t as a document with the title "ContextGuard: Dosage instructions — Selected check passed", whose link is the work item of step 5. Allow up to 5 minutes after a change in ContextGuard, plus the time that Rovo needs to index.
+Optional, and only after an admin has connected the Teamwork Graph connector (see "Rovo Search and Chat (Teamwork Graph)"): search in Rovo Search for "ContextGuard Dosage instructions". After step 9 the connector sends the finding of case-t as a document whose title is "ContextGuard: Dosage instructions — Selected check passed", followed by the key of the work item of step 5 in brackets, and whose link is that work item. Allow up to 5 minutes after a change in ContextGuard, plus the time that Rovo needs to index.
 
 ## Rovo Search and Chat (Teamwork Graph)
 
@@ -190,7 +190,7 @@ ContextGuard has a connector for Atlassian’s Teamwork Graph. It is optional. W
 
 One finding is one document:
 
-- Title: "ContextGuard: <claim> — <verdict>", for example "ContextGuard: Dosage instructions — Confirmed conflict".
+- Title: "ContextGuard: <claim> — <verdict>", followed by the key of the Jira work item in brackets if the finding has one, for example "ContextGuard: Dosage instructions — Confirmed conflict (MHI-2)".
 - Text: the status (for example "Needs action"), the verdict, the claim with its path, the key of the Jira work item if the finding has one, the time of the last check if one was run, and the sentence "Only a passing check resolves a finding; ContextGuard doesn't change the work item's status in Jira."
 - Link: the Jira work item of the finding, or the Jira site if the finding has none.
 
@@ -212,7 +212,7 @@ At Connect the connector sends the findings of every Jira project of the site, a
 - Every finding is visible to everyone in the Atlassian workspace, also to a person who cannot browse the Jira project of the finding: the connector does not copy the permissions of Jira projects. The admin sees this declaration at Connect. Do not connect it on a site where findings must stay inside their project.
 - Rovo can be up to 5 minutes behind ContextGuard, plus the time that Rovo needs to index a document.
 - "Done in Jira, not verified" is not sent. A document gives the verdict of a finding; that its work item is Done in Jira without a passing check is shown only in ContextGuard.
-- Two findings of the same claim with the same verdict have the same title, because the name of an artifact is not sent. The key of the work item and the link tell them apart.
+- Two findings of the same claim with the same verdict have the same title as long as neither has a work item, because the name of an artifact is not sent. A finding with a work item has the key of that work item at the end of its title.
 - A finding without a work item links to the Jira site, not to the ContextGuard page of its project.
 - The two icons of the connector are files of this repository, which Atlassian Administration loads from GitHub.
 
