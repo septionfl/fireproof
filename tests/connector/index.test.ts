@@ -1,0 +1,145 @@
+import { afterEach, expect, test, vi } from "vitest";
+import { z } from "zod";
+
+import { kvsAsKvLike } from "../../src/adapters/kv";
+import { openKvsRepository } from "../../src/adapters/kvs-repo";
+import { importBundle } from "../../src/app/assessment";
+import { onConnectionChange, taskRunner } from "../../src/connector/index";
+import { buildSampleBundle } from "../../src/sample/sample-bundle";
+import { fakeForgeStorage } from "../helpers/fake-forge-storage";
+import { seqGen } from "../helpers/generation-ids";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const SITE_OF_JIRA = "ari:cloud:jira::site/synthetic-cloud-id";
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+type ToGateway = { target: unknown; method: string; path: string; connection: unknown; body: unknown };
+
+type Runtime = {
+  // Every request to the gateway of Atlassian, in call order: GraphQL and Teamwork Graph.
+  toGateway: ToGateway[];
+  storedKeys(): string[];
+};
+
+const InitSchema = z.object({ method: z.string().optional(), body: z.string().optional(), headers: z.record(z.string(), z.unknown()).optional() });
+const EntitiesSchema = z.object({ entities: z.array(z.object({ id: z.string() })) });
+
+// What the gateway answers. The paths and bodies of Teamwork Graph are the ones that
+// @forge/teamwork-graph 5.5.0 sends (out/graph.js and out/utils/endpoints.js): the path has the
+// text {contextAri} when the function runs for a Jira site, and Forge fills it in.
+function gatewayResponseTo(path: string, body: unknown, hostName: string | null): Response {
+  if (path === "/graphql") {
+    return Response.json({ data: { tenantContexts: hostName === null ? [null] : [{ hostName }] } });
+  }
+  if (path === "/graph/connector/{contextAri}/entities") {
+    const accepted = EntitiesSchema.parse(body).entities.map((entity) => ({ entityType: "atlassian:document", entityId: { id: entity.id } }));
+    return Response.json({ accepted, rejected: [], validEntities: [] });
+  }
+  if (path === "/graph/connector/{contextAri}/task/schedule") {
+    return Response.json({ status: "ACCEPTED", message: "synthetic" }, { status: 202 });
+  }
+  if (/^\/graph\/connector\/\{contextAri\}\/scan\/[^/]+\/taskExecution\/[^/]+\/status$/.test(path)) {
+    return Response.json({ status: "ACCEPTED", message: "synthetic" }, { status: 202 });
+  }
+  return new Response(null, { status: 404 });
+}
+
+// The runtime of Forge, as @forge/api, @forge/kvs and @forge/teamwork-graph reach it: one
+// function for every request (tests/rovo/index.test.ts), and the context of the installation.
+// hostName null: the gateway knows no tenant for the cloud id.
+function forgeRuntime(hostName: string | null = "example.atlassian.net"): Runtime {
+  const storage = fakeForgeStorage();
+  const toGateway: ToGateway[] = [];
+  vi.stubGlobal("__forge_runtime__", {
+    contextAri: SITE_OF_JIRA,
+    lambdaContext: {},
+    appContext: {
+      appId: "synthetic-app",
+      environmentId: "synthetic-environment",
+      installationId: "synthetic-installation",
+      installation: { ari: { installationId: "synthetic-installation" }, contexts: [{ cloudId: "synthetic-cloud-id", toString: () => SITE_OF_JIRA }] },
+    },
+  });
+  vi.stubGlobal("__forge_fetch__", (target: object, path: string, init: unknown) => {
+    const { method = "GET", body = "", headers = {} } = InitSchema.parse(init);
+    if ("remote" in target && target.remote === "stargate") {
+      const sent: unknown = body === "" ? undefined : JSON.parse(body);
+      toGateway.push({ target, method, path, connection: headers["Atl-Connection-Id"], body: sent });
+      return Promise.resolve(gatewayResponseTo(path, sent, hostName));
+    }
+    return storage.fetch(target, path, { body });
+  });
+  return { toGateway, storedKeys: () => [...storage.stored.keys()].sort() };
+}
+
+async function projectWithTheSample(projectId: string): Promise<void> {
+  const repo = await openKvsRepository(kvsAsKvLike, projectId, seqGen());
+  await importBundle({ repo, now: () => "2026-12-10T03:00:00.000Z" }, buildSampleBundle(), { accountId: "synthetic-account-1" }, "BUNDLED");
+}
+
+function logged(spy: { mock: { calls: unknown[][] } }): unknown[] {
+  return spy.mock.calls.map(([line]) => (typeof line === "string" ? (JSON.parse(line) as unknown) : line));
+}
+
+const AS_APP = { type: "fpp", provider: "app", remote: "stargate" };
+
+test("Connect schedules the task and sends the findings of the site to Teamwork Graph as the app", async () => {
+  const runtime = forgeRuntime();
+  const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+  await projectWithTheSample("10000");
+
+  expect(await onConnectionChange({ action: "CREATED", connectionId: "connection-1", configProperties: {} })).toEqual({ success: true });
+
+  const [schedule, site, entities] = runtime.toGateway;
+  expect(runtime.toGateway).toHaveLength(3);
+  expect(schedule).toMatchObject({
+    target: AS_APP,
+    method: "PUT",
+    path: "/graph/connector/{contextAri}/task/schedule",
+    connection: "connection-1",
+    body: { connectionId: "connection-1", scheduleInterval: { value: 5, timeUnit: "minutes" }, task: { taskType: "entity_ingestion_full", taskId: expect.stringMatching(UUID_V4) as unknown } },
+  });
+  expect(site).toMatchObject({ target: AS_APP, method: "POST", path: "/graphql", body: { variables: { cloudIds: ["synthetic-cloud-id"] } } });
+  expect(entities).toMatchObject({ target: AS_APP, method: "POST", path: "/graph/connector/{contextAri}/entities", connection: "connection-1" });
+  const sent = z.object({ entities: z.array(z.object({ id: z.string(), url: z.string(), displayName: z.string() })) }).parse(entities.body).entities;
+  expect(sent).toHaveLength(7);
+  expect(new Set(sent.map((document) => document.url))).toEqual(new Set(["https://example.atlassian.net"]));
+  expect(sent.map((document) => document.displayName)).toContain("ContextGuard: Dosage instructions — Revalidation required");
+  expect(runtime.storedKeys().filter((key) => key.startsWith("v1:twg:sent:connection-1:10000-f_"))).toHaveLength(7);
+  // The one line of a sync, with numbers only.
+  expect(logged(info)).toEqual([{ handler: "onConnectionChange", accepted: 7, rejected: 0, deleted: 0, unreadableProjects: 0 }]);
+});
+
+test("a run of the scheduled task syncs and reports its status under the ids of the run", async () => {
+  const runtime = forgeRuntime();
+  vi.spyOn(console, "info").mockImplementation(() => undefined);
+  await projectWithTheSample("10000");
+  await onConnectionChange({ action: "CREATED", connectionId: "connection-1" });
+  const taskId = z.object({ task: z.object({ taskId: z.string() }) }).parse(runtime.toGateway[0]?.body).task.taskId;
+
+  expect(await taskRunner({ connectionId: "connection-1", taskId, scanId: "scan-1", taskExecutionId: "execution-1", connectorFormFields: {} })).toEqual({ success: true });
+
+  expect(runtime.toGateway.at(-1)).toMatchObject({
+    target: AS_APP,
+    method: "POST",
+    path: "/graph/connector/{contextAri}/scan/scan-1/taskExecution/execution-1/status",
+    connection: "connection-1",
+    body: { connectionId: "connection-1", status: "success", task: { taskId } },
+  });
+});
+
+// Without the site no link can be built, so nothing is sent, and the log says why.
+test("a site that the gateway does not name sends nothing and is logged as an error", async () => {
+  const runtime = forgeRuntime(null);
+  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  await projectWithTheSample("10000");
+
+  expect(await onConnectionChange({ action: "CREATED", connectionId: "connection-1" })).toEqual({ success: true });
+
+  expect(runtime.toGateway.map((sent) => sent.path)).toEqual(["/graph/connector/{contextAri}/task/schedule", "/graphql"]);
+  expect(logged(error)).toEqual([{ handler: "onConnectionChange", error: "SiteUrlUnavailable", reason: "NO_HOST_NAME" }]);
+});

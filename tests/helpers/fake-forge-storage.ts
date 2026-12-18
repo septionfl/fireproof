@@ -9,11 +9,41 @@ const storageRequest = z.object({
   options: z.object({ keyPolicy: z.string().optional() }).optional(),
 });
 
+// What kvs.query().where("key", WhereConditions.beginsWith(prefix)).limit(n).cursor(c).getMany()
+// sends (out/query.js and out/conditions.js of @forge/kvs 2.1.4).
+const queryRequest = z.object({
+  limit: z.number().int().optional(),
+  after: z.string().optional(),
+  where: z.tuple([z.object({ property: z.literal("key"), condition: z.literal("BEGINS_WITH"), values: z.tuple([z.string()]) })]),
+});
+
+// The reference of the query: 10 results in a page unless a limit is given, and at most 100.
+const DEFAULT_PAGE = 10;
+const MAX_PAGE = 100;
+
 function errorResponse(status: number, code: string): Response {
   return Response.json({ code, message: code }, { status });
 }
 
+// The answer has the results as data and, when more follow, a cursor (out/storage-api.js). The
+// cursor of this fake is the last key of the page.
+function respondToQuery(stored: Map<string, unknown>, body: string): Response {
+  const { limit = DEFAULT_PAGE, after, where } = queryRequest.parse(JSON.parse(body));
+  if (limit < 1 || limit > MAX_PAGE) {
+    return errorResponse(400, "INVALID_LIMIT");
+  }
+  const [{ values }] = where;
+  const keys = [...stored.keys()].filter((key) => key.startsWith(values[0])).sort();
+  const start = after === undefined ? 0 : keys.indexOf(after) + 1;
+  const page = keys.slice(start, start + limit);
+  const cursor = start + limit < keys.length ? page.at(-1) : undefined;
+  return Response.json({ data: page.map((key) => ({ key, value: stored.get(key) })), ...(cursor === undefined ? {} : { cursor }) });
+}
+
 function respondTo(stored: Map<string, unknown>, path: string, body: string): Response {
+  if (path === "/api/v1/query") {
+    return respondToQuery(stored, body);
+  }
   const { key, value, options } = storageRequest.parse(JSON.parse(body));
   switch (path) {
     case "/api/v1/get":

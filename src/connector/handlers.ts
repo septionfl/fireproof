@@ -5,6 +5,7 @@ import { KeyExistsError } from "../adapters/kv-types";
 import { COULD_NOT_COMPLETE } from "../resolvers/handlers";
 import { connectionKey, forEachKey, scanKey, scanPrefix, sentPrefix, taskKey } from "./keys";
 import type { GraphPort, PrefixKv } from "./ports";
+import { SiteUrlUnavailable } from "./site-url";
 import { GraphRefused, refusalOf, syncFindings, type GraphOperation, type SyncCounts, type SyncDeps } from "./sync";
 
 export type ConnectorDeps = SyncDeps & {
@@ -15,7 +16,7 @@ export type ConnectorDeps = SyncDeps & {
 
 type HandlerName = "onConnectionChange" | "taskRunner";
 
-type Failure = { error: string; key?: string; operation?: GraphOperation; status?: number; fields?: string[] };
+type Failure = { error: string; key?: string; operation?: GraphOperation; reason?: string; status?: number; fields?: string[] };
 
 // The two lines that the connector logs. A sync is logged as its numbers (spec, "Sinkron
 // penuh"), a failure as the name of its error. Neither holds a document, a request or a text that
@@ -91,6 +92,9 @@ function failureOf(error: unknown): Failure {
   }
   if (error instanceof ConnectorStateUnreadable) {
     return { error: error.name, key: error.key };
+  }
+  if (error instanceof SiteUrlUnavailable) {
+    return { error: error.name, reason: error.reason, ...(error.status === undefined ? {} : { status: error.status }) };
   }
   return { error: error instanceof Error ? error.name : typeof error };
 }

@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 
 import { onConnectionChange, taskRunner, type ConnectorDeps, type ConnectorLogLine } from "../../src/connector/handlers";
 import type { FindingForGraph } from "../../src/connector/map";
+import { SiteUrlUnavailable } from "../../src/connector/site-url";
 import { fakeGraph, type FakeGraph } from "../helpers/fake-graph";
 import { fakePrefixKv, type FakePrefixKv } from "../helpers/fake-prefix-kv";
 import { documentId, findingsForGraph } from "../helpers/graph-findings";
@@ -283,6 +284,15 @@ test("an error of the read of the findings reports failure too", async () => {
 
   expect(graph.requests.updateTaskStatus.map((request) => [request.status, request.failureReason])).toEqual([["failure", "RETRYABLE_ERROR"]]);
   expect(lines.at(-1)).toEqual({ handler: "taskRunner", error: "TypeError" });
+});
+
+test("a site that is not known is logged with the step at which it was not found", async () => {
+  const { deps, lines } = connectorOf(findingsForGraph(1));
+  await onConnectionChange(deps, change("CREATED"));
+
+  await taskRunner({ ...deps, findings: () => Promise.reject(new SiteUrlUnavailable("REQUEST_REFUSED", 403)) }, run("scan-1", "execution-1"));
+
+  expect(lines.at(-1)).toEqual({ handler: "taskRunner", error: "SiteUrlUnavailable", reason: "REQUEST_REFUSED", status: 403 });
 });
 
 // A scan that failed is not done: a delivery of it that comes later must not report success
