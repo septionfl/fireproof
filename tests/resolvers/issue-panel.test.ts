@@ -51,7 +51,8 @@ test("the function of the panel is the third function of the manifest, and its k
   const end = lines.findIndex((line, index) => index > start && /^ {0,2}\S/.test(line));
   const keys = lines.slice(start + 1, end).flatMap((line) => /^ {4}- key: (\S+)$/.exec(line)?.slice(1) ?? []);
 
-  expect(keys).toEqual(["resolver", "rovo-status", "issue-panel"]);
+  // The two functions of the connector come after it.
+  expect(keys).toEqual(["resolver", "rovo-status", "issue-panel", "connector-change", "connector-task"]);
   expect(keys.filter((key) => key.length > 23)).toEqual([]);
 });
 
@@ -72,12 +73,21 @@ test("the module of the project page is as it was before the panel", () => {
   expect(manifest).toContain("  - key: main\n    path: src/frontend/index.tsx\n");
 });
 
-// The panel needs no scope that the app did not have. These are the original four.
-test("the scopes of the manifest are the four that it had before the panel", () => {
+// The panel needs no scope that the app did not have: the first four are the original scopes.
+// The connector adds the three scopes of Teamwork Graph, and no scope of the Jira REST API.
+test("the scopes of the manifest are the four of Task 1 and the three of Teamwork Graph", () => {
   const start = lines.indexOf("  scopes:");
   const end = lines.findIndex((line, index) => index > start && !line.startsWith("    - "));
   expect(start).toBeGreaterThan(-1);
-  expect(lines.slice(start + 1, end)).toEqual(["    - read:jira-work", "    - write:jira-work", "    - read:jira-user", "    - storage:app"]);
+  expect(lines.slice(start + 1, end)).toEqual([
+    "    - read:jira-work",
+    "    - write:jira-work",
+    "    - read:jira-user",
+    "    - storage:app",
+    "    - read:object:jira",
+    "    - write:object:jira",
+    "    - delete:object:jira",
+  ]);
   expect(lines.filter((line) => line === "  scopes:")).toHaveLength(1);
 });
 

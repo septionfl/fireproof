@@ -97,6 +97,30 @@ modules:
           description: >
             The key of the Jira project, in capital letters. Leave it out to
             use the Jira project that is open.
+  # D-56: the findings as documents of Teamwork Graph, for Rovo Search and Rovo Chat. The
+  # connector reads app storage only and takes no configuration, so it has no form and no
+  # validation of a connection. replicatesPermissions false: the permissions of a Jira project
+  # are not copied, so every finding is visible to everyone in the workspace; the admin is shown
+  # this at Connect. The icons are files of this repository that GitHub serves, so they are
+  # shown only while the repository is public and has them on master.
+  graph:connector:
+    - key: contextguard-connector
+      name: ContextGuard
+      objectTypes:
+        - atlassian:document
+      capabilities:
+        replicatesPermissions: false
+        syncFidelity: mirror
+        supportsIncrementalSync: false
+      icons:
+        light: https://raw.githubusercontent.com/septionfl/contextguard/master/assets/icons/contextguard-light.png
+        dark: https://raw.githubusercontent.com/septionfl/contextguard/master/assets/icons/contextguard-dark.png
+      datasource:
+        onConnectionChange:
+          function: connector-change
+      orchestration:
+        taskRunner:
+          function: connector-task
   function:
     - key: resolver
       handler: resolvers/index.handler
@@ -105,17 +129,29 @@ modules:
       handler: rovo/index.rovoGetAssessmentStatus
     - key: issue-panel
       handler: resolvers/issue-panel.handler
+    # D-56: the connector. The task runner has the long budget of the orchestration: the default is
+    # tens of seconds, and a sync reads every project of the site.
+    - key: connector-change
+      handler: connector/index.onConnectionChange
+    - key: connector-task
+      handler: connector/index.taskRunner
+      timeoutSeconds: 900
 resources:
   - key: main
     path: src/frontend/index.tsx
   - key: issue-panel-ui
     path: src/frontend/issue-panel.tsx
 permissions:
+  # D-56: the last three are those of Teamwork Graph. The connector adds no scope of the Jira REST
+  # API and no egress.
   scopes:
     - read:jira-work
     - write:jira-work
     - read:jira-user
     - storage:app
+    - read:object:jira
+    - write:object:jira
+    - delete:object:jira
 app:
   runtime:
     # D-25: same major version as local Node v24.23.0; the fallback is nodejs22.x.
