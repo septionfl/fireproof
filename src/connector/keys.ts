@@ -12,9 +12,14 @@ export function digestOf(id: string): string {
   return createHash("sha256").update(id).digest("hex");
 }
 
-// The connection: its id as it came, and the id of its root task.
+// The connection: its id as it came, the id of its root task and its generation.
 export function connectionKey(connectionId: string): string {
   return `${CONNECTOR}connection:${digestOf(connectionId)}`;
+}
+
+// What DELETED leaves of a connection, until a CREATED of the same id.
+export function tombstoneKey(connectionId: string): string {
+  return `${CONNECTOR}tombstone:${digestOf(connectionId)}`;
 }
 
 // The TaskInfo of a root task, which the task runner reads. A task id is a UUID

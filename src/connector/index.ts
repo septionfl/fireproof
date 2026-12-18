@@ -47,6 +47,7 @@ const deps: ConnectorDeps = {
   now,
   // The id of a root task is a UUID v4.
   newTaskId: randomUUID,
+  newGeneration: randomUUID,
   log,
 };
 

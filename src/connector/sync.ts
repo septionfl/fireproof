@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { KvLike } from "../adapters/kv-types";
-import { connectionKey } from "./keys";
+import { ensureStillConnected, type ConnectionOfARun } from "./connection";
 import { findingToGraphObject } from "./map";
 import type { GraphPort } from "./ports";
 import type { FindingsOfTheSite } from "./read";
@@ -43,16 +43,6 @@ export function refusalOf(operation: GraphOperation, originalError: unknown): Gr
   return new GraphRefused(operation, withStatus.success ? withStatus.data.status : undefined);
 }
 
-// The connection of a sync is not stored, as after
-// DELETED. Atlassian deletes the documents of a deleted connection, and a document that is sent
-// after that would stay.
-export class ConnectionGone extends Error {
-  constructor() {
-    super("the connection of the sync is not stored");
-    this.name = "ConnectionGone";
-  }
-}
-
 // Teamwork Graph took no document of a sync that sent
 // some.
 export class EveryDocumentRejected extends Error {
@@ -88,7 +78,7 @@ function chunksOf<Item>(items: readonly Item[], size: number): Item[][] {
 // gone stays until the admin disconnects. The start of the sync is taken before the findings are
 // read: every document of the sync has it as its sequence number, and a sync that begins later
 // sends greater numbers, so its documents are the newer ones (review of f1fc994, M1).
-export async function syncFindings({ graph, kv, findings, now }: SyncDeps, connectionId: string): Promise<SyncCounts> {
+export async function syncFindings({ graph, kv, findings, now }: SyncDeps, connection: ConnectionOfARun): Promise<SyncCounts> {
   const startedAt = now();
   const { findings: ofTheSite, unreadableProjects, unreadableFindings } = await findings();
   const documents = ofTheSite.map((ofAFinding) => findingToGraphObject(ofAFinding, startedAt));
@@ -97,13 +87,11 @@ export async function syncFindings({ graph, kv, findings, now }: SyncDeps, conne
   let rejected = 0;
   try {
     for (const batch of chunksOf(documents, MAX_PER_REQUEST)) {
-      // DELETED deletes the record of the connection, and the record
-      // is read with a get before every batch. A batch whose read came before the delete is
-      // still sent: at most 100 documents.
-      if ((await kv.get(connectionKey(connectionId))) === undefined) {
-        throw new ConnectionGone();
-      }
-      const answer = await graph.setObjects({ connectionId, objects: batch });
+      // Before every batch the connection is read again,
+      // and has to be the one of the start of the run. A batch whose read came before a DELETED
+      // is still sent: at most 100 documents.
+      await ensureStillConnected(kv, connection);
+      const answer = await graph.setObjects({ connectionId: connection.connectionId, objects: batch });
       if (!answer.success) {
         throw refusalOf("setObjects", answer.originalError);
       }

@@ -2,12 +2,13 @@ import { expect, test } from "vitest";
 
 import { KeyExistsError } from "../../src/adapters/kv-types";
 import { StorageError, StoredValueError } from "../../src/adapters/kvs-repo";
+import { ConnectionGone } from "../../src/connector/connection";
 import { knownNameOf } from "../../src/connector/error-name";
 import { TaskNotKnown } from "../../src/connector/handlers";
 import { AppDataIsReadOnly } from "../../src/connector/read";
 import { SiteUrlUnavailable } from "../../src/connector/site-url";
 import { ConnectorStateUnreadable } from "../../src/connector/stored";
-import { ConnectionGone, EveryDocumentRejected, GraphRefused } from "../../src/connector/sync";
+import { EveryDocumentRejected, GraphRefused } from "../../src/connector/sync";
 
 function errorNamed(name: string): Error {
   return Object.assign(new Error("synthetic"), { name });

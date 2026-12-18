@@ -5,10 +5,11 @@ import { KeyExistsError } from "../../src/adapters/kv-types";
 import { onConnectionChange, taskRunner, type ConnectorDeps, type ConnectorLogLine } from "../../src/connector/handlers";
 import type { FindingForGraph } from "../../src/connector/map";
 import { SiteUrlUnavailable } from "../../src/connector/site-url";
-import type { PrefixKv } from "../../src/connector/ports";
-import { connectionKeyOf, scanKeyOf, scanPrefixOf, sha256 } from "../helpers/connector-keys";
+import type { ConnectorKv } from "../../src/connector/ports";
+import { connectionKeyOf, scanKeyOf, scanPrefixOf, sha256, tombstoneKeyOf } from "../helpers/connector-keys";
 import { fakeGraph, type FakeGraph } from "../helpers/fake-graph";
 import { fakePrefixKv, type FakePrefixKv } from "../helpers/fake-prefix-kv";
+import { gate } from "../helpers/gate";
 import { documentId, findingsForGraph } from "../helpers/graph-findings";
 
 // The text of a failure that has no text of its own.
@@ -16,20 +17,23 @@ const COULD_NOT_COMPLETE = { success: false, message: "ContextGuard could not co
 
 const TASK_1 = "00000000-0000-4000-8000-000000000001";
 const TASK_2 = "00000000-0000-4000-8000-000000000002";
+const GENERATION_1 = "00000000-0000-4000-9000-000000000001";
+const GENERATION_2 = "00000000-0000-4000-9000-000000000002";
 
 type Connector = { deps: ConnectorDeps; graph: FakeGraph; kv: FakePrefixKv; lines: ConnectorLogLine[]; holds(findings: FindingForGraph[]): void; at(time: string): void };
 
 const MIDNIGHT = "2026-12-18T00:00:00.000Z";
 
 // The connector of a site whose projects hold these findings. The ids of new tasks are TASK_1,
-// TASK_2 and so on, in the order in which they are drawn. The clock stands at MIDNIGHT until a
-// test sets it.
+// TASK_2 and so on, and the new generations GENERATION_1, GENERATION_2 and so on, in the order in
+// which they are drawn. The clock stands at MIDNIGHT until a test sets it.
 function connectorOf(findings: FindingForGraph[]): Connector {
   const graph = fakeGraph();
   const kv = fakePrefixKv();
   const lines: ConnectorLogLine[] = [];
   let held = findings;
   let drawn = 0;
+  let generations = 0;
   let time = MIDNIGHT;
   return {
     graph,
@@ -42,6 +46,10 @@ function connectorOf(findings: FindingForGraph[]): Connector {
       newTaskId: () => {
         drawn += 1;
         return `00000000-0000-4000-8000-${String(drawn).padStart(12, "0")}`;
+      },
+      newGeneration: () => {
+        generations += 1;
+        return `00000000-0000-4000-9000-${String(generations).padStart(12, "0")}`;
       },
       now: () => time,
       log: (line) => lines.push(line),
@@ -77,7 +85,8 @@ function textOf(length: number, kinds: { colon?: boolean; slash?: boolean; other
 const FIELDS_OF_A_CHANGE = ["action", "appId", "configProperties", "connectionId"];
 const FIELDS_OF_A_RUN = ["appId", "connectionId", "connectorFormFields", "environmentId", "extensionKey", "scanId", "taskExecutionId", "taskId"];
 
-test("CREATED stores the connection and a TaskInfo, schedules a full ingestion every 5 minutes, and runs one sync", async () => {
+// A change of a connection stores and schedules. It sends no document.
+test("CREATED stores the connection with a new generation and a TaskInfo, schedules a full ingestion every 5 minutes, and sends no document", async () => {
   const { deps, graph, kv, lines } = connectorOf(findingsForGraph(2));
 
   expect(await onConnectionChange(deps, change("CREATED"))).toEqual({ success: true });
@@ -85,10 +94,24 @@ test("CREATED stores the connection and a TaskInfo, schedules a full ingestion e
   expect(graph.requests.scheduleOrUpdateTask).toEqual([
     { connectionId: "connection-1", scheduleInterval: { value: 5, timeUnit: "minutes" }, task: { taskType: "entity_ingestion_full", taskId: TASK_1 } },
   ]);
-  expect(kv.entries().get(connectionKeyOf("connection-1"))).toEqual({ connectionId: "connection-1", taskId: TASK_1 });
-  expect(kv.entries().get(`v1:twg:task:${TASK_1}`)).toEqual({ taskId: TASK_1, connection: sha256("connection-1"), taskType: "entity_ingestion_full" });
+  expect(kv.entries()).toEqual(
+    new Map<string, unknown>([
+      [connectionKeyOf("connection-1"), { connectionId: "connection-1", taskId: TASK_1, generation: GENERATION_1 }],
+      [`v1:twg:task:${TASK_1}`, { taskId: TASK_1, connection: sha256("connection-1"), taskType: "entity_ingestion_full" }],
+    ]),
+  );
+  expect(graph.requests.setObjects).toEqual([]);
+  expect(lines).toEqual([]);
+});
+
+test("the first documents of a connection are sent by the first run of its task", async () => {
+  const { deps, graph } = connectorOf(findingsForGraph(2));
+  await onConnectionChange(deps, change("CREATED"));
+  expect(graph.documentIdsOf("connection-1")).toEqual([]);
+
+  expect(await taskRunner(deps, run("scan-1", "execution-1"))).toEqual({ success: true });
+
   expect(graph.documentIdsOf("connection-1")).toEqual([documentId(0), documentId(1)]);
-  expect(lines).toEqual([{ handler: "onConnectionChange", accepted: 2, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 }]);
 });
 
 // The type of a task is a value of the SDK.
@@ -101,8 +124,8 @@ test("the type of the scheduled task is the one that the SDK names a full ingest
 });
 
 // The task runner reads the TaskInfo, so it is there before a
-// task can run. The schedule is asked for before the first sync.
-test("the TaskInfo is written before the task is scheduled, and the task is scheduled before the first sync", async () => {
+// task can run.
+test("the TaskInfo is written before the task is scheduled", async () => {
   const { deps, graph, kv } = connectorOf(findingsForGraph(1));
   const atTheSchedule: unknown[] = [];
 
@@ -112,7 +135,7 @@ test("the TaskInfo is written before the task is scheduled, and the task is sche
       graph: {
         ...graph.port,
         async scheduleOrUpdateTask(request) {
-          atTheSchedule.push(await kv.get(`v1:twg:task:${request.task.taskId}`), graph.requests.setObjects.length);
+          atTheSchedule.push(await kv.get(`v1:twg:task:${request.task.taskId}`));
           return graph.port.scheduleOrUpdateTask(request);
         },
       },
@@ -120,37 +143,85 @@ test("the TaskInfo is written before the task is scheduled, and the task is sche
     change("CREATED"),
   );
 
-  expect(atTheSchedule).toEqual([{ taskId: TASK_1, connection: sha256("connection-1"), taskType: "entity_ingestion_full" }, 0]);
+  expect(atTheSchedule).toEqual([{ taskId: TASK_1, connection: sha256("connection-1"), taskType: "entity_ingestion_full" }]);
 });
 
 // The same task id makes the call an update of the schedule.
-test("UPDATED schedules the task of the connection again under the same id", async () => {
+test("UPDATED schedules the task of the connection again under the same id, and writes nothing", async () => {
   const { deps, graph, kv } = connectorOf(findingsForGraph(1));
   await onConnectionChange(deps, change("CREATED"));
+  const stored = kv.entries();
 
   expect(await onConnectionChange(deps, change("UPDATED"))).toEqual({ success: true });
 
   expect(graph.requests.scheduleOrUpdateTask.map((request) => request.task.taskId)).toEqual([TASK_1, TASK_1]);
-  expect(kv.entries().get(connectionKeyOf("connection-1"))).toEqual({ connectionId: "connection-1", taskId: TASK_1 });
+  expect(kv.entries()).toEqual(stored);
+});
+
+// Only CREATED makes a connection.
+test("UPDATED of a connection that is not stored fails, stores nothing and schedules nothing", async () => {
+  const { deps, graph, kv, lines } = connectorOf(findingsForGraph(1));
+
+  expect(await onConnectionChange(deps, change("UPDATED"))).toEqual(COULD_NOT_COMPLETE);
+
+  expect(keysOf(kv)).toEqual([]);
+  expect(graph.requests.scheduleOrUpdateTask).toEqual([]);
+  expect(lines).toEqual([{ handler: "onConnectionChange", error: "ConnectionGone" }]);
+});
+
+// A DELETED that wrote its tombstone and did not get further leaves the record of the connection.
+test("UPDATED of a connection that has a tombstone schedules nothing", async () => {
+  const { deps, graph, kv, lines } = connectorOf(findingsForGraph(1));
+  await onConnectionChange(deps, change("CREATED"));
+  await kv.set(tombstoneKeyOf("connection-1"), true);
+
+  expect(await onConnectionChange(deps, change("UPDATED"))).toEqual(COULD_NOT_COMPLETE);
+
+  expect(graph.requests.scheduleOrUpdateTask).toHaveLength(1);
+  expect(lines).toEqual([{ handler: "onConnectionChange", error: "ConnectionGone" }]);
+});
+
+// The generation is a new UUID at every CREATED.
+// The task id stays, so the schedule is updated.
+test("every CREATED draws a new generation, and keeps the task of the connection", async () => {
+  const { deps, graph, kv } = connectorOf(findingsForGraph(1));
+  await onConnectionChange(deps, change("CREATED"));
+
+  expect(await onConnectionChange(deps, change("CREATED"))).toEqual({ success: true });
+
+  expect(kv.entries().get(connectionKeyOf("connection-1"))).toEqual({ connectionId: "connection-1", taskId: TASK_1, generation: GENERATION_2 });
+  expect(graph.requests.scheduleOrUpdateTask.map((request) => request.task.taskId)).toEqual([TASK_1, TASK_1]);
   expect(keysOf(kv).filter((key) => key.startsWith("v1:twg:task:"))).toEqual([`v1:twg:task:${TASK_1}`]);
 });
 
-// Review of f1fc994, n1: one of the two writes the record of the connection, and the other reads
-// the id that it wrote. Both succeed, both schedule under that id, and one TaskInfo is stored.
-test("two changes of one connection at the same time both succeed and schedule the same task id twice", async () => {
+test("CREATED after DELETED removes the tombstone and stores the connection anew", async () => {
+  const { deps, kv } = connectorOf(findingsForGraph(1));
+  await onConnectionChange(deps, change("CREATED"));
+  await onConnectionChange(deps, change("DELETED"));
+  expect(keysOf(kv)).toEqual([tombstoneKeyOf("connection-1")]);
+
+  expect(await onConnectionChange(deps, change("CREATED"))).toEqual({ success: true });
+
+  expect(keysOf(kv)).toEqual([connectionKeyOf("connection-1"), `v1:twg:task:${TASK_2}`]);
+  expect(kv.entries().get(connectionKeyOf("connection-1"))).toEqual({ connectionId: "connection-1", taskId: TASK_2, generation: GENERATION_2 });
+});
+
+// Review of f1fc994, n1: one of the two writes the record of the connection, and the other takes
+// what it wrote. Both succeed, both schedule under that task id, and one TaskInfo is stored.
+test("two CREATED of one connection at the same time both succeed, store one connection and schedule one task id twice", async () => {
   const { deps, graph, kv } = connectorOf(findingsForGraph(1));
 
-  const answers = await Promise.all([onConnectionChange(deps, change("CREATED")), onConnectionChange(deps, change("UPDATED"))]);
+  const answers = await Promise.all([onConnectionChange(deps, change("CREATED")), onConnectionChange(deps, change("CREATED"))]);
 
   expect(answers).toEqual([{ success: true }, { success: true }]);
   expect(graph.requests.scheduleOrUpdateTask.map((request) => request.task.taskId)).toEqual([TASK_1, TASK_1]);
-  expect(kv.entries().get(connectionKeyOf("connection-1"))).toEqual({ connectionId: "connection-1", taskId: TASK_1 });
+  expect(kv.entries().get(connectionKeyOf("connection-1"))).toEqual({ connectionId: "connection-1", taskId: TASK_1, generation: GENERATION_1 });
   expect(keysOf(kv).filter((key) => key.startsWith("v1:twg:task:"))).toEqual([`v1:twg:task:${TASK_1}`]);
 });
 
-// Review of f1fc994, n1: the change that lost the write reads the record again, and that read
-// fails. It schedules nothing and fails; the change that won is not touched by it.
-test("of two changes at the same time, the one whose read after the conflict fails schedules nothing and fails", async () => {
+// Review of f1fc994, n1: the CREATED that lost the write reads the record again, and that read
+// fails. It schedules nothing and fails; the one that won is not touched by it.
+test("of two CREATED at the same time, the one whose read after the conflict fails schedules nothing and fails", async () => {
   const { deps, graph, kv, lines } = connectorOf(findingsForGraph(1));
   let conflicts = 0;
   let failedReads = 0;
@@ -176,16 +247,13 @@ test("of two changes at the same time, the one whose read after the conflict fai
     },
   };
 
-  const answers = await Promise.all([onConnectionChange(failingAfterTheConflict, change("CREATED")), onConnectionChange(failingAfterTheConflict, change("UPDATED"))]);
+  const answers = await Promise.all([onConnectionChange(failingAfterTheConflict, change("CREATED")), onConnectionChange(failingAfterTheConflict, change("CREATED"))]);
 
   expect([conflicts, failedReads]).toEqual([1, 1]);
   expect(answers).toEqual([{ success: true }, COULD_NOT_COMPLETE]);
   expect(graph.requests.scheduleOrUpdateTask.map((request) => request.task.taskId)).toEqual([TASK_1]);
   expect(keysOf(kv).filter((key) => key.startsWith("v1:twg:task:"))).toEqual([`v1:twg:task:${TASK_1}`]);
-  expect(lines).toEqual([
-    { handler: "onConnectionChange", error: "ForgeKvsError" },
-    { handler: "onConnectionChange", accepted: 1, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 },
-  ]);
+  expect(lines).toEqual([{ handler: "onConnectionChange", error: "ForgeKvsError" }]);
 });
 
 test("a second connection has a task of its own", async () => {
@@ -200,7 +268,7 @@ test("a second connection has a task of its own", async () => {
 });
 
 // An answer of the orchestration has an error or has none.
-test("a schedule that Teamwork Graph refuses fails the change, is logged, and no sync runs", async () => {
+test("a schedule that Teamwork Graph refuses fails the change and is logged", async () => {
   const { deps, graph, lines } = connectorOf(findingsForGraph(1));
   graph.failEvery("scheduleOrUpdateTask");
 
@@ -210,20 +278,9 @@ test("a schedule that Teamwork Graph refuses fails the change, is logged, and no
   expect(lines).toEqual([{ handler: "onConnectionChange", error: "GraphRefused", operation: "scheduleOrUpdateTask", status: 403 }]);
 });
 
-// The task is scheduled by then, and its next run sends what the first sync did not.
-test("a first sync that fails is logged and does not fail the change", async () => {
-  const { deps, graph, lines } = connectorOf(findingsForGraph(1));
-  graph.failEvery("setObjects");
-
-  expect(await onConnectionChange(deps, change("CREATED"))).toEqual({ success: true });
-
-  expect(graph.requests.scheduleOrUpdateTask).toHaveLength(1);
-  expect(lines).toEqual([{ handler: "onConnectionChange", error: "GraphRefused", operation: "setObjects", status: 403, accepted: 0, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 }]);
-});
-
 // Atlassian deletes the data of the graph. The
 // connector has no call that deletes a document.
-test("DELETED removes what the connector stored for the connection, and asks Teamwork Graph for nothing", async () => {
+test("DELETED leaves a tombstone of the connection, removes what the connector stored for it, and asks Teamwork Graph for nothing", async () => {
   const { deps, graph, kv } = connectorOf(findingsForGraph(2));
   await onConnectionChange(deps, change("CREATED"));
   await onConnectionChange(deps, change("CREATED", "connection-2"));
@@ -237,7 +294,8 @@ test("DELETED removes what the connector stored for the connection, and asks Tea
 
   expect(await onConnectionChange(deps, change("DELETED"))).toEqual({ success: true });
 
-  expect(keysOf(kv)).toEqual([connectionKeyOf("connection-2"), scanKeyOf("connection-2", "scan-1"), `v1:twg:task:${TASK_2}`]);
+  expect(keysOf(kv)).toEqual([connectionKeyOf("connection-2"), scanKeyOf("connection-2", "scan-1"), `v1:twg:task:${TASK_2}`, tombstoneKeyOf("connection-1")]);
+  expect(kv.entries().get(tombstoneKeyOf("connection-1"))).toBe(true);
   expect(Object.keys(graph.requests).sort()).toEqual(["scheduleOrUpdateTask", "setObjects", "updateTaskStatus"]);
   expect(graph.requests.setObjects).toHaveLength(sentBefore);
   expect(graph.requests.scheduleOrUpdateTask).toHaveLength(2);
@@ -256,21 +314,25 @@ test("a run of the task stores the key of its scan and nothing else", async () =
   expect(keysOf(kv)).toEqual([connectionKeyOf("connection-1"), scanKeyOf("connection-1", "scan-1"), `v1:twg:task:${TASK_1}`]);
 });
 
-// A sync that is under way reads the record of the
-// connection before every batch, so that record goes before the keys of the scans, which are many.
-test("DELETED deletes the TaskInfo, then the record of the connection, then the keys of its scans", async () => {
+// DELETED writes the tombstone before it clears the state. A run that is
+// under way reads the tombstone and the record before every batch.
+test("DELETED writes the tombstone first, then deletes the TaskInfo, the record of the connection and the keys of its scans", async () => {
   const { deps, kv } = connectorOf(findingsForGraph(1));
   await onConnectionChange(deps, change("CREATED"));
   await taskRunner(deps, run("scan-1", "execution-1"));
-  const deleted: string[] = [];
+  const changes: string[][] = [];
 
   await onConnectionChange(
     {
       ...deps,
       kv: {
         ...kv,
+        async set(key, value, opts) {
+          changes.push(["set", key]);
+          await kv.set(key, value, opts);
+        },
         async delete(key) {
-          deleted.push(key);
+          changes.push(["delete", key]);
           await kv.delete(key);
         },
       },
@@ -278,7 +340,12 @@ test("DELETED deletes the TaskInfo, then the record of the connection, then the 
     change("DELETED"),
   );
 
-  expect(deleted).toEqual([`v1:twg:task:${TASK_1}`, connectionKeyOf("connection-1"), scanKeyOf("connection-1", "scan-1")]);
+  expect(changes).toEqual([
+    ["set", tombstoneKeyOf("connection-1")],
+    ["delete", `v1:twg:task:${TASK_1}`],
+    ["delete", connectionKeyOf("connection-1")],
+    ["delete", scanKeyOf("connection-1", "scan-1")],
+  ]);
 });
 
 // A run that is past the check of its TaskInfo when the
@@ -304,14 +371,14 @@ test("a run that is under way when its connection is deleted sends no further ba
   expect(connector.graph.requests.setObjects.map((request) => request.objects.length)).toEqual([100]);
   expect(connector.graph.requests.updateTaskStatus.map((status) => [status.status, status.failureReason])).toEqual([["failure", "ENTITY_NOT_FOUND"]]);
   expect(connector.lines.at(-1)).toMatchObject({ handler: "taskRunner", error: "ConnectionGone" });
-  expect(keysOf(connector.kv)).toEqual([]);
+  expect(keysOf(connector.kv)).toEqual([tombstoneKeyOf("connection-1")]);
 });
 
-test("DELETED of a connection that is not stored succeeds", async () => {
+test("DELETED of a connection that is not stored succeeds, and leaves its tombstone", async () => {
   const { deps, kv } = connectorOf([]);
 
   expect(await onConnectionChange(deps, change("DELETED"))).toEqual({ success: true });
-  expect(keysOf(kv)).toEqual([]);
+  expect(keysOf(kv)).toEqual([tombstoneKeyOf("connection-1")]);
 });
 
 // A request that is not understood is logged with the
@@ -390,7 +457,7 @@ test("a connection id with a colon, a slash and other characters is taken, and g
   expect(new Set(graph.requests.setObjects.map((request) => request.connectionId))).toEqual(new Set([ID_WITH_OTHER_CHARACTERS]));
   expect(graph.requests.updateTaskStatus.map((request) => [request.connectionId, request.status])).toEqual([[ID_WITH_OTHER_CHARACTERS, "success"]]);
   expect(graph.documentIdsOf(ID_WITH_OTHER_CHARACTERS)).toEqual([documentId(0), documentId(1)]);
-  expect(lines.map((line) => ("error" in line ? line.error : "synced"))).toEqual(["synced", "synced"]);
+  expect(lines.map((line) => ("error" in line ? line.error : "synced"))).toEqual(["synced"]);
 });
 
 test("no key holds a connection id: the id is in the record of the connection and nowhere else in the storage", async () => {
@@ -401,7 +468,7 @@ test("no key holds a connection id: the id is in the record of the connection an
   const stored = kv.entries();
   expect([...stored.keys()]).toEqual([connectionKeyOf(ID_WITH_OTHER_CHARACTERS), scanKeyOf(ID_WITH_OTHER_CHARACTERS, "scan-1"), `v1:twg:task:${TASK_1}`]);
   expect([...stored.keys()].filter((key) => !/^v1:twg:(connection:[0-9a-f]{64}|scan:[0-9a-f]{64}:[0-9a-f]{64}|task:[0-9a-f-]{36})$/.test(key))).toEqual([]);
-  expect(stored.get(connectionKeyOf(ID_WITH_OTHER_CHARACTERS))).toEqual({ connectionId: ID_WITH_OTHER_CHARACTERS, taskId: TASK_1 });
+  expect(stored.get(connectionKeyOf(ID_WITH_OTHER_CHARACTERS))).toEqual({ connectionId: ID_WITH_OTHER_CHARACTERS, taskId: TASK_1, generation: GENERATION_1 });
   expect([...stored].filter(([, value]) => JSON.stringify(value).includes("synthetic")).map(([key]) => key)).toEqual([connectionKeyOf(ID_WITH_OTHER_CHARACTERS)]);
 });
 
@@ -421,7 +488,7 @@ test("DELETED of a connection whose id has other characters removes what was sto
 
   expect(await onConnectionChange(deps, change("DELETED", ID_WITH_OTHER_CHARACTERS))).toEqual({ success: true });
 
-  expect(keysOf(kv)).toEqual([]);
+  expect(keysOf(kv)).toEqual([tombstoneKeyOf(ID_WITH_OTHER_CHARACTERS)]);
 });
 
 // Spec, "taskRunner": a full sync, then the status with the scan id and the execution id as given.
@@ -551,15 +618,6 @@ test("a run in which every document is rejected reports the failure NON_RETRYABL
   expect(connector.lines.at(-1)).toEqual({ handler: "taskRunner", error: "EveryDocumentRejected", accepted: 0, rejected: 2, unreadableProjects: 0, unreadableFindings: 0 });
 });
 
-test("a first sync in which every document is rejected is logged as a failure with the numbers, and does not fail the change", async () => {
-  const { deps, graph, lines } = connectorOf(findingsForGraph(2));
-  graph.rejectDocuments([documentId(0), documentId(1)]);
-
-  expect(await onConnectionChange(deps, change("CREATED"))).toEqual({ success: true });
-
-  expect(lines).toEqual([{ handler: "onConnectionChange", error: "EveryDocumentRejected", accepted: 0, rejected: 2, unreadableProjects: 0, unreadableFindings: 0 }]);
-});
-
 test("a run whose second batch is refused logs what the first batch counted", async () => {
   const connector = connectorOf([]);
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -595,11 +653,12 @@ test("an error of the read of the findings reports failure too", async () => {
 // The name of an error is a text of whoever threw it. The
 // log has it only when it is a known name.
 test("an error whose name is an e-mail address is logged as UnexpectedError, in a change and in a run", async () => {
-  const { deps, lines } = connectorOf(findingsForGraph(1));
-  const failing: ConnectorDeps = { ...deps, findings: () => Promise.reject(Object.assign(new Error("synthetic"), { name: "synthetic.person@example.org" })) };
+  const { deps, kv, lines } = connectorOf(findingsForGraph(1));
+  await onConnectionChange(deps, change("CREATED"));
+  const withSuchAName = (): Promise<never> => Promise.reject(Object.assign(new Error("synthetic"), { name: "synthetic.person@example.org" }));
 
-  await onConnectionChange(failing, change("CREATED"));
-  await taskRunner(failing, run("scan-1", "execution-1"));
+  await onConnectionChange({ ...deps, kv: { ...kv, get: withSuchAName } }, change("UPDATED"));
+  await taskRunner({ ...deps, findings: withSuchAName }, run("scan-1", "execution-1"));
 
   expect(lines).toEqual([
     { handler: "onConnectionChange", error: "UnexpectedError" },
@@ -733,7 +792,7 @@ function errorNamed(name: string): Error {
 // Forge delivers a scan at least once, and a failure that
 // a second delivery reports replaces the success of the first. The scan of a second delivery is
 // done, so what fails while old keys are deleted is logged and the delivery reports success.
-test.each<{ step: string; failing: (kv: PrefixKv, outage: Error) => PrefixKv; thrown: Error; logged: string }>([
+test.each<{ step: string; failing: (kv: ConnectorKv, outage: Error) => ConnectorKv; thrown: Error; logged: string }>([
   {
     step: "the query of the keys",
     failing: (kv, outage) => ({ ...kv, keysWithPrefix: () => Promise.reject(outage) }),
@@ -870,4 +929,128 @@ test("a stored connection that is not what the connector wrote fails the change 
   expect(await onConnectionChange(deps, change("UPDATED"))).toEqual(COULD_NOT_COMPLETE);
 
   expect(lines).toEqual([{ handler: "onConnectionChange", error: "ConnectorStateUnreadable", key: connectionKeyOf("connection-1") }]);
+});
+
+function statusesOf(graph: FakeGraph): unknown[] {
+  return graph.requests.updateTaskStatus.map((request) => [request.status, request.failureReason]);
+}
+
+// Review of e461949, M5: the order that the reviewer reproduced. A run of the task is past the
+// check of its TaskInfo. UPDATED has begun and is held before its first read. DELETED ends.
+// UPDATED goes on, and then the run. In e461949 UPDATED stored a connection and a TaskInfo
+// again, and the run tried its three batches.
+test("an UPDATED that goes on after DELETED brings nothing of the connection back, and the run that was under way sends no batch", async () => {
+  const connector = connectorOf([]);
+  await onConnectionChange(connector.deps, change("CREATED"));
+  connector.holds(findingsForGraph(250));
+  const readOfTheRun = gate();
+  const firstReadOfUpdated = gate();
+  const read = connector.deps.findings;
+
+  const running = taskRunner({ ...connector.deps, findings: () => readOfTheRun.pass().then(read) }, run("scan-1", "execution-1"));
+  await readOfTheRun.reached;
+  const updated = onConnectionChange({ ...connector.deps, kv: { ...connector.kv, get: (key) => firstReadOfUpdated.pass().then(() => connector.kv.get(key)) } }, change("UPDATED"));
+  await firstReadOfUpdated.reached;
+  expect(await onConnectionChange(connector.deps, change("DELETED"))).toEqual({ success: true });
+  firstReadOfUpdated.open();
+  expect(await updated).toEqual(COULD_NOT_COMPLETE);
+  readOfTheRun.open();
+  expect(await running).toEqual(COULD_NOT_COMPLETE);
+
+  expect(keysOf(connector.kv)).toEqual([tombstoneKeyOf("connection-1")]);
+  expect(connector.graph.requests.scheduleOrUpdateTask).toHaveLength(1);
+  expect(connector.graph.requests.setObjects).toEqual([]);
+  expect(statusesOf(connector.graph)).toEqual([["failure", "ENTITY_NOT_FOUND"]]);
+  expect(connector.lines).toEqual([
+    { handler: "onConnectionChange", error: "ConnectionGone" },
+    { handler: "taskRunner", error: "ConnectionGone", accepted: 0, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 },
+  ]);
+});
+
+// Review of e461949, M5: DELETED after the run checked its TaskInfo and before the run wrote
+// anything, on a site without a finding. In e461949 the run stored the key of its scan and
+// reported success.
+test("a run whose connection is deleted right after the check of its TaskInfo stores nothing and does not report success, also without a finding", async () => {
+  const connector = connectorOf([]);
+  await onConnectionChange(connector.deps, change("CREATED"));
+  let deleted = false;
+  const deletedAfterTheTaskInfo: ConnectorDeps = {
+    ...connector.deps,
+    kv: {
+      ...connector.kv,
+      async get(key) {
+        const stored = await connector.kv.get(key);
+        if (key === `v1:twg:task:${TASK_1}` && !deleted) {
+          deleted = true;
+          await onConnectionChange(connector.deps, change("DELETED"));
+        }
+        return stored;
+      },
+    },
+  };
+
+  expect(await taskRunner(deletedAfterTheTaskInfo, run("scan-1", "execution-1"))).toEqual(COULD_NOT_COMPLETE);
+
+  expect(keysOf(connector.kv)).toEqual([tombstoneKeyOf("connection-1")]);
+  expect(statusesOf(connector.graph)).toEqual([["failure", "ENTITY_NOT_FOUND"]]);
+  expect(connector.lines).toEqual([{ handler: "taskRunner", error: "ConnectionGone" }]);
+});
+
+test("a run without a finding whose connection is deleted while it reads stores nothing and does not report success", async () => {
+  const connector = connectorOf([]);
+  await onConnectionChange(connector.deps, change("CREATED"));
+  const read = connector.deps.findings;
+  const deletedWhileItReads: ConnectorDeps = {
+    ...connector.deps,
+    findings: async () => {
+      await onConnectionChange(connector.deps, change("DELETED"));
+      return read();
+    },
+  };
+
+  expect(await taskRunner(deletedWhileItReads, run("scan-1", "execution-1"))).toEqual(COULD_NOT_COMPLETE);
+
+  expect(keysOf(connector.kv)).toEqual([tombstoneKeyOf("connection-1")]);
+  expect(statusesOf(connector.graph)).toEqual([["failure", "ENTITY_NOT_FOUND"]]);
+});
+
+// The run holds the generation of its start. A connection that was deleted
+// and created again while the run was under way is stored and has no tombstone, and is not the
+// connection of the run.
+test("a run whose connection is deleted and created again while it runs sends no further batch", async () => {
+  const connector = connectorOf([]);
+  await onConnectionChange(connector.deps, change("CREATED"));
+  connector.holds(findingsForGraph(250));
+  const createdAgainAfterTheFirstBatch: ConnectorDeps = {
+    ...connector.deps,
+    graph: {
+      ...connector.graph.port,
+      async setObjects(request) {
+        const answer = await connector.graph.port.setObjects(request);
+        await onConnectionChange(connector.deps, change("DELETED"));
+        await onConnectionChange(connector.deps, change("CREATED"));
+        return answer;
+      },
+    },
+  };
+
+  expect(await taskRunner(createdAgainAfterTheFirstBatch, run("scan-1", "execution-1"))).toEqual(COULD_NOT_COMPLETE);
+
+  expect(connector.graph.requests.setObjects.map((request) => request.objects.length)).toEqual([100]);
+  expect(statusesOf(connector.graph)).toEqual([["failure", "ENTITY_NOT_FOUND"]]);
+  expect(connector.lines.at(-1)).toMatchObject({ handler: "taskRunner", error: "ConnectionGone" });
+  expect(connector.kv.entries().get(connectionKeyOf("connection-1"))).toMatchObject({ generation: GENERATION_2 });
+});
+
+// The task of the run is the one that the record of the connection names.
+test("a run of a task that the record of its connection does not name sends nothing", async () => {
+  const { deps, graph, kv, lines } = connectorOf(findingsForGraph(1));
+  await onConnectionChange(deps, change("CREATED"));
+  await kv.set(connectionKeyOf("connection-1"), { connectionId: "connection-1", taskId: TASK_2, generation: GENERATION_1 });
+
+  expect(await taskRunner(deps, run("scan-1", "execution-1"))).toEqual(COULD_NOT_COMPLETE);
+
+  expect(graph.requests.setObjects).toEqual([]);
+  expect(statusesOf(graph)).toEqual([["failure", "ENTITY_NOT_FOUND"]]);
+  expect(lines).toEqual([{ handler: "taskRunner", error: "ConnectionGone" }]);
 });

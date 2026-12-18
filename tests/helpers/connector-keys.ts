@@ -23,3 +23,8 @@ export function scanKeyOf(connectionId: string, scanId: string): string {
 export function leaseKeyOf(connectionId: string, window: number): string {
   return `v1:twg:lease:${sha256(connectionId)}:${String(window)}`;
 }
+
+// What DELETED leaves of a connection.
+export function tombstoneKeyOf(connectionId: string): string {
+  return `v1:twg:tombstone:${sha256(connectionId)}`;
+}

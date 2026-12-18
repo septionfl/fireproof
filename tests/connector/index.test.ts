@@ -95,50 +95,72 @@ function logged(spy: { mock: { calls: unknown[][] } }): unknown[] {
 
 const AS_APP = { type: "fpp", provider: "app", remote: "stargate" };
 
-test("Connect schedules the task and sends the findings of the site to Teamwork Graph as the app", async () => {
+// The id of the task that Connect scheduled.
+function scheduledTaskId(runtime: Runtime): string {
+  return z.object({ task: z.object({ taskId: z.string() }) }).parse(runtime.toGateway[0]?.body).task.taskId;
+}
+
+// Connect stores the connection and schedules its task. It reads no finding and
+// sends no document.
+test("Connect schedules the task as the app, stores the connection, and sends no document", async () => {
   const runtime = forgeRuntime();
   const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
   await projectWithTheSample("10000");
 
   expect(await onConnectionChange({ action: "CREATED", connectionId: "connection-1", configProperties: {} })).toEqual({ success: true });
 
-  const [schedule, site, entities] = runtime.toGateway;
-  expect(runtime.toGateway).toHaveLength(3);
-  expect(schedule).toMatchObject({
+  expect(runtime.toGateway).toHaveLength(1);
+  expect(runtime.toGateway[0]).toMatchObject({
     target: AS_APP,
     method: "PUT",
     path: "/graph/connector/{contextAri}/task/schedule",
     connection: "connection-1",
     body: { connectionId: "connection-1", scheduleInterval: { value: 5, timeUnit: "minutes" }, task: { taskType: "entity_ingestion_full", taskId: expect.stringMatching(UUID_V4) as unknown } },
   });
+  expect(runtime.storedKeys().filter((key) => key.startsWith("v1:twg:")).map((key) => key.split(":")[2])).toEqual(["connection", "task"]);
+  expect(logged(info)).toEqual([]);
+});
+
+test("the first run of the scheduled task sends the findings of the site to Teamwork Graph as the app", async () => {
+  const runtime = forgeRuntime();
+  const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+  await projectWithTheSample("10000");
+  await onConnectionChange({ action: "CREATED", connectionId: "connection-1", configProperties: {} });
+
+  expect(await taskRunner({ connectionId: "connection-1", taskId: scheduledTaskId(runtime), scanId: "scan-1", taskExecutionId: "execution-1" })).toEqual({ success: true });
+
+  const [, site, entities] = runtime.toGateway;
+  expect(runtime.toGateway).toHaveLength(4);
   expect(site).toMatchObject({ target: AS_APP, method: "POST", path: "/graphql", body: { variables: { cloudIds: ["synthetic-cloud-id"] } } });
   expect(entities).toMatchObject({ target: AS_APP, method: "POST", path: "/graph/connector/{contextAri}/entities", connection: "connection-1" });
   const sent = z.object({ entities: z.array(z.object({ id: z.string(), url: z.string(), displayName: z.string() })) }).parse(entities.body).entities;
   expect(sent).toHaveLength(7);
   expect(new Set(sent.map((document) => document.url))).toEqual(new Set(["https://example.atlassian.net"]));
   expect(sent.map((document) => document.displayName)).toContain("ContextGuard: Dosage instructions — Revalidation required");
-  // The connector stores the connection and its TaskInfo, and no key for a document.
-  expect(runtime.storedKeys().filter((key) => key.startsWith("v1:twg:")).map((key) => key.split(":")[2])).toEqual(["connection", "task"]);
+  // The connector stores the connection, its TaskInfo and the key of the scan, and
+  // no key for a document.
+  expect(runtime.storedKeys().filter((key) => key.startsWith("v1:twg:")).map((key) => key.split(":")[2])).toEqual(["connection", "scan", "task"]);
   // The one line of a sync, with numbers only.
-  expect(logged(info)).toEqual([{ handler: "onConnectionChange", accepted: 7, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 }]);
+  expect(logged(info)).toEqual([{ handler: "taskRunner", accepted: 7, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 }]);
 });
 
 // The id of a connection is not held to letters, digits,
 // dot, underscore and hyphen. It goes to Teamwork Graph as it came, and no stored key holds it.
-test("Connect under a connection id with colons and a slash reaches Teamwork Graph under that id", async () => {
+test("a connection id with colons and a slash reaches Teamwork Graph under that id, at Connect and in a run", async () => {
   const runtime = forgeRuntime();
   vi.spyOn(console, "info").mockImplementation(() => undefined);
   await projectWithTheSample("10000");
   const connectionId = "synthetic:cloud::connection/7f3a";
 
   expect(await onConnectionChange({ action: "CREATED", connectionId, configProperties: {} })).toEqual({ success: true });
+  expect(await taskRunner({ connectionId, taskId: scheduledTaskId(runtime), scanId: "scan-1", taskExecutionId: "execution-1" })).toEqual({ success: true });
 
   const [schedule, , entities] = runtime.toGateway;
   expect(schedule).toMatchObject({ path: "/graph/connector/{contextAri}/task/schedule", connection: connectionId, body: { connectionId } });
   expect(entities).toMatchObject({ path: "/graph/connector/{contextAri}/entities", connection: connectionId });
   const ofTheConnector = runtime.storedKeys().filter((key) => key.startsWith("v1:twg:"));
-  expect(ofTheConnector).toHaveLength(2);
-  expect(ofTheConnector.filter((key) => !/^v1:twg:(connection:[0-9a-f]{64}|task:[0-9a-f-]{36})$/.test(key))).toEqual([]);
+  expect(ofTheConnector).toHaveLength(3);
+  expect(ofTheConnector.filter((key) => !/^v1:twg:(connection:[0-9a-f]{64}|scan:[0-9a-f]{64}:[0-9a-f]{64}|task:[0-9a-f-]{36})$/.test(key))).toEqual([]);
 });
 
 // After a reset the findings are gone, and the next run asks
@@ -236,11 +258,12 @@ test("a site that the gateway does not name is taken from the server info of Jir
   vi.spyOn(console, "info").mockImplementation(() => undefined);
   const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
   await projectWithTheSample("10000");
+  await onConnectionChange({ action: "CREATED", connectionId: "connection-1" });
 
-  expect(await onConnectionChange({ action: "CREATED", connectionId: "connection-1" })).toEqual({ success: true });
+  expect(await taskRunner({ connectionId: "connection-1", taskId: scheduledTaskId(runtime), scanId: "scan-1", taskExecutionId: "execution-1" })).toEqual({ success: true });
 
   expect(runtime.toJira).toEqual([{ target: { type: "fpp", provider: "app", remote: "jira" }, method: "GET", path: "/rest/api/3/serverInfo" }]);
-  const sent = z.object({ entities: z.array(z.object({ url: z.string() })) }).parse(runtime.toGateway.at(-1)?.body).entities;
+  const sent = z.object({ entities: z.array(z.object({ url: z.string() })) }).parse(runtime.toGateway.at(-2)?.body).entities;
   expect(sent).toHaveLength(7);
   expect(new Set(sent.map((document) => document.url))).toEqual(new Set(["https://example.atlassian.net"]));
   expect(logged(error)).toEqual([{ handler: "siteUrl", error: "GatewayGaveNoSite", gateway: "NO_HOST_NAME" }]);
@@ -251,12 +274,21 @@ test("a site that neither the gateway nor Jira names sends nothing and is logged
   const runtime = forgeRuntime(null);
   const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
   await projectWithTheSample("10000");
+  await onConnectionChange({ action: "CREATED", connectionId: "connection-1" });
 
-  expect(await onConnectionChange({ action: "CREATED", connectionId: "connection-1" })).toEqual({ success: true });
+  expect(await taskRunner({ connectionId: "connection-1", taskId: scheduledTaskId(runtime), scanId: "scan-1", taskExecutionId: "execution-1" })).toEqual({
+    success: false,
+    message: "ContextGuard could not complete this request. Try again.",
+  });
 
-  expect(runtime.toGateway.map((sent) => sent.path)).toEqual(["/graph/connector/{contextAri}/task/schedule", "/graphql"]);
+  expect(runtime.toGateway.map((sent) => sent.path)).toEqual([
+    "/graph/connector/{contextAri}/task/schedule",
+    "/graphql",
+    "/graph/connector/{contextAri}/scan/scan-1/taskExecution/execution-1/status",
+  ]);
+  expect(runtime.toGateway.at(-1)?.body).toMatchObject({ status: "failure", failureReason: "RETRYABLE_ERROR" });
   expect(logged(error)).toEqual([
     { handler: "siteUrl", error: "GatewayGaveNoSite", gateway: "NO_HOST_NAME" },
-    { handler: "onConnectionChange", error: "SiteUrlUnavailable", gateway: "NO_HOST_NAME", jira: "REQUEST_REFUSED 404" },
+    { handler: "taskRunner", error: "SiteUrlUnavailable", gateway: "NO_HOST_NAME", jira: "REQUEST_REFUSED 404" },
   ]);
 });

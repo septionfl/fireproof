@@ -3,17 +3,20 @@ import { z } from "zod";
 
 import { KeyExistsError } from "../adapters/kv-types";
 import { COULD_NOT_COMPLETE } from "../resolvers/handlers";
+import { ConnectionGone, ensureStillConnected, liveConnection, storedConnection, UUID, type Connection } from "./connection";
 import { knownNameOf } from "./error-name";
-import { connectionKey, digestOf, forEachKey, scanKey, scanPrefix, taskKey } from "./keys";
-import type { GraphPort, PrefixKv } from "./ports";
+import { connectionKey, digestOf, forEachKey, scanKey, scanPrefix, taskKey, tombstoneKey } from "./keys";
+import type { ConnectorKv, GraphPort } from "./ports";
 import { SiteUrlUnavailable, textOf } from "./site-url";
 import { ConnectorStateUnreadable, storedAs } from "./stored";
-import { ConnectionGone, EveryDocumentRejected, GraphRefused, refusalOf, SyncFailed, syncFindings, type GraphOperation, type SyncCounts, type SyncDeps } from "./sync";
+import { EveryDocumentRejected, GraphRefused, refusalOf, SyncFailed, syncFindings, type GraphOperation, type SyncCounts, type SyncDeps } from "./sync";
 
 export type ConnectorDeps = SyncDeps & {
   graph: GraphPort;
-  kv: PrefixKv;
+  kv: ConnectorKv;
   newTaskId: () => string;
+  // The generation of a connection, a UUID.
+  newGeneration: () => string;
   log: (line: ConnectorLogLine) => void;
 };
 
@@ -67,10 +70,9 @@ const EVERY_FIVE_MINUTES: types.ScheduleInterval = { value: 5, timeUnit: "minute
 // any text that is not blank (validateRequiredString in out/utils/validators.js) and sends it in
 // a header. The id is in no key as it came (src/connector/keys.ts), so only its length is held.
 const ConnectionIdSchema = z.string().max(1024).regex(/\S/);
-// The SDK takes a task id only as a UUID (out/utils/validators.js). The ids of a scan and of an
-// execution have no documented form: they are in no key as they come and go back as they came.
+// The ids of a scan and of an execution have no documented form: they are in no key as they come
+// and go back as they came.
 const ID_OF_THE_PLATFORM = z.string().min(1).max(512);
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Not strict objects. Forge puts more into a request than the connector reads (the fields
 // of the form, the ids of the app and of the environment), and may add to it, as before. Only
@@ -89,9 +91,7 @@ const TaskRunSchema = z.object({
 
 type TaskRun = z.infer<typeof TaskRunSchema>;
 
-// The id of a connection is stored as it came in the record of the connection, and
-// nowhere else. The TaskInfo names its connection by the digest that the keys have.
-const ConnectionSchema = z.strictObject({ connectionId: z.string(), taskId: z.string().regex(UUID) });
+// The TaskInfo names its connection by the digest that the keys have.
 const TaskInfoSchema = z.strictObject({ taskId: z.string(), connection: z.string(), taskType: z.literal(FULL_INGESTION) });
 
 // A zod message can quote the value, so the log gets the names of the fields that failed.
@@ -150,58 +150,83 @@ function failureOf(error: unknown): Failure {
 }
 
 // A connection has one root task, and scheduling under its id
-// again updates the schedule. Of two changes at the same time one writes the id and the other
-// reads it.
-async function taskIdOf({ kv, newTaskId }: ConnectorDeps, connectionId: string): Promise<string> {
+// again updates the schedule, so a connection that is stored keeps its task id.
+// Every CREATED draws a new generation. Of two CREATED at the same time one writes the record
+// and the other takes what it wrote.
+async function storeTheConnection({ kv, newTaskId, newGeneration }: ConnectorDeps, connectionId: string): Promise<Connection> {
   const key = connectionKey(connectionId);
-  const stored = await kv.get(key);
+  const generation = newGeneration();
+  const stored = await storedConnection(kv, connectionId);
   if (stored !== undefined) {
-    return storedAs(ConnectionSchema, key, stored).taskId;
+    const createdAgain = { ...stored, generation };
+    await kv.set(key, createdAgain);
+    return createdAgain;
   }
-  const taskId = newTaskId();
+  const created = { connectionId, taskId: newTaskId(), generation };
   try {
-    await kv.set(key, { connectionId, taskId }, { failIfExists: true });
-    return taskId;
+    await kv.set(key, created, { failIfExists: true });
+    return created;
   } catch (error) {
     if (!(error instanceof KeyExistsError)) {
       throw error;
     }
-    return storedAs(ConnectionSchema, key, await kv.get(key)).taskId;
+    const ofTheOther = await storedConnection(kv, connectionId);
+    if (ofTheOther === undefined) {
+      throw new ConnectionGone();
+    }
+    return ofTheOther;
   }
 }
 
-async function scheduleFullIngestion(deps: ConnectorDeps, connectionId: string): Promise<void> {
-  const taskId = await taskIdOf(deps, connectionId);
-  // The task runner reads the TaskInfo, so it is written before
-  // a task can run.
-  await deps.kv.set(taskKey(taskId), { taskId, connection: digestOf(connectionId), taskType: FULL_INGESTION });
-  const answer = await deps.graph.scheduleOrUpdateTask({ connectionId, scheduleInterval: EVERY_FIVE_MINUTES, task: { taskType: FULL_INGESTION, taskId } });
+async function scheduleTheTask({ graph }: ConnectorDeps, { connectionId, taskId }: Connection): Promise<void> {
+  const answer = await graph.scheduleOrUpdateTask({ connectionId, scheduleInterval: EVERY_FIVE_MINUTES, task: { taskType: FULL_INGESTION, taskId } });
   // An answer of the orchestration has no field success.
   if (answer.error !== undefined) {
     throw refusalOf("scheduleOrUpdateTask", answer.originalError);
   }
 }
 
-// Atlassian deletes the data of the graph when a connection is
-// deleted, so only what the connector stored for it goes. The TaskInfo goes first: from then on a
-// run of the task finds none and sends nothing. The record of the
-// connection goes next, before the keys of the scans, which can be many: a sync that is under way
-// reads that record before every batch and stops when it is gone.
-async function forgetConnection(kv: PrefixKv, connectionId: string): Promise<void> {
-  const key = connectionKey(connectionId);
-  const stored = await kv.get(key);
-  if (stored !== undefined) {
-    await kv.delete(taskKey(storedAs(ConnectionSchema, key, stored).taskId));
+// CREATED. The tombstone of an earlier DELETED goes once the record is stored, and
+// from then on the connection is there for a run of the task.
+async function connect(deps: ConnectorDeps, connectionId: string): Promise<void> {
+  const connection = await storeTheConnection(deps, connectionId);
+  await deps.kv.delete(tombstoneKey(connectionId));
+  // The task runner reads the TaskInfo, so it is written before
+  // a task can run.
+  await deps.kv.set(taskKey(connection.taskId), { taskId: connection.taskId, connection: digestOf(connectionId), taskType: FULL_INGESTION });
+  await scheduleTheTask(deps, connection);
+}
+
+// UPDATED. It writes nothing, so an UPDATED that goes on
+// after a DELETED cannot bring anything of the connection back. A connection that is not stored,
+// or has a tombstone, is not scheduled.
+async function scheduleAgain(deps: ConnectorDeps, connectionId: string): Promise<void> {
+  const connection = await liveConnection(deps.kv, connectionId);
+  if (connection === undefined) {
+    throw new ConnectionGone();
   }
-  await kv.delete(key);
+  await scheduleTheTask(deps, connection);
+}
+
+// DELETED. Atlassian deletes the data of the graph when a
+// connection is deleted, so only what the connector stored for it goes.
+// The tombstone is written first. A run that is under way reads it before every
+// batch and before every write, and UPDATED reads it, so the connection is gone for both from
+// that write on. The tombstone stays until a CREATED of the same id.
+async function forgetConnection(kv: ConnectorKv, connectionId: string): Promise<void> {
+  await kv.set(tombstoneKey(connectionId), true);
+  const stored = await storedConnection(kv, connectionId);
+  if (stored !== undefined) {
+    await kv.delete(taskKey(stored.taskId));
+  }
+  await kv.delete(connectionKey(connectionId));
   await forEachKey(await kv.keysWithPrefix(scanPrefix(connectionId)), (ofAScan) => kv.delete(ofAScan));
 }
 
 // The function behind datasource.onConnectionChange. request is the first argument of the
-// function. The task is scheduled before the first sync: the
-// sync has the time of an ordinary function, and one that does not end in it, or fails, must not
-// leave the connection without its task. The next run of the task then sends what is missing, so
-// a first sync that fails is logged and does not fail the change.
+// function. A change stores the connection and
+// schedules its task, and sends no document. The first documents are sent by the first run of
+// the task, which is the one writer of the connection (src/connector/lease.ts).
 export async function onConnectionChange(deps: ConnectorDeps, request: unknown): Promise<ConnectorAnswer> {
   const parsed = ConnectionChangeSchema.safeParse(request);
   if (!parsed.success) {
@@ -210,21 +235,22 @@ export async function onConnectionChange(deps: ConnectorDeps, request: unknown):
   }
   const { action, connectionId } = parsed.data;
   try {
-    if (action === "DELETED") {
-      await forgetConnection(deps.kv, connectionId);
-      return { success: true };
+    switch (action) {
+      case "CREATED":
+        await connect(deps, connectionId);
+        break;
+      case "UPDATED":
+        await scheduleAgain(deps, connectionId);
+        break;
+      case "DELETED":
+        await forgetConnection(deps.kv, connectionId);
+        break;
     }
-    await scheduleFullIngestion(deps, connectionId);
+    return { success: true };
   } catch (error) {
     deps.log({ handler: "onConnectionChange", ...failureOf(error) });
     return FAILED;
   }
-  try {
-    deps.log({ handler: "onConnectionChange", ...(await syncFindings(deps, connectionId)) });
-  } catch (error) {
-    deps.log({ handler: "onConnectionChange", ...failureOf(error) });
-  }
-  return { success: true };
 }
 
 // The reasons that the SDK has for a failure (TaskStatusUpdateRequest of @forge/teamwork-graph).
@@ -263,10 +289,20 @@ function failureReasonOf(error: unknown): FailureReason {
   return "RETRYABLE_ERROR";
 }
 
-async function isTaskOfTheConnection(kv: PrefixKv, { taskId, connectionId }: TaskRun): Promise<boolean> {
+async function isTaskOfTheConnection(kv: ConnectorKv, { taskId, connectionId }: TaskRun): Promise<boolean> {
   const key = taskKey(taskId);
   const stored = await kv.get(key);
   return stored !== undefined && storedAs(TaskInfoSchema, key, stored).connection === digestOf(connectionId);
+}
+
+// The connection of a run, as it is stored at the start of the run. The run holds
+// its generation until its end.
+async function connectionOfTheRun(kv: ConnectorKv, { connectionId, taskId }: TaskRun): Promise<Connection> {
+  const connection = await liveConnection(kv, connectionId);
+  if (connection?.taskId !== taskId) {
+    throw new ConnectionGone();
+  }
+  return connection;
 }
 
 // A scan is taken by the delivery that writes its key first. The reference marks the task as
@@ -324,6 +360,7 @@ async function outcomeOf(deps: ConnectorDeps, run: TaskRun): Promise<TaskOutcome
       deps.log({ handler: "taskRunner", ...failureOf(new TaskNotKnown()) });
       return { status: "failure", failureReason: "ENTITY_NOT_FOUND" };
     }
+    const connection = await connectionOfTheRun(deps.kv, run);
     // A delivery of a scan that is taken reports success and syncs nothing: Forge delivers at
     // least once, and a failure that a second delivery reports would replace the success of the
     // first.
@@ -333,7 +370,10 @@ async function outcomeOf(deps: ConnectorDeps, run: TaskRun): Promise<TaskOutcome
     }
     try {
       await forgetOldScans(deps, run.connectionId, ofThisScan);
-      deps.log({ handler: "taskRunner", ...(await syncFindings(deps, run.connectionId)) });
+      deps.log({ handler: "taskRunner", ...(await syncFindings(deps, connection)) });
+      // A sync without a finding sends no batch, and so
+      // has not read the connection again.
+      await ensureStillConnected(deps.kv, connection);
     } catch (error) {
       // A scan whose sync failed is not done, so a later delivery of it may sync.
       await deps.kv.delete(ofThisScan);
