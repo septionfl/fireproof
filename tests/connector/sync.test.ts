@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 
 import { findingToGraphObject, type FindingForGraph } from "../../src/connector/map";
 import type { KvLike } from "../../src/adapters/kv-types";
-import { ConnectionGone, GraphRefused, syncFindings, type SyncDeps } from "../../src/connector/sync";
+import { ConnectionGone, EveryDocumentRejected, GraphRefused, SyncFailed, syncFindings, type SyncCounts, type SyncDeps } from "../../src/connector/sync";
 import { checkRun } from "../helpers/app-records";
 import { connectionKeyOf } from "../helpers/connector-keys";
 import { fakeGraph, type FakeGraph } from "../helpers/fake-graph";
@@ -70,6 +70,59 @@ test("documents that Teamwork Graph rejects are counted", async () => {
   expect(counts).toEqual({ accepted: 118, rejected: 2, unreadableProjects: 0 });
 });
 
+// A sync that did not end has the error that ended it and
+// what it had counted until then.
+async function failureOf(sync: Promise<SyncCounts>): Promise<{ cause: unknown; counts: unknown }> {
+  const failure: unknown = await sync.catch((error: unknown) => error);
+  if (!(failure instanceof SyncFailed)) {
+    throw new Error("the sync did not end with SyncFailed");
+  }
+  return { cause: failure.cause, counts: failure.counts };
+}
+
+test("a sync in which Teamwork Graph rejects every document fails, and has the numbers", async () => {
+  const { deps, graph } = siteWith(findingsForGraph(120), 1);
+  graph.rejectDocuments(Array.from({ length: 120 }, (_, index) => documentId(index)));
+
+  const { cause, counts } = await failureOf(syncFindings(deps, "connection-1"));
+
+  expect(cause).toBeInstanceOf(EveryDocumentRejected);
+  expect(counts).toEqual({ accepted: 0, rejected: 120, unreadableProjects: 1 });
+  // Every batch is sent: the documents of a later batch may be accepted.
+  expect(graph.requests.setObjects).toHaveLength(2);
+});
+
+test("a sync in which one document is accepted and every other is rejected ends, with the numbers", async () => {
+  const { deps, graph } = siteWith(findingsForGraph(120));
+  graph.rejectDocuments(Array.from({ length: 119 }, (_, index) => documentId(index)));
+
+  expect(await syncFindings(deps, "connection-1")).toEqual({ accepted: 1, rejected: 119, unreadableProjects: 0 });
+});
+
+test("a refusal of a later batch ends the sync with what the batches before it counted", async () => {
+  const { deps, graph } = siteWith(findingsForGraph(250), 2);
+  graph.rejectDocuments([documentId(3)]);
+
+  const { cause, counts } = await failureOf(
+    syncFindings(
+      {
+        ...deps,
+        graph: {
+          async setObjects(request) {
+            const answer = await graph.port.setObjects(request);
+            graph.failEvery("setObjects");
+            return answer;
+          },
+        },
+      },
+      "connection-1",
+    ),
+  );
+
+  expect(cause).toBeInstanceOf(GraphRefused);
+  expect(counts).toEqual({ accepted: 99, rejected: 1, unreadableProjects: 2 });
+});
+
 test("the number of projects that could not be read is passed on", async () => {
   const { deps } = siteWith(findingsForGraph(1), 2);
 
@@ -80,10 +133,11 @@ test("a refusal of setObjects ends the sync with the name of the call and the st
   const { deps, graph } = siteWith(findingsForGraph(150));
   graph.failEvery("setObjects");
 
-  const refusal: unknown = await syncFindings(deps, "connection-1").catch((error: unknown) => error);
+  const { cause, counts } = await failureOf(syncFindings(deps, "connection-1"));
 
-  expect(refusal).toBeInstanceOf(GraphRefused);
-  expect(refusal).toMatchObject({ name: "GraphRefused", operation: "setObjects", status: 403 });
+  expect(cause).toBeInstanceOf(GraphRefused);
+  expect(cause).toMatchObject({ name: "GraphRefused", operation: "setObjects", status: 403 });
+  expect(counts).toEqual({ accepted: 0, rejected: 0, unreadableProjects: 0 });
   // The first refusal ends it: the next 50 are not tried.
   expect(graph.requests.setObjects).toHaveLength(1);
 });
@@ -107,30 +161,33 @@ test("the document of a finding that is gone stays in Teamwork Graph", async () 
 test("a sync of a connection that is not stored sends nothing", async () => {
   const { deps, graph } = siteWith(findingsForGraph(3));
 
-  const gone: unknown = await syncFindings(deps, "connection-2").catch((error: unknown) => error);
+  const { cause } = await failureOf(syncFindings(deps, "connection-2"));
 
-  expect(gone).toBeInstanceOf(ConnectionGone);
+  expect(cause).toBeInstanceOf(ConnectionGone);
   expect(graph.requests.setObjects).toEqual([]);
 });
 
 test("a sync whose connection is deleted while it runs sends no further batch", async () => {
   const { deps, graph, kv } = siteWith(findingsForGraph(250));
 
-  const gone: unknown = await syncFindings(
-    {
-      ...deps,
-      graph: {
-        async setObjects(request) {
-          const answer = await graph.port.setObjects(request);
-          await kv.delete(connectionKeyOf("connection-1"));
-          return answer;
+  const { cause, counts } = await failureOf(
+    syncFindings(
+      {
+        ...deps,
+        graph: {
+          async setObjects(request) {
+            const answer = await graph.port.setObjects(request);
+            await kv.delete(connectionKeyOf("connection-1"));
+            return answer;
+          },
         },
       },
-    },
-    "connection-1",
-  ).catch((error: unknown) => error);
+      "connection-1",
+    ),
+  );
 
-  expect(gone).toBeInstanceOf(ConnectionGone);
+  expect(cause).toBeInstanceOf(ConnectionGone);
+  expect(counts).toEqual({ accepted: 100, rejected: 0, unreadableProjects: 0 });
   expect(graph.requests.setObjects.map((request) => request.objects.length)).toEqual([100]);
 });
 

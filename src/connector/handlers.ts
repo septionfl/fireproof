@@ -7,7 +7,7 @@ import { knownNameOf } from "./error-name";
 import { connectionKey, digestOf, forEachKey, scanKey, scanPrefix, taskKey } from "./keys";
 import type { GraphPort, PrefixKv } from "./ports";
 import { SiteUrlUnavailable, textOf } from "./site-url";
-import { ConnectionGone, GraphRefused, refusalOf, syncFindings, type GraphOperation, type SyncCounts, type SyncDeps } from "./sync";
+import { ConnectionGone, EveryDocumentRejected, GraphRefused, refusalOf, SyncFailed, syncFindings, type GraphOperation, type SyncCounts, type SyncDeps } from "./sync";
 
 export type ConnectorDeps = SyncDeps & {
   graph: GraphPort;
@@ -18,8 +18,9 @@ export type ConnectorDeps = SyncDeps & {
 
 type HandlerName = "onConnectionChange" | "taskRunner";
 
-// step: the failure was of a step beside the sync, and did not fail the run.
-type Failure = { error: string; key?: string; operation?: GraphOperation; status?: number; gateway?: string; jira?: string; step?: "forgetOldScans" };
+// step: the failure was of a step beside the sync, and did not fail the run. The
+// numbers: what a sync that did not end had counted until then.
+type Failure = Partial<SyncCounts> & { error: string; key?: string; operation?: GraphOperation; status?: number; gateway?: string; jira?: string; step?: "forgetOldScans" };
 
 // What the log says of an id that was not taken: its type and, of a text, its length and which
 // kinds of character it holds. other: a character that is no letter, digit, dot, underscore,
@@ -142,6 +143,9 @@ function notUnderstood(request: unknown, error: z.ZodError): NotUnderstood {
 // The name is one of src/connector/error-name.ts. key is a key that
 // the connector built, which holds digests and no id.
 function failureOf(error: unknown): Failure {
+  if (error instanceof SyncFailed) {
+    return { ...failureOf(error.cause), ...error.counts };
+  }
   const named = { error: knownNameOf(error) };
   if (error instanceof GraphRefused) {
     return { ...named, operation: error.operation, ...(error.status === undefined ? {} : { status: error.status }) };
@@ -241,7 +245,26 @@ export async function onConnectionChange(deps: ConnectorDeps, request: unknown):
   return { success: true };
 }
 
-type TaskOutcome = { status: "success" } | { status: "failure"; failureReason: "ENTITY_NOT_FOUND" | "RETRYABLE_ERROR" };
+// The reasons that the SDK has for a failure (TaskStatusUpdateRequest of @forge/teamwork-graph).
+type FailureReason = NonNullable<Parameters<GraphPort["updateTaskStatus"]>[0]["failureReason"]>;
+
+type TaskOutcome = { status: "success" } | { status: "failure"; failureReason: FailureReason };
+
+// A connection that is gone is no error to try again, and neither is a sync of
+// which Teamwork Graph took no document (review m1). RETRYABLE_ERROR is the reason that Teamwork
+// Graph documents for an error of no other kind.
+function failureReasonOf(error: unknown): FailureReason {
+  if (error instanceof SyncFailed) {
+    return failureReasonOf(error.cause);
+  }
+  if (error instanceof ConnectionGone) {
+    return "ENTITY_NOT_FOUND";
+  }
+  if (error instanceof EveryDocumentRejected) {
+    return "NON_RETRYABLE_ERROR";
+  }
+  return "RETRYABLE_ERROR";
+}
 
 async function isTaskOfTheConnection(kv: PrefixKv, { taskId, connectionId }: TaskRun): Promise<boolean> {
   const key = taskKey(taskId);
@@ -322,9 +345,7 @@ async function outcomeOf(deps: ConnectorDeps, run: TaskRun): Promise<TaskOutcome
     return { status: "success" };
   } catch (error) {
     deps.log({ handler: "taskRunner", ...failureOf(error) });
-    // A connection that is gone is no error to try again. RETRYABLE_ERROR is the
-    // reason that Teamwork Graph documents for an error of no other kind.
-    return { status: "failure", failureReason: error instanceof ConnectionGone ? "ENTITY_NOT_FOUND" : "RETRYABLE_ERROR" };
+    return { status: "failure", failureReason: failureReasonOf(error) };
   }
 }
 

@@ -172,7 +172,7 @@ test("a first sync that fails is logged and does not fail the change", async () 
   expect(await onConnectionChange(deps, change("CREATED"))).toEqual({ success: true });
 
   expect(graph.requests.scheduleOrUpdateTask).toHaveLength(1);
-  expect(lines).toEqual([{ handler: "onConnectionChange", error: "GraphRefused", operation: "setObjects", status: 403 }]);
+  expect(lines).toEqual([{ handler: "onConnectionChange", error: "GraphRefused", operation: "setObjects", status: 403, accepted: 0, rejected: 0, unreadableProjects: 0 }]);
 });
 
 // Atlassian deletes the data of the graph. The
@@ -451,7 +451,52 @@ test("a sync that fails reports failure with the ids as given, and is logged", a
   expect(graph.requests.updateTaskStatus).toEqual([
     { scanId: "scan-1", taskExecutionId: "execution-1", connectionId: "connection-1", status: "failure", failureReason: "RETRYABLE_ERROR", task: { taskId: TASK_1 } },
   ]);
-  expect(lines.at(-1)).toEqual({ handler: "taskRunner", error: "GraphRefused", operation: "setObjects", status: 403 });
+  expect(lines.at(-1)).toEqual({ handler: "taskRunner", error: "GraphRefused", operation: "setObjects", status: 403, accepted: 0, rejected: 0, unreadableProjects: 0 });
+});
+
+// A sync of which Teamwork Graph took no document did not
+// do its work, and no later try sends other documents.
+test("a run in which every document is rejected reports the failure NON_RETRYABLE_ERROR, and the log has the numbers", async () => {
+  const connector = connectorOf([]);
+  await onConnectionChange(connector.deps, change("CREATED"));
+  connector.holds(findingsForGraph(2));
+  connector.graph.rejectDocuments([documentId(0), documentId(1)]);
+
+  expect(await taskRunner(connector.deps, run("scan-1", "execution-1"))).toEqual(COULD_NOT_COMPLETE);
+
+  expect(connector.graph.requests.updateTaskStatus.map((request) => [request.status, request.failureReason])).toEqual([["failure", "NON_RETRYABLE_ERROR"]]);
+  expect(connector.lines.at(-1)).toEqual({ handler: "taskRunner", error: "EveryDocumentRejected", accepted: 0, rejected: 2, unreadableProjects: 0 });
+});
+
+test("a first sync in which every document is rejected is logged as a failure with the numbers, and does not fail the change", async () => {
+  const { deps, graph, lines } = connectorOf(findingsForGraph(2));
+  graph.rejectDocuments([documentId(0), documentId(1)]);
+
+  expect(await onConnectionChange(deps, change("CREATED"))).toEqual({ success: true });
+
+  expect(lines).toEqual([{ handler: "onConnectionChange", error: "EveryDocumentRejected", accepted: 0, rejected: 2, unreadableProjects: 0 }]);
+});
+
+test("a run whose second batch is refused logs what the first batch counted", async () => {
+  const connector = connectorOf([]);
+  await onConnectionChange(connector.deps, change("CREATED"));
+  connector.holds(findingsForGraph(150));
+  connector.graph.rejectDocuments([documentId(3)]);
+  const refusedAfterTheFirstBatch: ConnectorDeps = {
+    ...connector.deps,
+    graph: {
+      ...connector.graph.port,
+      async setObjects(request) {
+        const answer = await connector.graph.port.setObjects(request);
+        connector.graph.failEvery("setObjects");
+        return answer;
+      },
+    },
+  };
+
+  expect(await taskRunner(refusedAfterTheFirstBatch, run("scan-1", "execution-1"))).toEqual(COULD_NOT_COMPLETE);
+
+  expect(connector.lines.at(-1)).toEqual({ handler: "taskRunner", error: "GraphRefused", operation: "setObjects", status: 403, accepted: 99, rejected: 1, unreadableProjects: 0 });
 });
 
 test("an error of the read of the findings reports failure too", async () => {

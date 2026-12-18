@@ -51,6 +51,28 @@ export class ConnectionGone extends Error {
   }
 }
 
+// Teamwork Graph took no document of a sync that sent
+// some.
+export class EveryDocumentRejected extends Error {
+  constructor() {
+    super("Teamwork Graph rejected every document of the sync");
+    this.name = "EveryDocumentRejected";
+  }
+}
+
+// A sync that began to send and did not end. cause is the error that
+// ended it, and counts is what the batches before it counted, so that the log of the failure has
+// those numbers too.
+export class SyncFailed extends Error {
+  readonly counts: SyncCounts;
+
+  constructor(cause: unknown, counts: SyncCounts) {
+    super("the sync did not end", { cause });
+    this.name = "SyncFailed";
+    this.counts = counts;
+  }
+}
+
 // Teamwork Graph takes at most 100 objects in a call of setObjects (out/utils/validators.js of
 // the SDK).
 const MAX_PER_REQUEST = 100;
@@ -71,21 +93,30 @@ export async function syncFindings({ graph, kv, findings, now }: SyncDeps, conne
 
   let accepted = 0;
   let rejected = 0;
-  for (const batch of chunksOf(documents, MAX_PER_REQUEST)) {
-    // DELETED deletes the record of the connection, and the record is
-    // read with a get before every batch. A batch whose read came before the delete is still
-    // sent: at most 100 documents.
-    if ((await kv.get(connectionKey(connectionId))) === undefined) {
-      throw new ConnectionGone();
+  try {
+    for (const batch of chunksOf(documents, MAX_PER_REQUEST)) {
+      // DELETED deletes the record of the connection, and the record
+      // is read with a get before every batch. A batch whose read came before the delete is
+      // still sent: at most 100 documents.
+      if ((await kv.get(connectionKey(connectionId))) === undefined) {
+        throw new ConnectionGone();
+      }
+      const answer = await graph.setObjects({ connectionId, objects: batch });
+      if (!answer.success) {
+        throw refusalOf("setObjects", answer.originalError);
+      }
+      // A call that succeeds can still reject some of its objects.
+      const rejectedOfBatch = answer.results?.rejected?.length ?? 0;
+      rejected += rejectedOfBatch;
+      accepted += answer.results?.accepted?.length ?? batch.length - rejectedOfBatch;
     }
-    const answer = await graph.setObjects({ connectionId, objects: batch });
-    if (!answer.success) {
-      throw refusalOf("setObjects", answer.originalError);
+    // A sync with some documents rejected has done its work for the
+    // others and ends with its numbers. One with every document rejected has not.
+    if (rejected > 0 && accepted === 0) {
+      throw new EveryDocumentRejected();
     }
-    // A call that succeeds can still reject some of its objects.
-    const rejectedOfBatch = answer.results?.rejected?.length ?? 0;
-    rejected += rejectedOfBatch;
-    accepted += answer.results?.accepted?.length ?? batch.length - rejectedOfBatch;
+  } catch (error) {
+    throw new SyncFailed(error, { accepted, rejected, unreadableProjects });
   }
   return { accepted, rejected, unreadableProjects };
 }

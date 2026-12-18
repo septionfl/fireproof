@@ -6,7 +6,7 @@ import { knownNameOf } from "../../src/connector/error-name";
 import { ConnectorStateUnreadable, TaskNotKnown } from "../../src/connector/handlers";
 import { AppDataIsReadOnly } from "../../src/connector/read";
 import { SiteUrlUnavailable } from "../../src/connector/site-url";
-import { ConnectionGone, GraphRefused } from "../../src/connector/sync";
+import { ConnectionGone, EveryDocumentRejected, GraphRefused } from "../../src/connector/sync";
 
 function errorNamed(name: string): Error {
   return Object.assign(new Error("synthetic"), { name });
@@ -19,6 +19,7 @@ test.each([
   { thrown: new Error("synthetic"), name: "Error" },
   { thrown: new GraphRefused("setObjects", 403), name: "GraphRefused" },
   { thrown: new ConnectionGone(), name: "ConnectionGone" },
+  { thrown: new EveryDocumentRejected(), name: "EveryDocumentRejected" },
   { thrown: new ConnectorStateUnreadable("v1:twg:task:synthetic"), name: "ConnectorStateUnreadable" },
   { thrown: new TaskNotKnown(), name: "TaskNotKnown" },
   { thrown: new SiteUrlUnavailable({ reason: "NO_HOST_NAME" }, { reason: "NO_BASE_URL" }), name: "SiteUrlUnavailable" },
