@@ -27,20 +27,20 @@ function numbered(prefix: string, count: number): string[] {
 }
 
 test("the keys with a prefix are the keys that begin with it, and no other", async () => {
-  forgeStorage(["v1:twg:sent:connection-1:10000-f_1", "v1:twg:sent:connection-10:10000-f_1", "v1:twg:scan:connection-1:scan-1", "v1:p:10000:generation"]);
+  forgeStorage(["v1:twg:scan:c1:s1", "v1:twg:scan:c10:s1", "v1:twg:task:t1", "v1:p:10000:generation"]);
 
-  expect(await kvsWithPrefixQuery.keysWithPrefix("v1:twg:sent:connection-1:")).toEqual(["v1:twg:sent:connection-1:10000-f_1"]);
+  expect(await kvsWithPrefixQuery.keysWithPrefix("v1:twg:scan:c1:")).toEqual(["v1:twg:scan:c1:s1"]);
 });
 
 // The reference of the query of Forge storage: a page holds at most 100 results, and a cursor
 // leads to the next one.
 test("250 keys are read in pages of 100, each from the cursor of the one before", async () => {
-  const keys = numbered("v1:twg:sent:connection-1:", 250);
+  const keys = numbered("v1:twg:scan:c1:", 250);
   const { queries } = forgeStorage([...keys, "v1:p:10000:generation"]);
 
-  expect(await kvsWithPrefixQuery.keysWithPrefix("v1:twg:sent:connection-1:")).toEqual(keys);
+  expect(await kvsWithPrefixQuery.keysWithPrefix("v1:twg:scan:c1:")).toEqual(keys);
 
-  const where = [{ property: "key", condition: "BEGINS_WITH", values: ["v1:twg:sent:connection-1:"] }];
+  const where = [{ property: "key", condition: "BEGINS_WITH", values: ["v1:twg:scan:c1:"] }];
   expect(queries).toEqual([
     { limit: 100, where },
     { limit: 100, after: keys[99], where },
@@ -58,10 +58,10 @@ test("a prefix that no key has gives no key, in one query", async () => {
 test("the other operations are those of the storage of the app", async () => {
   forgeStorage([]);
 
-  await kvsWithPrefixQuery.set("v1:twg:scan:connection-1:scan-1", true, { failIfExists: true });
+  await kvsWithPrefixQuery.set("v1:twg:task:t1", true, { failIfExists: true });
 
-  expect(await kvsWithPrefixQuery.get("v1:twg:scan:connection-1:scan-1")).toBe(true);
-  await expect(kvsWithPrefixQuery.set("v1:twg:scan:connection-1:scan-1", true, { failIfExists: true })).rejects.toMatchObject({ name: "KeyExistsError" });
-  await kvsWithPrefixQuery.delete("v1:twg:scan:connection-1:scan-1");
+  expect(await kvsWithPrefixQuery.get("v1:twg:task:t1")).toBe(true);
+  await expect(kvsWithPrefixQuery.set("v1:twg:task:t1", true, { failIfExists: true })).rejects.toMatchObject({ name: "KeyExistsError" });
+  await kvsWithPrefixQuery.delete("v1:twg:task:t1");
   expect(await kvsWithPrefixQuery.keysWithPrefix("v1:twg:")).toEqual([]);
 });
