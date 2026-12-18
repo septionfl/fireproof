@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 
-import api, { getAppContext } from "@forge/api";
+import api, { getAppContext, route } from "@forge/api";
 import { graph } from "@forge/teamwork-graph";
 
 import { onConnectionChange as changeOfAConnection, taskRunner as runOfTheTask, type ConnectorAnswer, type ConnectorDeps, type ConnectorLogLine } from "./handlers";
 import { kvsWithPrefixQuery } from "./kvs-prefix";
 import { findingsOfEveryProject } from "./read";
-import { siteUrlOf } from "./site-url";
+import { siteUrlOf, textOf } from "./site-url";
 
 // The one place of the connector that writes to the log. A sync that sent every finding is
 // information; a failure, a rejected document and a project that could not be read are errors.
@@ -19,10 +19,20 @@ function log(line: ConnectorLogLine): void {
 }
 
 // The site of the installation: the first context that has a cloud id. asApp: no person asks for
-// a sync.
+// a sync. The server info is the one request of the connector to Jira, made only when the
+// gateway gave no site; it reads no data of a project and needs no scope.
 function siteUrl(): Promise<string> {
   const cloudId = getAppContext().installation?.contexts.find((context) => context.cloudId !== undefined)?.cloudId;
-  return siteUrlOf((query, variables) => api.asApp().requestGraph(query, variables), cloudId);
+  return siteUrlOf(
+    {
+      requestGraph: (query, variables) => api.asApp().requestGraph(query, variables),
+      serverInfo: () => api.asApp().requestJira(route`/rest/api/3/serverInfo`, { headers: { Accept: "application/json" } }),
+      gatewayGaveNoSite: (failure) => {
+        log({ handler: "siteUrl", error: "GatewayGaveNoSite", gateway: textOf(failure) });
+      },
+    },
+    cloudId,
+  );
 }
 
 const deps: ConnectorDeps = {

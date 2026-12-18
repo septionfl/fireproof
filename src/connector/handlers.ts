@@ -5,7 +5,7 @@ import { KeyExistsError } from "../adapters/kv-types";
 import { COULD_NOT_COMPLETE } from "../resolvers/handlers";
 import { connectionKey, forEachKey, scanKey, scanPrefix, sentPrefix, taskKey } from "./keys";
 import type { GraphPort, PrefixKv } from "./ports";
-import { SiteUrlUnavailable } from "./site-url";
+import { SiteUrlUnavailable, textOf } from "./site-url";
 import { GraphRefused, refusalOf, syncFindings, type GraphOperation, type SyncCounts, type SyncDeps } from "./sync";
 
 export type ConnectorDeps = SyncDeps & {
@@ -16,12 +16,13 @@ export type ConnectorDeps = SyncDeps & {
 
 type HandlerName = "onConnectionChange" | "taskRunner";
 
-type Failure = { error: string; key?: string; operation?: GraphOperation; reason?: string; status?: number; fields?: string[] };
+type Failure = { error: string; key?: string; operation?: GraphOperation; status?: number; fields?: string[]; gateway?: string; jira?: string };
 
-// The two lines that the connector logs. A sync is logged as its numbers (spec, "Sinkron
-// penuh"), a failure as the name of its error. Neither holds a document, a request or a text that
-// Teamwork Graph answered with.
-export type ConnectorLogLine = ({ handler: HandlerName } & SyncCounts) | ({ handler: HandlerName } & Failure);
+// The lines that the connector logs. A sync is logged as its numbers (spec, "Sinkron
+// penuh"), a failure as the name of its error. None holds a document, a request or a text that
+// Teamwork Graph, the gateway or Jira answered with. The line of siteUrl says that the site came
+// from Jira, and why the gateway gave none.
+export type ConnectorLogLine = ({ handler: HandlerName } & SyncCounts) | ({ handler: HandlerName } & Failure) | { handler: "siteUrl"; error: "GatewayGaveNoSite"; gateway: string };
 
 // What Forge takes as the answer of both functions.
 export type ConnectorAnswer = { success: boolean; message?: string };
@@ -94,7 +95,7 @@ function failureOf(error: unknown): Failure {
     return { error: error.name, key: error.key };
   }
   if (error instanceof SiteUrlUnavailable) {
-    return { error: error.name, reason: error.reason, ...(error.status === undefined ? {} : { status: error.status }) };
+    return { error: error.name, gateway: textOf(error.gateway), jira: textOf(error.jira) };
   }
   return { error: error instanceof Error ? error.name : typeof error };
 }

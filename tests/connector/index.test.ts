@@ -22,6 +22,8 @@ type ToGateway = { target: unknown; method: string; path: string; connection: un
 type Runtime = {
   // Every request to the gateway of Atlassian, in call order: GraphQL and Teamwork Graph.
   toGateway: ToGateway[];
+  // The target and the path of every request to Jira.
+  toJira: unknown[];
   storedKeys(): string[];
 };
 
@@ -50,10 +52,12 @@ function gatewayResponseTo(path: string, body: unknown, hostName: string | null)
 
 // The runtime of Forge, as @forge/api, @forge/kvs and @forge/teamwork-graph reach it: one
 // function for every request (tests/rovo/index.test.ts), and the context of the installation.
-// hostName null: the gateway knows no tenant for the cloud id.
-function forgeRuntime(hostName: string | null = "example.atlassian.net"): Runtime {
+// hostName null: the gateway knows no tenant for the cloud id. jira: what Jira answers to a
+// request, which is a 404 unless a test gives its server info.
+function forgeRuntime(hostName: string | null = "example.atlassian.net", jira: () => Response = () => new Response(null, { status: 404 })): Runtime {
   const storage = fakeForgeStorage();
   const toGateway: ToGateway[] = [];
+  const toJira: unknown[] = [];
   vi.stubGlobal("__forge_runtime__", {
     contextAri: SITE_OF_JIRA,
     lambdaContext: {},
@@ -71,9 +75,13 @@ function forgeRuntime(hostName: string | null = "example.atlassian.net"): Runtim
       toGateway.push({ target, method, path, connection: headers["Atl-Connection-Id"], body: sent });
       return Promise.resolve(gatewayResponseTo(path, sent, hostName));
     }
+    if ("remote" in target && target.remote === "jira") {
+      toJira.push({ target, method, path });
+      return Promise.resolve(jira());
+    }
     return storage.fetch(target, path, { body });
   });
-  return { toGateway, storedKeys: () => [...storage.stored.keys()].sort() };
+  return { toGateway, toJira, storedKeys: () => [...storage.stored.keys()].sort() };
 }
 
 async function projectWithTheSample(projectId: string): Promise<void> {
@@ -132,8 +140,24 @@ test("a run of the scheduled task syncs and reports its status under the ids of 
   });
 });
 
+// Decided 18 Dec: when the gateway names no site, Jira is asked for its base URL, as the app.
+test("a site that the gateway does not name is taken from the server info of Jira, and the log says so", async () => {
+  const runtime = forgeRuntime(null, () => Response.json({ baseUrl: "https://example.atlassian.net", version: "1001.0.0-SNAPSHOT" }));
+  vi.spyOn(console, "info").mockImplementation(() => undefined);
+  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  await projectWithTheSample("10000");
+
+  expect(await onConnectionChange({ action: "CREATED", connectionId: "connection-1" })).toEqual({ success: true });
+
+  expect(runtime.toJira).toEqual([{ target: { type: "fpp", provider: "app", remote: "jira" }, method: "GET", path: "/rest/api/3/serverInfo" }]);
+  const sent = z.object({ entities: z.array(z.object({ url: z.string() })) }).parse(runtime.toGateway.at(-1)?.body).entities;
+  expect(sent).toHaveLength(7);
+  expect(new Set(sent.map((document) => document.url))).toEqual(new Set(["https://example.atlassian.net"]));
+  expect(logged(error)).toEqual([{ handler: "siteUrl", error: "GatewayGaveNoSite", gateway: "NO_HOST_NAME" }]);
+});
+
 // Without the site no link can be built, so nothing is sent, and the log says why.
-test("a site that the gateway does not name sends nothing and is logged as an error", async () => {
+test("a site that neither the gateway nor Jira names sends nothing and is logged as an error", async () => {
   const runtime = forgeRuntime(null);
   const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
   await projectWithTheSample("10000");
@@ -141,5 +165,8 @@ test("a site that the gateway does not name sends nothing and is logged as an er
   expect(await onConnectionChange({ action: "CREATED", connectionId: "connection-1" })).toEqual({ success: true });
 
   expect(runtime.toGateway.map((sent) => sent.path)).toEqual(["/graph/connector/{contextAri}/task/schedule", "/graphql"]);
-  expect(logged(error)).toEqual([{ handler: "onConnectionChange", error: "SiteUrlUnavailable", reason: "NO_HOST_NAME" }]);
+  expect(logged(error)).toEqual([
+    { handler: "siteUrl", error: "GatewayGaveNoSite", gateway: "NO_HOST_NAME" },
+    { handler: "onConnectionChange", error: "SiteUrlUnavailable", gateway: "NO_HOST_NAME", jira: "REQUEST_REFUSED 404" },
+  ]);
 });
