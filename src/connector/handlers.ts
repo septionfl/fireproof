@@ -18,7 +18,8 @@ export type ConnectorDeps = SyncDeps & {
 
 type HandlerName = "onConnectionChange" | "taskRunner";
 
-type Failure = { error: string; key?: string; operation?: GraphOperation; status?: number; gateway?: string; jira?: string };
+// step: the failure was of a step beside the sync, and did not fail the run.
+type Failure = { error: string; key?: string; operation?: GraphOperation; status?: number; gateway?: string; jira?: string; step?: "forgetOldScans" };
 
 // What the log says of an id that was not taken: its type and, of a text, its length and which
 // kinds of character it holds. other: a character that is no letter, digit, dot, underscore,
@@ -285,6 +286,17 @@ async function forgetOldScans({ kv, now }: ConnectorDeps, connectionId: string, 
   });
 }
 
+// The scan of a second delivery is done. What fails while
+// old keys are deleted is logged and does not fail the delivery: a failure that it reported would
+// replace the success of the first. The keys that stay are found by the next run.
+async function forgetOldScansOfADoneScan(deps: ConnectorDeps, connectionId: string, ofThisScan: string): Promise<void> {
+  try {
+    await forgetOldScans(deps, connectionId, ofThisScan);
+  } catch (error) {
+    deps.log({ handler: "taskRunner", ...failureOf(error), step: "forgetOldScans" });
+  }
+}
+
 async function outcomeOf(deps: ConnectorDeps, run: TaskRun): Promise<TaskOutcome> {
   const ofThisScan = scanKey(run.connectionId, run.scanId);
   try {
@@ -296,7 +308,7 @@ async function outcomeOf(deps: ConnectorDeps, run: TaskRun): Promise<TaskOutcome
     // least once, and a failure that a second delivery reports would replace the success of the
     // first.
     if (!(await isFirstDeliveryOf(deps, ofThisScan))) {
-      await forgetOldScans(deps, run.connectionId, ofThisScan);
+      await forgetOldScansOfADoneScan(deps, run.connectionId, ofThisScan);
       return { status: "success" };
     }
     try {

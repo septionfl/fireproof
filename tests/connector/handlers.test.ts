@@ -4,7 +4,8 @@ import { expect, test } from "vitest";
 import { onConnectionChange, taskRunner, type ConnectorDeps, type ConnectorLogLine } from "../../src/connector/handlers";
 import type { FindingForGraph } from "../../src/connector/map";
 import { SiteUrlUnavailable } from "../../src/connector/site-url";
-import { connectionKeyOf, scanKeyOf, sha256 } from "../helpers/connector-keys";
+import type { PrefixKv } from "../../src/connector/ports";
+import { connectionKeyOf, scanKeyOf, scanPrefixOf, sha256 } from "../helpers/connector-keys";
 import { fakeGraph, type FakeGraph } from "../helpers/fake-graph";
 import { fakePrefixKv, type FakePrefixKv } from "../helpers/fake-prefix-kv";
 import { documentId, findingsForGraph } from "../helpers/graph-findings";
@@ -595,6 +596,56 @@ test("a second delivery of a scan after more than an hour syncs nothing and keep
 
   expect(connector.graph.requests.setObjects.length).toBe(before);
   expect(connector.kv.entries().get(scanKeyOf("connection-1", "scan-1"))).toBe(MIDNIGHT);
+});
+
+function errorNamed(name: string): Error {
+  return Object.assign(new Error("synthetic outage"), { name });
+}
+
+// Forge delivers a scan at least once, and a failure that
+// a second delivery reports replaces the success of the first. The scan of a second delivery is
+// done, so what fails while old keys are deleted is logged and the delivery reports success.
+test.each<{ step: string; failing: (kv: PrefixKv, outage: Error) => PrefixKv; thrown: Error; logged: string }>([
+  {
+    step: "the query of the keys",
+    failing: (kv, outage) => ({ ...kv, keysWithPrefix: () => Promise.reject(outage) }),
+    thrown: errorNamed("ForgeKvsError"),
+    logged: "ForgeKvsError",
+  },
+  {
+    step: "the read of a key",
+    failing: (kv, outage) => ({ ...kv, get: (key) => (key.startsWith(scanPrefixOf("connection-1")) ? Promise.reject(outage) : kv.get(key)) }),
+    thrown: errorNamed("synthetic.person@example.org"),
+    logged: "UnexpectedError",
+  },
+  {
+    step: "the delete of a key",
+    failing: (kv, outage) => ({ ...kv, delete: (key) => (key.startsWith(scanPrefixOf("connection-1")) ? Promise.reject(outage) : kv.delete(key)) }),
+    thrown: new TypeError("synthetic outage"),
+    logged: "TypeError",
+  },
+])("a second delivery of a scan reports success when $step fails while old keys are deleted, and the failure is logged", async ({ failing, thrown, logged }) => {
+  const connector = connectorOf(findingsForGraph(1));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  const withAnOutage: ConnectorDeps = { ...connector.deps, kv: failing(connector.kv, thrown) };
+  const syncsBefore = connector.graph.requests.setObjects.length;
+  const linesBefore = connector.lines.length;
+
+  expect(await taskRunner(connector.deps, run("scan-1", "execution-1"))).toEqual({ success: true });
+  // The key of a scan of more than an hour ago, which the second delivery finds to delete.
+  await connector.kv.set(scanKeyOf("connection-1", "scan-0"), "2026-12-17T22:00:00.000Z");
+  expect(await taskRunner(withAnOutage, run("scan-1", "execution-2"))).toEqual({ success: true });
+
+  expect(connector.graph.requests.updateTaskStatus.map((request) => [request.scanId, request.taskExecutionId, request.status, request.failureReason])).toEqual([
+    ["scan-1", "execution-1", "success", undefined],
+    ["scan-1", "execution-2", "success", undefined],
+  ]);
+  expect(connector.graph.requests.setObjects.length).toBe(syncsBefore + 1);
+  expect(connector.lines.slice(linesBefore)).toEqual([
+    { handler: "taskRunner", accepted: 1, rejected: 0, unreadableProjects: 0 },
+    { handler: "taskRunner", error: logged, step: "forgetOldScans" },
+  ]);
+  expect(JSON.stringify(connector.lines)).not.toMatch(/example.org|outage/);
 });
 
 test("a run does not delete the scan keys of another connection", async () => {
