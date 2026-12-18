@@ -19,7 +19,8 @@ export class AppDataIsReadOnly extends Error {
 
 export type ReadDeps = { kv: PrefixKv; now: () => string; siteUrl: () => Promise<string> };
 
-// unreadableFindings: the findings that were left out because of their id.
+// unreadableFindings: the findings of the assessments that were left out because of the id of a
+// finding.
 export type FindingsOfTheSite = { findings: FindingForGraph[]; unreadableProjects: number; unreadableFindings: number };
 
 type FindingsOfAProject = Pick<FindingsOfTheSite, "findings" | "unreadableFindings">;
@@ -30,8 +31,9 @@ const KEYS_OF_THE_PROJECTS = "v1:p:";
 const PROJECT_OF_A_KEY = /^v1:p:(\d+):/;
 
 // The id of a finding becomes part of the id of its
-// document, and the schema of a stored finding takes any text as the id. The form is the one
-// that an import gives and that the resolvers take (FindingIdSchema of src/resolvers/handlers.ts).
+// document and of the key that it is read under, and the schema of a stored assessment takes any
+// text as the id. The form is the one that an import gives and that the resolvers take
+// (FindingIdSchema of src/resolvers/handlers.ts).
 const FINDING_ID = /^f_[0-9a-f]{32}$/;
 
 function withoutWrites(kv: KvLike): KvLike {
@@ -58,7 +60,18 @@ async function findingsOfProject(kv: KvLike, projectId: string, siteUrl: string,
   });
   const findings: FindingForGraph[] = [];
   let unreadableFindings = 0;
-  for (const { id } of await repo.listAssessments()) {
+  for (const { id, mappings } of await repo.listAssessments()) {
+    // The view reads every finding that the
+    // assessment names, under a key that holds the id of that finding, and Forge storage refuses
+    // a key with a character outside its set: one such id ended the read of every project. So
+    // the ids are looked at before the view is asked for. An assessment that names a finding by
+    // an id of another form is not read, and every finding that it names is counted. The
+    // repository gives a finding only under the id of its key (src/adapters/kvs-repo.ts), so
+    // every finding of a view that is read has an id of the form.
+    if (mappings.some((mapping) => !FINDING_ID.test(mapping.findingId))) {
+      unreadableFindings += mappings.length;
+      continue;
+    }
     // Plan refinement 28: the verdict is the one that the page of the assessment shows now, and
     // not the one that the finding recorded.
     const view = await getAssessmentView({ repo, now }, id);
@@ -66,12 +79,9 @@ async function findingsOfProject(kv: KvLike, projectId: string, siteUrl: string,
       continue;
     }
     const { assessment } = view;
-    // A finding with an id of another form is not sent, and is counted.
-    const withAnIdToSend = view.findings.filter(({ finding }) => FINDING_ID.test(finding.id));
-    unreadableFindings += view.findings.length - withAnIdToSend.length;
     findings.push(
       ...(await Promise.all(
-        withAnIdToSend.map(async ({ finding, live }) => ({
+        view.findings.map(async ({ finding, live }) => ({
           projectId,
           siteUrl,
           assessmentCreatedAt: assessment.createdAt,
@@ -89,8 +99,9 @@ async function findingsOfProject(kv: KvLike, projectId: string, siteUrl: string,
 // stored value that cannot be read is counted and left out, as its page shows no
 // finding either; the other projects are read. Any other error ends the read.
 // That is also so when the storage itself fails, which
-// says nothing of what the project holds; the sync then fails and is tried again. A finding with
-// an id of another form than the app gives is left out and counted (review m3).
+// says nothing of what the project holds; the sync then fails and is tried again.
+// An assessment that names a finding by an id of another form than the app gives is left out, and
+// its findings are counted.
 export async function findingsOfEveryProject({ kv, now, siteUrl }: ReadDeps): Promise<FindingsOfTheSite> {
   const projectIds = await projectIdsOf(kv);
   if (projectIds.length === 0) {
