@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 // What the connector stores. No key begins with v1:p:, the prefix of the data of the
 // projects, so the read of the projects does not meet a key of the connector. A connection id
 // holds no colon (src/connector/handlers.ts), so the prefix of one connection is not the start of
@@ -24,13 +26,14 @@ export function sentKey(connectionId: string, documentId: string): string {
   return `${sentPrefix(connectionId)}${documentId}`;
 }
 
-// One key for each scan that a task runner took.
+// One key for each scan that a task runner took. Teamwork Graph documents no form of a scan id,
+// and a key of Forge storage takes few characters, so the key ends in the SHA-256 of the id.
 export function scanPrefix(connectionId: string): string {
   return `${CONNECTOR}scan:${connectionId}:`;
 }
 
 export function scanKey(connectionId: string, scanId: string): string {
-  return `${scanPrefix(connectionId)}${scanId}`;
+  return `${scanPrefix(connectionId)}${createHash("sha256").update(scanId).digest("hex")}`;
 }
 
 // The sync at Connect has the time of an ordinary function. Keys are written and deleted this many

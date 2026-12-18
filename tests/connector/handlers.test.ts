@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { types } from "@forge/teamwork-graph";
 import { expect, test } from "vitest";
 
@@ -56,6 +58,11 @@ function run(scanId: string, taskExecutionId: string, taskId = TASK_1, connectio
 
 function keysOf(kv: FakePrefixKv): string[] {
   return [...kv.entries().keys()];
+}
+
+// The key of a scan ends in the SHA-256 of the scan id, whose form is not documented.
+function scanKeyOf(connectionId: string, scanId: string): string {
+  return `v1:twg:scan:${connectionId}:${createHash("sha256").update(scanId).digest("hex")}`;
 }
 
 test("CREATED stores the connection and a TaskInfo, schedules a full ingestion every 5 minutes, and runs one sync", async () => {
@@ -169,7 +176,7 @@ test("DELETED removes what the connector stored for the connection, and deletes 
 
   expect(keysOf(kv)).toEqual([
     "v1:twg:connection:connection-2",
-    "v1:twg:scan:connection-2:scan-1",
+    scanKeyOf("connection-2", "scan-1"),
     `v1:twg:sent:connection-2:${documentId(0)}`,
     `v1:twg:sent:connection-2:${documentId(1)}`,
     `v1:twg:task:${TASK_2}`,
@@ -339,6 +346,26 @@ test("after DELETED a run of the task of the connection sends nothing", async ()
   expect(graph.requests.updateTaskStatus.map((status) => status.failureReason)).toEqual(["ENTITY_NOT_FOUND"]);
 });
 
+// Teamwork Graph documents no form of a scan id, so one of any form is taken once, goes
+// back as it came, and is in no key as it came.
+test("a scan id with characters that a key of the storage does not take is run once and goes back as it came", async () => {
+  const { deps, graph, kv } = connectorOf(findingsForGraph(1));
+  await onConnectionChange(deps, change("CREATED"));
+  const scanId = "scan/2026-12-18T07:00:00+07:00 ~@=é";
+  const before = graph.requests.setObjects.length;
+
+  expect(await taskRunner(deps, run(scanId, "execution-1"))).toEqual({ success: true });
+  expect(await taskRunner(deps, run(scanId, "execution-2"))).toEqual({ success: true });
+
+  expect(graph.requests.setObjects.length).toBe(before + 1);
+  expect(graph.requests.updateTaskStatus.map((status) => [status.scanId, status.taskExecutionId, status.status])).toEqual([
+    [scanId, "execution-1", "success"],
+    [scanId, "execution-2", "success"],
+  ]);
+  expect(keysOf(kv).filter((key) => key.startsWith("v1:twg:scan:"))).toEqual([scanKeyOf("connection-1", scanId)]);
+  expect(keysOf(kv).filter((key) => !/^[a-zA-Z0-9:._#-]+$/.test(key))).toEqual([]);
+});
+
 // The task runs 288 times a day, so the key of a scan does not stay.
 test("after a scan the keys of earlier scans of the connection are gone", async () => {
   const { deps, kv } = connectorOf(findingsForGraph(1));
@@ -348,7 +375,7 @@ test("after a scan the keys of earlier scans of the connection are gone", async 
   await taskRunner(deps, run("scan-2", "execution-2"));
   await taskRunner(deps, run("scan-3", "execution-3"));
 
-  expect(keysOf(kv).filter((key) => key.startsWith("v1:twg:scan:"))).toEqual(["v1:twg:scan:connection-1:scan-3"]);
+  expect(keysOf(kv).filter((key) => key.startsWith("v1:twg:scan:"))).toEqual([scanKeyOf("connection-1", "scan-3")]);
 });
 
 test("a status that Teamwork Graph refuses is logged and fails the run", async () => {
@@ -365,7 +392,7 @@ test.each([
   { name: "no scan id", request: { connectionId: "connection-1", taskId: TASK_1, taskExecutionId: "execution-1" }, fields: ["scanId"] },
   { name: "a task id that is no UUID", request: run("scan-1", "execution-1", "contextguard:sync"), fields: ["taskId"] },
   { name: "an empty execution id", request: run("scan-1", ""), fields: ["taskExecutionId"] },
-  { name: "a scan id that cannot be part of a key", request: run("scan/1", "execution-1"), fields: ["scanId"] },
+  { name: "a scan id of more than 512 characters", request: run("s".repeat(513), "execution-1"), fields: ["scanId"] },
 ])("a run with $name is refused without a call of Teamwork Graph, and the log names the fields", async ({ request, fields }) => {
   const { deps, graph, lines } = connectorOf(findingsForGraph(1));
 

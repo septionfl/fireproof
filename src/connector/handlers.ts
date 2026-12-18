@@ -56,10 +56,11 @@ const FULL_INGESTION: types.ForgeTaskType = "entity_ingestion_full";
 const EVERY_FIVE_MINUTES: types.ScheduleInterval = { value: 5, timeUnit: "minutes" };
 
 // A connection id becomes part of a key and of the prefix of the keys of the connection, so it
-// holds no colon. A scan id becomes the end of a key, so it holds what a key of Forge storage can
-// hold. The SDK takes a task id only as a UUID (out/utils/validators.js).
+// holds no colon. The SDK takes a task id only as a UUID (out/utils/validators.js). The ids of a
+// scan and of an execution have no documented form: they are in no key as they come
+// (src/connector/keys.ts) and go back as they came, so only their length is held.
 const CONNECTION_ID = /^[A-Za-z0-9._-]{1,128}$/;
-const SCAN_ID = /^[A-Za-z0-9:._#-]{1,128}$/;
+const ID_OF_THE_PLATFORM = z.string().min(1).max(512);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Not strict objects. Forge puts more into a request than the connector reads (the fields
@@ -73,8 +74,8 @@ const ConnectionChangeSchema = z.object({
 const TaskRunSchema = z.object({
   connectionId: z.string().regex(CONNECTION_ID),
   taskId: z.string().regex(UUID),
-  scanId: z.string().regex(SCAN_ID),
-  taskExecutionId: z.string().min(1),
+  scanId: ID_OF_THE_PLATFORM,
+  taskExecutionId: ID_OF_THE_PLATFORM,
 });
 
 type TaskRun = z.infer<typeof TaskRunSchema>;
