@@ -123,6 +123,24 @@ test("Connect schedules the task and sends the findings of the site to Teamwork 
   expect(logged(info)).toEqual([{ handler: "onConnectionChange", accepted: 7, rejected: 0, unreadableProjects: 0 }]);
 });
 
+// The id of a connection is not held to letters, digits,
+// dot, underscore and hyphen. It goes to Teamwork Graph as it came, and no stored key holds it.
+test("Connect under a connection id with colons and a slash reaches Teamwork Graph under that id", async () => {
+  const runtime = forgeRuntime();
+  vi.spyOn(console, "info").mockImplementation(() => undefined);
+  await projectWithTheSample("10000");
+  const connectionId = "synthetic:cloud::connection/7f3a";
+
+  expect(await onConnectionChange({ action: "CREATED", connectionId, configProperties: {} })).toEqual({ success: true });
+
+  const [schedule, , entities] = runtime.toGateway;
+  expect(schedule).toMatchObject({ path: "/graph/connector/{contextAri}/task/schedule", connection: connectionId, body: { connectionId } });
+  expect(entities).toMatchObject({ path: "/graph/connector/{contextAri}/entities", connection: connectionId });
+  const ofTheConnector = runtime.storedKeys().filter((key) => key.startsWith("v1:twg:"));
+  expect(ofTheConnector).toHaveLength(2);
+  expect(ofTheConnector.filter((key) => !/^v1:twg:(connection:[0-9a-f]{64}|task:[0-9a-f-]{36})$/.test(key))).toEqual([]);
+});
+
 // After a reset the findings are gone, and the next run asks
 // Teamwork Graph for no deletion. Its only requests are the site and the status.
 test("a run after a reset of the project sends no document and asks for no deletion", async () => {

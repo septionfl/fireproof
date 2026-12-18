@@ -68,10 +68,27 @@ function keysOf(kv: FakePrefixKv): string[] {
   return [...kv.entries().keys()];
 }
 
-// The key of a scan ends in the SHA-256 of the scan id, whose form is not documented.
-function scanKeyOf(connectionId: string, scanId: string): string {
-  return `v1:twg:scan:${connectionId}:${createHash("sha256").update(scanId).digest("hex")}`;
+function sha256(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
 }
+
+// Teamwork Graph documents no form of the id of a connection or of a scan, so a
+// key holds the SHA-256 of an id and never the id.
+function connectionKeyOf(connectionId: string): string {
+  return `v1:twg:connection:${sha256(connectionId)}`;
+}
+
+function scanKeyOf(connectionId: string, scanId: string): string {
+  return `v1:twg:scan:${sha256(connectionId)}:${sha256(scanId)}`;
+}
+
+// What the log says of a connection id that is a text: its length and the kinds of its characters.
+function textOf(length: number, kinds: { colon?: boolean; slash?: boolean; other?: boolean } = {}): unknown {
+  return { type: "string", length, colon: false, slash: false, other: false, ...kinds };
+}
+
+const FIELDS_OF_A_CHANGE = ["action", "appId", "configProperties", "connectionId"];
+const FIELDS_OF_A_RUN = ["appId", "connectionId", "connectorFormFields", "environmentId", "extensionKey", "scanId", "taskExecutionId", "taskId"];
 
 test("CREATED stores the connection and a TaskInfo, schedules a full ingestion every 5 minutes, and runs one sync", async () => {
   const { deps, graph, kv, lines } = connectorOf(findingsForGraph(2));
@@ -81,8 +98,8 @@ test("CREATED stores the connection and a TaskInfo, schedules a full ingestion e
   expect(graph.requests.scheduleOrUpdateTask).toEqual([
     { connectionId: "connection-1", scheduleInterval: { value: 5, timeUnit: "minutes" }, task: { taskType: "entity_ingestion_full", taskId: TASK_1 } },
   ]);
-  expect(kv.entries().get("v1:twg:connection:connection-1")).toEqual({ connectionId: "connection-1", taskId: TASK_1 });
-  expect(kv.entries().get(`v1:twg:task:${TASK_1}`)).toEqual({ taskId: TASK_1, connectionId: "connection-1", taskType: "entity_ingestion_full" });
+  expect(kv.entries().get(connectionKeyOf("connection-1"))).toEqual({ connectionId: "connection-1", taskId: TASK_1 });
+  expect(kv.entries().get(`v1:twg:task:${TASK_1}`)).toEqual({ taskId: TASK_1, connection: sha256("connection-1"), taskType: "entity_ingestion_full" });
   expect(graph.documentIdsOf("connection-1")).toEqual([documentId(0), documentId(1)]);
   expect(lines).toEqual([{ handler: "onConnectionChange", accepted: 2, rejected: 0, unreadableProjects: 0 }]);
 });
@@ -116,7 +133,7 @@ test("the TaskInfo is written before the task is scheduled, and the task is sche
     change("CREATED"),
   );
 
-  expect(atTheSchedule).toEqual([{ taskId: TASK_1, connectionId: "connection-1", taskType: "entity_ingestion_full" }, 0]);
+  expect(atTheSchedule).toEqual([{ taskId: TASK_1, connection: sha256("connection-1"), taskType: "entity_ingestion_full" }, 0]);
 });
 
 // The same task id makes the call an update of the schedule.
@@ -127,7 +144,7 @@ test("UPDATED schedules the task of the connection again under the same id", asy
   expect(await onConnectionChange(deps, change("UPDATED"))).toEqual({ success: true });
 
   expect(graph.requests.scheduleOrUpdateTask.map((request) => request.task.taskId)).toEqual([TASK_1, TASK_1]);
-  expect(kv.entries().get("v1:twg:connection:connection-1")).toEqual({ connectionId: "connection-1", taskId: TASK_1 });
+  expect(kv.entries().get(connectionKeyOf("connection-1"))).toEqual({ connectionId: "connection-1", taskId: TASK_1 });
   expect(keysOf(kv).filter((key) => key.startsWith("v1:twg:task:"))).toEqual([`v1:twg:task:${TASK_1}`]);
 });
 
@@ -188,7 +205,7 @@ test("DELETED removes what the connector stored for the connection, and asks Tea
 
   expect(await onConnectionChange(deps, change("DELETED"))).toEqual({ success: true });
 
-  expect(keysOf(kv)).toEqual(["v1:twg:connection:connection-2", scanKeyOf("connection-2", "scan-1"), `v1:twg:task:${TASK_2}`]);
+  expect(keysOf(kv)).toEqual([connectionKeyOf("connection-2"), scanKeyOf("connection-2", "scan-1"), `v1:twg:task:${TASK_2}`]);
   expect(Object.keys(graph.requests).sort()).toEqual(["scheduleOrUpdateTask", "setObjects", "updateTaskStatus"]);
   expect(graph.requests.setObjects).toHaveLength(sentBefore);
   expect(graph.requests.scheduleOrUpdateTask).toHaveLength(2);
@@ -200,11 +217,11 @@ test("a run of the task stores the key of its scan and nothing else", async () =
   const { deps, kv } = connectorOf(findingsForGraph(3));
   await onConnectionChange(deps, change("CREATED"));
   const afterConnect = keysOf(kv);
-  expect(afterConnect).toEqual(["v1:twg:connection:connection-1", `v1:twg:task:${TASK_1}`]);
+  expect(afterConnect).toEqual([connectionKeyOf("connection-1"), `v1:twg:task:${TASK_1}`]);
 
   await taskRunner(deps, run("scan-1", "execution-1"));
 
-  expect(keysOf(kv)).toEqual(["v1:twg:connection:connection-1", scanKeyOf("connection-1", "scan-1"), `v1:twg:task:${TASK_1}`]);
+  expect(keysOf(kv)).toEqual([connectionKeyOf("connection-1"), scanKeyOf("connection-1", "scan-1"), `v1:twg:task:${TASK_1}`]);
 });
 
 test("DELETED of a connection that is not stored succeeds", async () => {
@@ -214,18 +231,113 @@ test("DELETED of a connection that is not stored succeeds", async () => {
   expect(keysOf(kv)).toEqual([]);
 });
 
+// A request that is not understood is logged with the
+// names of its fields, and with the type, the length and the kinds of characters of its connection
+// id. The id itself is never logged.
 test.each([
-  { name: "an action that the connector does not know", request: change("PAUSED"), fields: ["action"] },
-  { name: "no connection id", request: { action: "CREATED" }, fields: ["connectionId"] },
-  { name: "a connection id that cannot be part of a key", request: change("CREATED", "connection:1"), fields: ["connectionId"] },
-  { name: "the request under event.payload", request: { payload: change("CREATED") }, fields: ["action", "connectionId"] },
-])("a change with $name is refused, and the log names the fields and no value", async ({ request, fields }) => {
+  {
+    name: "an action that the connector does not know",
+    request: change("PAUSED"),
+    line: { fields: ["action"], request: "object", topLevelFields: FIELDS_OF_A_CHANGE, connectionId: textOf(12) },
+  },
+  {
+    name: "no connection id",
+    request: { action: "CREATED" },
+    line: { fields: ["connectionId"], request: "object", topLevelFields: ["action"], connectionId: { type: "undefined" } },
+  },
+  {
+    name: "an empty connection id",
+    request: change("CREATED", ""),
+    line: { fields: ["connectionId"], request: "object", topLevelFields: FIELDS_OF_A_CHANGE, connectionId: textOf(0) },
+  },
+  {
+    name: "a connection id of blanks, which the SDK refuses",
+    request: change("CREATED", "  \t"),
+    line: { fields: ["connectionId"], request: "object", topLevelFields: FIELDS_OF_A_CHANGE, connectionId: textOf(3, { other: true }) },
+  },
+  {
+    name: "a connection id of 1025 characters",
+    request: change("CREATED", `synthetic:connection/${"c".repeat(1004)}`),
+    line: { fields: ["connectionId"], request: "object", topLevelFields: FIELDS_OF_A_CHANGE, connectionId: textOf(1025, { colon: true, slash: true }) },
+  },
+  {
+    name: "a connection id that is a number",
+    request: { action: "CREATED", connectionId: 7 },
+    line: { fields: ["connectionId"], request: "object", topLevelFields: ["action", "connectionId"], connectionId: { type: "number" } },
+  },
+  {
+    name: "a connection id that is a list",
+    request: { action: "CREATED", connectionId: ["synthetic-secret"] },
+    line: { fields: ["connectionId"], request: "object", topLevelFields: ["action", "connectionId"], connectionId: { type: "array" } },
+  },
+  {
+    name: "the request under event.payload",
+    request: { payload: change("CREATED") },
+    line: { fields: ["action", "connectionId"], request: "object", topLevelFields: ["payload"], connectionId: { type: "undefined" } },
+  },
+  {
+    name: "a field whose name is not a plain name",
+    request: { action: "CREATED", "synthetic.person@example.org": "synthetic-secret" },
+    line: { fields: ["connectionId"], request: "object", topLevelFields: ["action"], fieldsNotNamed: 1, connectionId: { type: "undefined" } },
+  },
+  { name: "no request", request: undefined, line: { fields: [], request: "undefined", topLevelFields: [], connectionId: { type: "undefined" } } },
+  { name: "a request that is a text", request: "synthetic-secret", line: { fields: [], request: "string", topLevelFields: [], connectionId: { type: "undefined" } } },
+])("a change with $name is refused, and the log says what came without a value of it", async ({ request, line }) => {
   const { deps, graph, kv, lines } = connectorOf(findingsForGraph(1));
 
   expect(await onConnectionChange(deps, request)).toEqual(COULD_NOT_COMPLETE);
 
-  expect(lines).toEqual([{ handler: "onConnectionChange", error: "RequestNotUnderstood", fields }]);
+  expect(lines).toEqual([{ handler: "onConnectionChange", error: "RequestNotUnderstood", ...line }]);
+  expect(JSON.stringify(lines)).not.toMatch(/synthetic|example\.org/);
   expect(graph.requests.scheduleOrUpdateTask).toEqual([]);
+  expect(keysOf(kv)).toEqual([]);
+});
+
+// The id of the tenant was not one of letters, digits, dot, underscore and hyphen.
+// The SDK sends an id in a header and takes any text that is not blank.
+const ID_WITH_OTHER_CHARACTERS = "synthetic:cloud::connection/7f3a é=?#~";
+
+test("a connection id with a colon, a slash and other characters is taken, and goes to Teamwork Graph as it came", async () => {
+  const { deps, graph, lines } = connectorOf(findingsForGraph(2));
+
+  expect(await onConnectionChange(deps, change("CREATED", ID_WITH_OTHER_CHARACTERS))).toEqual({ success: true });
+  expect(await taskRunner(deps, run("scan-1", "execution-1", TASK_1, ID_WITH_OTHER_CHARACTERS))).toEqual({ success: true });
+
+  expect(graph.requests.scheduleOrUpdateTask.map((request) => request.connectionId)).toEqual([ID_WITH_OTHER_CHARACTERS]);
+  expect(new Set(graph.requests.setObjects.map((request) => request.connectionId))).toEqual(new Set([ID_WITH_OTHER_CHARACTERS]));
+  expect(graph.requests.updateTaskStatus.map((request) => [request.connectionId, request.status])).toEqual([[ID_WITH_OTHER_CHARACTERS, "success"]]);
+  expect(graph.documentIdsOf(ID_WITH_OTHER_CHARACTERS)).toEqual([documentId(0), documentId(1)]);
+  expect(lines.map((line) => ("error" in line ? line.error : "synced"))).toEqual(["synced", "synced"]);
+});
+
+test("no key holds a connection id: the id is in the record of the connection and nowhere else in the storage", async () => {
+  const { deps, kv } = connectorOf(findingsForGraph(1));
+  await onConnectionChange(deps, change("CREATED", ID_WITH_OTHER_CHARACTERS));
+  await taskRunner(deps, run("scan-1", "execution-1", TASK_1, ID_WITH_OTHER_CHARACTERS));
+
+  const stored = kv.entries();
+  expect([...stored.keys()]).toEqual([connectionKeyOf(ID_WITH_OTHER_CHARACTERS), scanKeyOf(ID_WITH_OTHER_CHARACTERS, "scan-1"), `v1:twg:task:${TASK_1}`]);
+  expect([...stored.keys()].filter((key) => !/^v1:twg:(connection:[0-9a-f]{64}|scan:[0-9a-f]{64}:[0-9a-f]{64}|task:[0-9a-f-]{36})$/.test(key))).toEqual([]);
+  expect(stored.get(connectionKeyOf(ID_WITH_OTHER_CHARACTERS))).toEqual({ connectionId: ID_WITH_OTHER_CHARACTERS, taskId: TASK_1 });
+  expect([...stored].filter(([, value]) => JSON.stringify(value).includes("synthetic")).map(([key]) => key)).toEqual([connectionKeyOf(ID_WITH_OTHER_CHARACTERS)]);
+});
+
+test("a connection id of 1024 characters is taken", async () => {
+  const { deps, graph } = connectorOf([]);
+  const longest = `synthetic:connection/${"c".repeat(1003)}`;
+
+  expect(await onConnectionChange(deps, change("CREATED", longest))).toEqual({ success: true });
+
+  expect(graph.requests.scheduleOrUpdateTask.map((request) => request.connectionId)).toEqual([longest]);
+});
+
+test("DELETED of a connection whose id has other characters removes what was stored for it", async () => {
+  const { deps, kv } = connectorOf(findingsForGraph(1));
+  await onConnectionChange(deps, change("CREATED", ID_WITH_OTHER_CHARACTERS));
+  await taskRunner(deps, run("scan-1", "execution-1", TASK_1, ID_WITH_OTHER_CHARACTERS));
+
+  expect(await onConnectionChange(deps, change("DELETED", ID_WITH_OTHER_CHARACTERS))).toEqual({ success: true });
+
   expect(keysOf(kv)).toEqual([]);
 });
 
@@ -446,11 +558,11 @@ test("a run does not delete the scan keys of another connection", async () => {
   expect(keysOf(connector.kv).filter((key) => key.startsWith("v1:twg:scan:")).sort()).toEqual([scanKeyOf("connection-1", "scan-2"), scanKeyOf("connection-2", "scan-1")].sort());
 });
 
-// Development 3.0.0 (bb92b43) wrote true as the value of a scan key.
+// A value that this version does not write, as true was by development 3.0.0 (bb92b43).
 test("a scan key whose value is no time counts as old", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
-  await connector.kv.set(scanKeyOf("connection-1", "scan-of-3.0.0"), true);
+  await connector.kv.set(scanKeyOf("connection-1", "scan-of-another-version"), true);
 
   await taskRunner(connector.deps, run("scan-1", "execution-1"));
 
@@ -480,25 +592,52 @@ test("a status that Teamwork Graph refuses is logged and fails the run", async (
 });
 
 test.each([
-  { name: "no scan id", request: { connectionId: "connection-1", taskId: TASK_1, taskExecutionId: "execution-1" }, fields: ["scanId"] },
-  { name: "a task id that is no UUID", request: run("scan-1", "execution-1", "contextguard:sync"), fields: ["taskId"] },
-  { name: "an empty execution id", request: run("scan-1", ""), fields: ["taskExecutionId"] },
-  { name: "a scan id of more than 512 characters", request: run("s".repeat(513), "execution-1"), fields: ["scanId"] },
-])("a run with $name is refused without a call of Teamwork Graph, and the log names the fields", async ({ request, fields }) => {
+  {
+    name: "no scan id",
+    request: { connectionId: "connection-1", taskId: TASK_1, taskExecutionId: "execution-1" },
+    line: { fields: ["scanId"], request: "object", topLevelFields: ["connectionId", "taskExecutionId", "taskId"], connectionId: textOf(12) },
+  },
+  {
+    name: "a task id that is no UUID",
+    request: run("scan-1", "execution-1", "contextguard:sync"),
+    line: { fields: ["taskId"], request: "object", topLevelFields: FIELDS_OF_A_RUN, connectionId: textOf(12) },
+  },
+  {
+    name: "an empty execution id",
+    request: run("scan-1", ""),
+    line: { fields: ["taskExecutionId"], request: "object", topLevelFields: FIELDS_OF_A_RUN, connectionId: textOf(12) },
+  },
+  {
+    name: "a scan id of more than 512 characters",
+    request: run("s".repeat(513), "execution-1"),
+    line: { fields: ["scanId"], request: "object", topLevelFields: FIELDS_OF_A_RUN, connectionId: textOf(12) },
+  },
+  {
+    name: "an empty connection id",
+    request: run("scan-1", "execution-1", TASK_1, ""),
+    line: { fields: ["connectionId"], request: "object", topLevelFields: FIELDS_OF_A_RUN, connectionId: textOf(0) },
+  },
+  {
+    name: "a connection id of 1025 characters",
+    request: run("scan-1", "execution-1", TASK_1, `synthetic:connection/${"c".repeat(1004)}`),
+    line: { fields: ["connectionId"], request: "object", topLevelFields: FIELDS_OF_A_RUN, connectionId: textOf(1025, { colon: true, slash: true }) },
+  },
+])("a run with $name is refused without a call of Teamwork Graph, and the log says what came without a value of it", async ({ request, line }) => {
   const { deps, graph, lines } = connectorOf(findingsForGraph(1));
 
   expect(await taskRunner(deps, request)).toEqual(COULD_NOT_COMPLETE);
 
-  expect(lines).toEqual([{ handler: "taskRunner", error: "RequestNotUnderstood", fields }]);
+  expect(lines).toEqual([{ handler: "taskRunner", error: "RequestNotUnderstood", ...line }]);
+  expect(JSON.stringify(lines)).not.toContain("synthetic");
   expect(graph.requests.updateTaskStatus).toEqual([]);
   expect(graph.requests.setObjects).toEqual([]);
 });
 
 test("a stored connection that is not what the connector wrote fails the change and names the key", async () => {
   const { deps, kv, lines } = connectorOf(findingsForGraph(1));
-  await kv.set("v1:twg:connection:connection-1", { synthetic: "not a connection" });
+  await kv.set(connectionKeyOf("connection-1"), { synthetic: "not a connection" });
 
   expect(await onConnectionChange(deps, change("UPDATED"))).toEqual(COULD_NOT_COMPLETE);
 
-  expect(lines).toEqual([{ handler: "onConnectionChange", error: "ConnectorStateUnreadable", key: "v1:twg:connection:connection-1" }]);
+  expect(lines).toEqual([{ handler: "onConnectionChange", error: "ConnectorStateUnreadable", key: connectionKeyOf("connection-1") }]);
 });

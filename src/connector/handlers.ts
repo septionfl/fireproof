@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { KeyExistsError } from "../adapters/kv-types";
 import { COULD_NOT_COMPLETE } from "../resolvers/handlers";
-import { connectionKey, forEachKey, scanKey, scanPrefix, taskKey } from "./keys";
+import { connectionKey, digestOf, forEachKey, scanKey, scanPrefix, taskKey } from "./keys";
 import type { GraphPort, PrefixKv } from "./ports";
 import { SiteUrlUnavailable, textOf } from "./site-url";
 import { GraphRefused, refusalOf, syncFindings, type GraphOperation, type SyncCounts, type SyncDeps } from "./sync";
@@ -19,13 +19,27 @@ export type ConnectorDeps = SyncDeps & {
 
 type HandlerName = "onConnectionChange" | "taskRunner";
 
-type Failure = { error: string; key?: string; operation?: GraphOperation; status?: number; fields?: string[]; gateway?: string; jira?: string };
+type Failure = { error: string; key?: string; operation?: GraphOperation; status?: number; gateway?: string; jira?: string };
+
+// What the log says of an id that was not taken: its type and, of a text, its length and which
+// kinds of character it holds. other: a character that is no letter, digit, dot, underscore,
+// hyphen, colon or slash.
+type ShapeOfAnId = { type: string; length?: number; colon?: boolean; slash?: boolean; other?: boolean };
+
+// At the first Connect on a tenant the connector did not take the request, and its
+// log could not say why. fields: the fields that were not taken. topLevelFields: the names of the
+// fields that came. No value of the request is in the line.
+type NotUnderstood = { error: "RequestNotUnderstood"; fields: string[]; request: string; topLevelFields: string[]; fieldsNotNamed?: number; connectionId: ShapeOfAnId };
 
 // The lines that the connector logs. A sync is logged as its numbers (spec, "Sinkron
 // penuh"), a failure as the name of its error. None holds a document, a request or a text that
 // Teamwork Graph, the gateway or Jira answered with. The line of siteUrl says that the site came
 // from Jira, and why the gateway gave none.
-export type ConnectorLogLine = ({ handler: HandlerName } & SyncCounts) | ({ handler: HandlerName } & Failure) | { handler: "siteUrl"; error: "GatewayGaveNoSite"; gateway: string };
+export type ConnectorLogLine =
+  | ({ handler: HandlerName } & SyncCounts)
+  | ({ handler: HandlerName } & Failure)
+  | ({ handler: HandlerName } & NotUnderstood)
+  | { handler: "siteUrl"; error: "GatewayGaveNoSite"; gateway: string };
 
 // What Forge takes as the answer of both functions.
 export type ConnectorAnswer = { success: boolean; message?: string };
@@ -58,11 +72,12 @@ const FULL_INGESTION: types.ForgeTaskType = "entity_ingestion_full";
 // Spec, "onConnectionChange": every 5 minutes.
 const EVERY_FIVE_MINUTES: types.ScheduleInterval = { value: 5, timeUnit: "minutes" };
 
-// A connection id becomes part of a key and of the prefix of the keys of the connection, so it
-// holds no colon. The SDK takes a task id only as a UUID (out/utils/validators.js). The ids of a
-// scan and of an execution have no documented form: they are in no key as they come
-// (src/connector/keys.ts) and go back as they came, so only their length is held.
-const CONNECTION_ID = /^[A-Za-z0-9._-]{1,128}$/;
+// The SDK has no type for the request of a change. It takes a connection id as
+// any text that is not blank (validateRequiredString in out/utils/validators.js) and sends it in
+// a header. The id is in no key as it came (src/connector/keys.ts), so only its length is held.
+const ConnectionIdSchema = z.string().max(1024).regex(/\S/);
+// The SDK takes a task id only as a UUID (out/utils/validators.js). The ids of a scan and of an
+// execution have no documented form: they are in no key as they come and go back as they came.
 const ID_OF_THE_PLATFORM = z.string().min(1).max(512);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -71,11 +86,11 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // the fields below are read, each against its own pattern.
 const ConnectionChangeSchema = z.object({
   action: z.enum(["CREATED", "UPDATED", "DELETED"]),
-  connectionId: z.string().regex(CONNECTION_ID),
+  connectionId: ConnectionIdSchema,
 });
 
 const TaskRunSchema = z.object({
-  connectionId: z.string().regex(CONNECTION_ID),
+  connectionId: ConnectionIdSchema,
   taskId: z.string().regex(UUID),
   scanId: ID_OF_THE_PLATFORM,
   taskExecutionId: ID_OF_THE_PLATFORM,
@@ -83,12 +98,45 @@ const TaskRunSchema = z.object({
 
 type TaskRun = z.infer<typeof TaskRunSchema>;
 
+// The id of a connection is stored as it came in the record of the connection, and
+// nowhere else. The TaskInfo names its connection by the digest that the keys have.
 const ConnectionSchema = z.strictObject({ connectionId: z.string(), taskId: z.string().regex(UUID) });
-const TaskInfoSchema = z.strictObject({ taskId: z.string(), connectionId: z.string(), taskType: z.literal(FULL_INGESTION) });
+const TaskInfoSchema = z.strictObject({ taskId: z.string(), connection: z.string(), taskType: z.literal(FULL_INGESTION) });
 
 // A zod message can quote the value, so the log gets the names of the fields that failed.
 function fieldsOf(error: z.ZodError): string[] {
   return [...new Set(error.issues.flatMap((issue) => (typeof issue.path[0] === "string" ? [issue.path[0]] : [])))];
+}
+
+function kindOf(value: unknown): string {
+  if (value === null) {
+    return "null";
+  }
+  return Array.isArray(value) ? "array" : typeof value;
+}
+
+const OTHER_CHARACTER = /[^A-Za-z0-9._:/-]/;
+
+function shapeOfAnId(id: unknown): ShapeOfAnId {
+  return typeof id === "string" ? { type: "string", length: id.length, colon: id.includes(":"), slash: id.includes("/"), other: OTHER_CHARACTER.test(id) } : { type: kindOf(id) };
+}
+
+const FieldsOfARequestSchema = z.record(z.string(), z.unknown());
+// The name of a field is logged only when it is a plain name. Any other is counted.
+const NAME_OF_A_FIELD = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
+
+function notUnderstood(request: unknown, error: z.ZodError): NotUnderstood {
+  const given = FieldsOfARequestSchema.safeParse(request);
+  const names = given.success ? Object.keys(given.data).sort() : [];
+  const named = names.filter((name) => NAME_OF_A_FIELD.test(name));
+  return {
+    error: "RequestNotUnderstood",
+    fields: fieldsOf(error),
+    request: kindOf(request),
+    topLevelFields: named,
+    ...(named.length === names.length ? {} : { fieldsNotNamed: names.length - named.length }),
+    connectionId: shapeOfAnId(given.success ? given.data.connectionId : undefined),
+  };
 }
 
 function failureOf(error: unknown): Failure {
@@ -137,7 +185,7 @@ async function scheduleFullIngestion(deps: ConnectorDeps, connectionId: string):
   const taskId = await taskIdOf(deps, connectionId);
   // The task runner reads the TaskInfo, so it is written before
   // a task can run.
-  await deps.kv.set(taskKey(taskId), { taskId, connectionId, taskType: FULL_INGESTION });
+  await deps.kv.set(taskKey(taskId), { taskId, connection: digestOf(connectionId), taskType: FULL_INGESTION });
   const answer = await deps.graph.scheduleOrUpdateTask({ connectionId, scheduleInterval: EVERY_FIVE_MINUTES, task: { taskType: FULL_INGESTION, taskId } });
   // An answer of the orchestration has no field success.
   if (answer.error !== undefined) {
@@ -166,7 +214,7 @@ async function forgetConnection(kv: PrefixKv, connectionId: string): Promise<voi
 export async function onConnectionChange(deps: ConnectorDeps, request: unknown): Promise<ConnectorAnswer> {
   const parsed = ConnectionChangeSchema.safeParse(request);
   if (!parsed.success) {
-    deps.log({ handler: "onConnectionChange", error: "RequestNotUnderstood", fields: fieldsOf(parsed.error) });
+    deps.log({ handler: "onConnectionChange", ...notUnderstood(request, parsed.error) });
     return FAILED;
   }
   const { action, connectionId } = parsed.data;
@@ -193,7 +241,7 @@ type TaskOutcome = { status: "success" } | { status: "failure"; failureReason: "
 async function isTaskOfTheConnection(kv: PrefixKv, { taskId, connectionId }: TaskRun): Promise<boolean> {
   const key = taskKey(taskId);
   const stored = await kv.get(key);
-  return stored !== undefined && storedAs(TaskInfoSchema, key, stored).connectionId === connectionId;
+  return stored !== undefined && storedAs(TaskInfoSchema, key, stored).connection === digestOf(connectionId);
 }
 
 // A scan is taken by the delivery that writes its key first. The reference marks the task as
@@ -218,7 +266,7 @@ async function isFirstDeliveryOf({ kv, now }: ConnectorDeps, key: string): Promi
 const SCAN_KEY_KEPT_MS = 60 * 60 * 1000;
 const TimeOfTheScanSchema = z.iso.datetime();
 
-// A value that is no time was written by development 3.0.0, which stored true: it counts as old.
+// A value that is no time is not one that this version writes: it counts as old.
 function isOlderThanKept(value: unknown, now: string): boolean {
   const written = TimeOfTheScanSchema.safeParse(value);
   return !written.success || Date.parse(now) - Date.parse(written.data) > SCAN_KEY_KEPT_MS;
@@ -282,7 +330,7 @@ async function isReported({ graph, log }: ConnectorDeps, { scanId, taskExecution
 export async function taskRunner(deps: ConnectorDeps, request: unknown): Promise<ConnectorAnswer> {
   const parsed = TaskRunSchema.safeParse(request);
   if (!parsed.success) {
-    deps.log({ handler: "taskRunner", error: "RequestNotUnderstood", fields: fieldsOf(parsed.error) });
+    deps.log({ handler: "taskRunner", ...notUnderstood(request, parsed.error) });
     return FAILED;
   }
   const outcome = await outcomeOf(deps, parsed.data);

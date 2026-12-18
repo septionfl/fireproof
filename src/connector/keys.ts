@@ -1,29 +1,35 @@
 import { createHash } from "node:crypto";
 
 // What the connector stores. No key begins with v1:p:, the prefix of the data of the
-// projects, so the read of the projects does not meet a key of the connector. A connection id
-// holds no colon (src/connector/handlers.ts), so the prefix of one connection is not the start of
-// the prefix of another.
+// projects, so the read of the projects does not meet a key of the connector.
 const CONNECTOR = "v1:twg:";
 
-// The connection: its id and the id of its root task.
-export function connectionKey(connectionId: string): string {
-  return `${CONNECTOR}connection:${connectionId}`;
+// Teamwork Graph documents no form of the id of a connection or of a scan, and a
+// key of Forge storage takes few characters. So a key holds the SHA-256 of such an id and never
+// the id. A digest has one length, so the prefix of one connection is not the start of the prefix
+// of another.
+export function digestOf(id: string): string {
+  return createHash("sha256").update(id).digest("hex");
 }
 
-// The TaskInfo of a root task, which the task runner reads.
+// The connection: its id as it came, and the id of its root task.
+export function connectionKey(connectionId: string): string {
+  return `${CONNECTOR}connection:${digestOf(connectionId)}`;
+}
+
+// The TaskInfo of a root task, which the task runner reads. A task id is a UUID
+// (src/connector/handlers.ts).
 export function taskKey(taskId: string): string {
   return `${CONNECTOR}task:${taskId}`;
 }
 
-// One key for each scan that a task runner took. Teamwork Graph documents no form of a scan id,
-// and a key of Forge storage takes few characters, so the key ends in the SHA-256 of the id.
+// One key for each scan that a task runner took.
 export function scanPrefix(connectionId: string): string {
-  return `${CONNECTOR}scan:${connectionId}:`;
+  return `${CONNECTOR}scan:${digestOf(connectionId)}:`;
 }
 
 export function scanKey(connectionId: string, scanId: string): string {
-  return `${scanPrefix(connectionId)}${createHash("sha256").update(scanId).digest("hex")}`;
+  return `${scanPrefix(connectionId)}${digestOf(scanId)}`;
 }
 
 // A function has a limited time, so the keys of the scans of a connection are read and deleted
