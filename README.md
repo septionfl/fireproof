@@ -14,7 +14,7 @@ An integration team has verification evidence for its FHIR artifacts: check resu
 - Only a passing check resolves a finding. A work item that is moved to Done in Jira does not: the assessment shows it under "Done in Jira, not verified". ContextGuard doesn’t change the work item’s status in Jira.
 - On a Jira work item that ContextGuard created, the ContextGuard panel shows the finding: its verdict, whether the work item is Done in Jira but not verified, and when a passing check resolved it.
 - A read-only Rovo agent, "ContextGuard Assurance Agent", explains the results of the project that is open. It cannot change them.
-- Optional: a Teamwork Graph connector sends every finding to Atlassian’s Teamwork Graph as a document, so that Rovo Search finds it and Rovo Chat can refer to it. See "Rovo Search and Chat (Teamwork Graph)" for what is sent and who can see it.
+- Optional: a Teamwork Graph connector sends every finding to Atlassian’s Teamwork Graph as a document. The goal is that Rovo Search finds a finding and Rovo Chat can refer to it; this is not yet shown on a tenant. See "Rovo Search and Chat (Teamwork Graph)" for what is sent, who can see it, and what is proven.
 
 The six verdicts, as the app labels them:
 
@@ -182,11 +182,13 @@ To see that the sample is not hard-coded, import another input. On the assessmen
 
 If Rovo is available on the site, choose "Ask the Assurance Agent" on the assessment page to ask the agent about this project in Rovo Chat. You can also open the agent "ContextGuard Assurance Agent" from the Jira project and ask "Which claims need action after the specification upgrade, and why?". The agent reads the newest assessment in the project and only explains its results.
 
-Optional, and only after an admin has connected the Teamwork Graph connector (see "Rovo Search and Chat (Teamwork Graph)"): search in Rovo Search for "ContextGuard Dosage instructions". After step 9 the connector sends the finding of case-t as a document whose title is "ContextGuard: Dosage instructions — Selected check passed", followed by the key of the work item of step 5 in brackets, and whose link is that work item. The connector asks for a sync every 5 minutes, so a change in ContextGuard reaches Rovo after the next sync that succeeds, plus the time that Rovo needs to index. A finding that is gone from ContextGuard, for example after "Reset demo data", stays in Rovo until an admin disconnects the connector; see "Limits of the connector".
+Optional, and only after an admin has connected the Teamwork Graph connector (see "Rovo Search and Chat (Teamwork Graph)"): search in Rovo Search for "ContextGuard Dosage instructions". After step 9 the connector sends the finding of case-t as a document whose title is "ContextGuard: Dosage instructions — Selected check passed", followed by the key of the work item of step 5 in brackets, and whose link is that work item. That Rovo Search then shows this document is the goal of the connector, and is not yet shown on a tenant. The connector asks for a sync every 5 minutes. A change in ContextGuard reaches Rovo only after a sync in which Teamwork Graph accepts the document of that finding and takes it in the place of the earlier one, plus the time that Rovo needs to index. A finding that is gone from ContextGuard, for example after "Reset demo data", stays in Rovo until an admin disconnects the connector; see "Limits of the connector".
 
 ## Rovo Search and Chat (Teamwork Graph)
 
-ContextGuard has a connector for Atlassian’s Teamwork Graph. It is optional. When an admin connects it, every finding of the site becomes a document in Teamwork Graph, so that Rovo Search can find it and Rovo Chat can refer to it. The connector only reads the findings: it changes none of them, and the app works the same without it. Beside them it keeps a small state of its own in app storage: the connection, its scheduled task, and the scans that it has run. To build the links it asks Atlassian for the address of the site: the GraphQL gateway first, and Jira only if the gateway gives none.
+ContextGuard has a connector for Atlassian’s Teamwork Graph. It is optional. When an admin connects it, the connector sends every finding of the site to Teamwork Graph as a document. The goal is that Rovo Search can find a finding and Rovo Chat can refer to it. The connector only reads the findings: it changes none of them, and the app works the same without it. Beside them it keeps a small state of its own in app storage: the connection, its scheduled task, the scans that it has finished, the lease of the sync that is running, and for each document a digest of what was sent and its sequence number. To build the links it asks Atlassian for the address of the site: the GraphQL gateway first, and Jira only if the gateway gives none.
+
+What is proven so far: the connector is implemented, and its tests run it through Atlassian’s SDK against synthetic answers. On a tenant none of it is shown yet: not that Connect succeeds, not that Teamwork Graph accepts the documents, and not that Rovo Search and Rovo Chat show them. Every sentence of this section about Rovo says what the connector is built to do.
 
 One finding is one document:
 
@@ -194,7 +196,9 @@ One finding is one document:
 - Text: the status (for example "Needs action"), the verdict, the claim with its path, the key of the Jira work item if the finding has one, the time of the last check if one was run, and the sentence "Only a passing check resolves a finding; ContextGuard doesn't change the work item's status in Jira."
 - Link: the Jira work item of the finding, or the Jira site if the finding has none.
 
-A document also has technical fields: an id made of the id of the Jira project and the id of the finding, the earliest stored time of the finding and the time of its last stored change, a sequence number (the time at which the sync began), the permission "everyone", and its type (plain text). Nothing else of a finding is sent: no content of an artifact, no part of an imported bundle (so no name of an artifact or of an assessment), and no name or e-mail address of a person. A claim that ContextGuard has no name for is sent as "Custom claim", without its path.
+A document also has technical fields: an id made of the id of the Jira project and the id of the finding, the earliest stored time of the finding and the time of its last stored change, a sequence number, the permission "everyone", and its type (plain text). Nothing else of a finding is sent: no content of an artifact, no part of an imported bundle (so no name of an artifact or of an assessment), and no name or e-mail address of a person. A claim that ContextGuard has no name for is sent as "Custom claim", without its path.
+
+The sequence number tells Teamwork Graph which version of a document is the newer one. For each document that Teamwork Graph accepted, the connector remembers a digest of what it sent and the number that it gave. A document with the same content is sent again with the same number. A document that is new, or whose content changed, gets a new number: the greatest of the remembered number plus 1 if there is one, the time at which the sync began, and the time of the last stored change of the finding, each in milliseconds.
 
 ### Connect
 
@@ -203,16 +207,21 @@ An admin of the Atlassian organization does this once for a site. The site needs
 1. Open Atlassian Administration, choose Apps, then the site, then "Connected apps".
 2. Find ContextGuard, choose "View app details", then the tab "Connections".
 3. Choose "Connect" under the connector "ContextGuard". Atlassian shows what the connector declares, including that it does not replicate permissions.
-4. Wait a few minutes, then search in Rovo Search for "ContextGuard", or ask Rovo Chat about a finding, for example "What is the status of the ContextGuard finding for dosage instructions?".
+4. Wait until the first sync has run and Rovo has indexed its documents, then search in Rovo Search for "ContextGuard", or ask Rovo Chat about a finding, for example "What is the status of the ContextGuard finding for dosage instructions?".
 
-At Connect the connector sends the findings of every Jira project of the site, and it asks Atlassian to run the same sync every 5 minutes. A sync adds the documents of new findings and updates the documents that are there. It deletes none: the document of a finding that is no longer in the active dataset, for example after "Reset demo data", stays in Teamwork Graph. When an admin disconnects the connector, Atlassian deletes all its documents.
+At Connect the connector sends nothing yet: it stores the connection and asks Atlassian to run a sync every 5 minutes. The first run of that task sends the findings of every Jira project of the site, so the first documents can be in Rovo after the first run plus the time that Rovo needs to index. How long that is has not been measured on a tenant.
+
+Only one sync of a connection runs at a time. A run holds a lease in app storage while it works, and a run that finds the lease held sends nothing and reports a failure that Atlassian can try again. A sync sends the document of every finding, in batches of at most 100, and asks Teamwork Graph to add the new ones and to take the changed ones in the place of the earlier ones. Before every batch, and before it stores anything of its own state, the run reads the connection again, and it stops when the connection was disconnected, or disconnected and connected again, since the run began. A sync deletes none: the document of a finding that is no longer in the active dataset, for example after "Reset demo data", stays in Teamwork Graph. When an admin disconnects the connector, Atlassian deletes all its documents.
 
 ### Limits of the connector
 
-- Every finding is visible to everyone in the Atlassian workspace, also to a person who cannot browse the Jira project of the finding: the connector does not copy the permissions of Jira projects. The admin sees this declaration at Connect. Do not connect it on a site where findings must stay inside their project.
+- Every document is sent with the permission "everyone". Once Rovo shows it, a finding is visible to everyone in the Atlassian workspace, also to a person who cannot browse the Jira project of the finding: the connector does not copy the permissions of Jira projects. The admin sees this declaration at Connect. Do not connect it on a site where findings must stay inside their project.
 - The connector removes no document. A finding that is gone from ContextGuard, for example after "Reset demo data", stays in Rovo with its last title and text until an admin disconnects the connector; Atlassian then deletes every document of the connection. To clear such documents, disconnect the connector and connect it again.
-- Rovo is behind ContextGuard. 5 minutes is the interval that the connector asks for, not a limit: the time of a sync, a sync that fails or is tried again, and the time that Rovo needs to index a document all add to it.
-- A finding is not sent while the stored data of its project cannot be read, or when its id has not the form that ContextGuard gives. The log of the app has the number of both. A document that was sent before stays as it was.
+- Rovo is behind ContextGuard. 5 minutes is the interval that the connector asks for, not a limit: the time of a sync, a sync that fails or is tried again, and the time that Rovo needs to index a document all add to it. A change reaches Rovo only when Teamwork Graph accepts the document of the finding and takes it in the place of the earlier one. A sync that succeeds can still have documents that Teamwork Graph rejected; the log of the app has their number.
+- A finding is not sent while the stored data of its project cannot be read. The findings of an assessment are not sent while the assessment names a finding by an id of another form than ContextGuard gives. The log of the app has the number of such projects and of such findings. A document that was sent before stays as it was.
+- Only one sync of a connection runs at a time. A run that ended without giving its lease back, for example at the time limit of its function, keeps the connection from syncing for at most 16 minutes.
+- The read of the connection before every batch has a limit. A batch of at most 100 documents, or one value of the connector’s own state, whose read came just before a disconnect can still be sent or stored after it. What Teamwork Graph does with documents that arrive after a disconnect is not shown on a tenant.
+- A document whose content did not change is sent with the same sequence number at every sync. What Teamwork Graph does with a number that it already has is not shown on a tenant.
 - The documents of the connector do not carry "Done in Jira, not verified". A document gives the verdict of a finding. That its work item is Done in Jira without a passing check is shown in ContextGuard, and the Rovo agent of the app is given it when it reads the status of an assessment.
 - Two findings of the same claim with the same verdict have the same title as long as neither has a work item, because the name of an artifact is not sent. A finding with a work item has the key of that work item at the end of its title.
 - A finding without a work item links to the Jira site, not to the ContextGuard page of its project.
@@ -264,7 +273,7 @@ us-core-21 is the one invariant that is evaluated. In US Core 6.1.0 the requeste
 - An import takes at most 400 KB, 8 artifacts, 16 mappings and 32 evidence seeds. An artifact keeps at most 10 evidence records, an artifact revision for a revalidation is at most 100 KB, and a project keeps at most 10 assessments. At a storage limit the app answers "Limit reached. Reset demo data to continue."
 - Status messages and the waiting indicator are not announced to screen readers as live regions; Forge UI Kit gives no control over this.
 - The Rovo agent is read-only and needs Rovo on the site.
-- The Teamwork Graph connector is optional. Once it is connected, every finding is visible to everyone in the workspace, Rovo can be minutes behind ContextGuard, and a finding that is gone from ContextGuard stays in Rovo until an admin disconnects the connector; see "Limits of the connector".
+- The Teamwork Graph connector is optional, and that Rovo shows its documents is not yet shown on a tenant. It sends every finding with the permission "everyone", Rovo is behind ContextGuard by a time that has no upper limit, and a finding that is gone from ContextGuard stays in Rovo until an admin disconnects the connector; see "Limits of the connector".
 
 ## Architecture
 
@@ -284,7 +293,8 @@ src/frontend/   UI Kit (@forge/react): the project page (Onboarding, Assessment,
 src/rovo/       The one read-only action of the Rovo agent, get-assessment-status.
 src/connector/  The optional Teamwork Graph connector: it reads the findings of every project
                 from app storage, maps each to one document through an allowlist of fields, and
-                sends them to Teamwork Graph at Connect and every 5 minutes. It deletes none.
+                sends them to Teamwork Graph in the task that Atlassian is asked to run every
+                5 minutes, one sync of a connection at a time. It deletes none.
 src/sample/     The synthetic sample: artifacts, two published US Core profiles and two synthetic
                 specifications.
 ```
@@ -303,7 +313,8 @@ The sample and a pasted bundle go through the same path: import, comparison of t
 - `src/resolvers/handlers.ts`: every function that the frontend calls, each with its payload schema, the permissions it needs, and the one place where named errors become result codes.
 - `src/frontend/writes.ts`: the rule that the page sends one write at a time, and what it does with a write whose screen is gone.
 - `src/rovo/actions.ts`: what the Rovo agent is given, which is codes and identifiers and no text that a bundle brought.
-- `src/connector/map.ts` and `src/connector/sync.ts`: what the Teamwork Graph connector sends of a finding, which is the fields of an allowlist, and how it sends them: as an upsert in batches of at most 100, and only while the connection is still stored.
+- `src/connector/map.ts` and `src/connector/sync.ts`: what the Teamwork Graph connector sends of a finding, which is the fields of an allowlist, and how it sends them: as an upsert in batches of at most 100, each after a read of the connection, which has to be the one that the run began with.
+- `src/connector/lease.ts`, `src/connector/connection.ts` and `src/connector/sequence.ts`: why only one sync of a connection runs at a time, why a connection that was disconnected stays gone for a run that began before, and how a document gets its sequence number.
 - `src/frontend/screens/IssuePanel.tsx` and `src/resolvers/issue-panel.ts`: the panel on a Jira work item and its read-only resolver.
 
 
