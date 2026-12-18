@@ -178,6 +178,58 @@ test("a run of the scheduled task syncs and reports its status under the ids of 
   });
 });
 
+// The ids of a scan and of
+// an execution have no documented form. The connector gives them back as they came, and holds
+// neither in a key.
+test("a run under ids with colons and other characters that leave a path whole reports its status under those ids", async () => {
+  const runtime = forgeRuntime();
+  vi.spyOn(console, "info").mockImplementation(() => undefined);
+  await projectWithTheSample("10000");
+  await onConnectionChange({ action: "CREATED", connectionId: "connection-1" });
+  const taskId = z.object({ task: z.object({ taskId: z.string() }) }).parse(runtime.toGateway[0]?.body).task.taskId;
+  const scanId = "synthetic:scan::7f3a=1~b";
+  const taskExecutionId = "synthetic.execution:2";
+
+  expect(await taskRunner({ connectionId: "connection-1", taskId, scanId, taskExecutionId })).toEqual({ success: true });
+
+  expect(runtime.toGateway.at(-1)).toMatchObject({
+    method: "POST",
+    path: "/graph/connector/{contextAri}/scan/synthetic:scan::7f3a=1~b/taskExecution/synthetic.execution:2/status",
+    body: { connectionId: "connection-1", status: "success", task: { taskId } },
+  });
+  const ofScans = runtime.storedKeys().filter((key) => key.startsWith("v1:twg:scan:"));
+  expect(ofScans).toHaveLength(1);
+  expect(ofScans.filter((key) => !/^v1:twg:scan:[0-9a-f]{64}:[0-9a-f]{64}$/.test(key))).toEqual([]);
+});
+
+// The limit of @forge/teamwork-graph 5.5.0 that the SDK implements (out/graph.js,
+// updateTaskStatus): the SDK puts both ids into the path with a text replacement and encodes
+// neither. A slash adds a segment, a question mark and a number sign end the path, and the SDK
+// reads a pattern of the replacement in the place of the characters that came. The connector
+// does not change an id, so the path is what the SDK makes of it; what the gateway does with such
+// a path is not known.
+test.each([
+  { what: "a slash", scanId: "synthetic/scan", path: "/graph/connector/{contextAri}/scan/synthetic/scan/taskExecution/execution-1/status" },
+  { what: "a question mark and a number sign", scanId: "synthetic?scan#1", path: "/graph/connector/{contextAri}/scan/synthetic?scan#1/taskExecution/execution-1/status" },
+  { what: "a pattern of a text replacement", scanId: "synthetic$&scan", path: "/graph/connector/{contextAri}/scan/synthetic{scanId}scan/taskExecution/execution-1/status" },
+])("the SDK puts a scan id with $what into the path of the status without encoding it", async ({ scanId, path }) => {
+  const runtime = forgeRuntime();
+  vi.spyOn(console, "info").mockImplementation(() => undefined);
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  await projectWithTheSample("10000");
+  await onConnectionChange({ action: "CREATED", connectionId: "connection-1" });
+  const taskId = z.object({ task: z.object({ taskId: z.string() }) }).parse(runtime.toGateway[0]?.body).task.taskId;
+  const before = runtime.toGateway.length;
+
+  await taskRunner({ connectionId: "connection-1", taskId, scanId, taskExecutionId: "execution-1" });
+
+  expect(runtime.toGateway.slice(before).map((sent) => [sent.method, sent.path])).toEqual([
+    ["POST", "/graphql"],
+    ["POST", "/graph/connector/{contextAri}/entities"],
+    ["POST", path],
+  ]);
+});
+
 // Decided 18 Dec: when the gateway names no site, Jira is asked for its base URL, as the app.
 test("a site that the gateway does not name is taken from the server info of Jira, and the log says so", async () => {
   const runtime = forgeRuntime(null, () => Response.json({ baseUrl: "https://example.atlassian.net", version: "1001.0.0-SNAPSHOT" }));
