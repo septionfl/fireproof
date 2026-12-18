@@ -6,7 +6,7 @@ import { onConnectionChange, taskRunner, type ConnectorDeps, type ConnectorLogLi
 import type { FindingForGraph } from "../../src/connector/map";
 import { SiteUrlUnavailable } from "../../src/connector/site-url";
 import type { ConnectorKv } from "../../src/connector/ports";
-import { connectionKeyOf, scanKeyOf, scanPrefixOf, sequenceKeyOf, sha256, tombstoneKeyOf } from "../helpers/connector-keys";
+import { connectionKeyOf, leaseKeyOf, scanKeyOf, sequenceKeyOf, sha256, tombstoneKeyOf } from "../helpers/connector-keys";
 import { fakeGraph, type FakeGraph } from "../helpers/fake-graph";
 import { fakePrefixKv, type FakePrefixKv } from "../helpers/fake-prefix-kv";
 import { gate } from "../helpers/gate";
@@ -24,6 +24,10 @@ type Connector = { deps: ConnectorDeps; graph: FakeGraph; kv: FakePrefixKv; line
 
 const MIDNIGHT = "2026-12-18T00:00:00.000Z";
 
+// The number of the window of 16 minutes of the lease in which MIDNIGHT is, and at whose start it
+// is (src/connector/lease.ts).
+const WINDOW_OF_MIDNIGHT = 1872450;
+
 // The connector of a site whose projects hold these findings. The ids of new tasks are TASK_1,
 // TASK_2 and so on, and the new generations GENERATION_1, GENERATION_2 and so on, in the order in
 // which they are drawn. The clock stands at MIDNIGHT until a test sets it.
@@ -34,6 +38,7 @@ function connectorOf(findings: FindingForGraph[]): Connector {
   let held = findings;
   let drawn = 0;
   let generations = 0;
+  let owners = 0;
   let time = MIDNIGHT;
   return {
     graph,
@@ -50,6 +55,10 @@ function connectorOf(findings: FindingForGraph[]): Connector {
       newGeneration: () => {
         generations += 1;
         return `00000000-0000-4000-9000-${String(generations).padStart(12, "0")}`;
+      },
+      newLeaseOwner: () => {
+        owners += 1;
+        return `owner-${String(owners)}`;
       },
       now: () => time,
       log: (line) => lines.push(line),
@@ -286,7 +295,6 @@ test("DELETED leaves a tombstone of the connection, removes what the connector s
   await onConnectionChange(deps, change("CREATED", "connection-2"));
   await taskRunner(deps, run("scan-1", "execution-1"));
   await taskRunner(deps, run("scan-1", "execution-2", TASK_2, "connection-2"));
-  // Review of bb92b43: scans of the last hour keep their keys, and DELETED removes these too.
   await taskRunner(deps, run("scan-2", "execution-3"));
   const before = keysOf(kv);
   expect(before).toContain(scanKeyOf("connection-1", "scan-1"));
@@ -299,16 +307,19 @@ test("DELETED leaves a tombstone of the connection, removes what the connector s
 
   const ofTheOtherConnection = before.filter((key) => key.includes(sha256("connection-2")) || key === `v1:twg:task:${TASK_2}`);
   expect(ofTheOtherConnection).toContain(sequenceKeyOf("connection-2", documentId(0)));
-  expect(keysOf(kv)).toEqual([...ofTheOtherConnection, tombstoneKeyOf("connection-1")]);
+  // The markers of its scans are not listed and deleted. They hold the generation
+  // of the connection that is gone, and Forge storage deletes them after their 24 hours.
+  const markers = [scanKeyOf("connection-1", "scan-1"), scanKeyOf("connection-1", "scan-2")];
+  expect(keysOf(kv)).toEqual([...ofTheOtherConnection, ...markers, tombstoneKeyOf("connection-1")].sort());
   expect(kv.entries().get(tombstoneKeyOf("connection-1"))).toBe(true);
   expect(Object.keys(graph.requests).sort()).toEqual(["scheduleOrUpdateTask", "setObjects", "updateTaskStatus"]);
   expect(graph.requests.setObjects).toHaveLength(sentBefore);
   expect(graph.requests.scheduleOrUpdateTask).toHaveLength(2);
 });
 
-// A run stores the key of its scan and the numbers of the documents that it sent,
-// in the shards of those documents.
-test("a run of the task stores the key of its scan and the numbers of its documents, and nothing else", async () => {
+// A run stores the marker of its scan and the numbers of the documents that it
+// sent, in the shards of those documents. The key of its lease is gone when it ends.
+test("a run of the task stores the marker of its scan and the numbers of its documents, and nothing else", async () => {
   const { deps, kv } = connectorOf(findingsForGraph(3));
   await onConnectionChange(deps, change("CREATED"));
   const afterConnect = keysOf(kv);
@@ -322,7 +333,7 @@ test("a run of the task stores the key of its scan and the numbers of its docume
 
 // DELETED writes the tombstone before it clears the state. A run that is
 // under way reads the tombstone and the record before every batch.
-test("DELETED writes the tombstone first, then deletes the TaskInfo and the record of the connection, and then its numbers and the keys of its scans", async () => {
+test("DELETED writes the tombstone first, then deletes the TaskInfo and the record of the connection, and then its numbers", async () => {
   const { deps, kv } = connectorOf(findingsForGraph(1));
   await onConnectionChange(deps, change("CREATED"));
   await taskRunner(deps, run("scan-1", "execution-1"));
@@ -359,7 +370,7 @@ test("DELETED writes the tombstone first, then deletes the TaskInfo and the reco
       .slice(3)
       .map(([, key]) => key)
       .sort(),
-  ).toEqual([scanKeyOf("connection-1", "scan-1"), ...shards]);
+  ).toEqual(shards);
 });
 
 // A run that is past the check of its TaskInfo when the
@@ -507,7 +518,8 @@ test("DELETED of a connection whose id has other characters removes what was sto
 
   expect(await onConnectionChange(deps, change("DELETED", ID_WITH_OTHER_CHARACTERS))).toEqual({ success: true });
 
-  expect(keysOf(kv)).toEqual([tombstoneKeyOf(ID_WITH_OTHER_CHARACTERS)]);
+  // The marker of its scan stays until it expires.
+  expect(keysOf(kv)).toEqual([scanKeyOf(ID_WITH_OTHER_CHARACTERS, "scan-1"), tombstoneKeyOf(ID_WITH_OTHER_CHARACTERS)]);
 });
 
 // Spec, "taskRunner": a full sync, then the status with the scan id and the execution id as given.
@@ -563,14 +575,144 @@ test("the same scan a second time syncs nothing and reports success, and a new s
   ]);
 });
 
-test("two deliveries of one scan at the same time sync once", async () => {
-  const { deps, graph } = connectorOf(findingsForGraph(1));
+function deliveriesOf(graph: FakeGraph): unknown[] {
+  return graph.requests.updateTaskStatus.map((request) => [request.scanId, request.taskExecutionId, request.status, request.failureReason]);
+}
+
+// The delivery that did not sync says so.
+test("of two deliveries of one scan at the same time one syncs, and the other reports a failure to try again", async () => {
+  const { deps, graph, lines } = connectorOf(findingsForGraph(1));
   await onConnectionChange(deps, change("CREATED"));
-  const afterConnect = graph.requests.setObjects.length;
 
-  await Promise.all([taskRunner(deps, run("scan-1", "execution-1")), taskRunner(deps, run("scan-1", "execution-2"))]);
+  const answers = await Promise.all([taskRunner(deps, run("scan-1", "execution-1")), taskRunner(deps, run("scan-1", "execution-2"))]);
 
-  expect(graph.requests.setObjects.length).toBe(afterConnect + 1);
+  expect(graph.requests.setObjects).toHaveLength(1);
+  expect(answers).toEqual([{ success: true }, COULD_NOT_COMPLETE]);
+  expect(deliveriesOf(graph)).toEqual([
+    ["scan-1", "execution-2", "failure", "RETRYABLE_ERROR"],
+    ["scan-1", "execution-1", "success", undefined],
+  ]);
+  expect(lines).toContainEqual({ handler: "taskRunner", error: "SyncInProgress" });
+});
+
+// Review of e461949, M4: in e461949 a delivery of a scan whose sync was under way reported
+// success, also when that sync failed afterwards.
+test("a delivery of a scan whose sync is under way reports a failure to try again, and success once that sync is done", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  const readOfTheFirst = gate();
+  const read = connector.deps.findings;
+
+  const first = taskRunner({ ...connector.deps, findings: () => readOfTheFirst.pass().then(read) }, run("scan-1", "execution-1"));
+  await readOfTheFirst.reached;
+  expect(await taskRunner(connector.deps, run("scan-1", "execution-2"))).toEqual(COULD_NOT_COMPLETE);
+  expect(connector.lines).toEqual([{ handler: "taskRunner", error: "SyncInProgress" }]);
+  expect(connector.graph.requests.setObjects).toEqual([]);
+  readOfTheFirst.open();
+  expect(await first).toEqual({ success: true });
+  expect(await taskRunner(connector.deps, run("scan-1", "execution-3"))).toEqual({ success: true });
+
+  expect(connector.graph.requests.setObjects).toHaveLength(1);
+  expect(deliveriesOf(connector.graph)).toEqual([
+    ["scan-1", "execution-2", "failure", "RETRYABLE_ERROR"],
+    ["scan-1", "execution-1", "success", undefined],
+    ["scan-1", "execution-3", "success", undefined],
+  ]);
+});
+
+// One writer for each connection, whatever the scan.
+test("another scan of a connection whose sync is under way does not sync, and a scan of another connection does", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  await onConnectionChange(connector.deps, change("CREATED", "connection-2"));
+  const readOfTheFirst = gate();
+  const read = connector.deps.findings;
+
+  const first = taskRunner({ ...connector.deps, findings: () => readOfTheFirst.pass().then(read) }, run("scan-1", "execution-1"));
+  await readOfTheFirst.reached;
+  expect(await taskRunner(connector.deps, run("scan-2", "execution-2"))).toEqual(COULD_NOT_COMPLETE);
+  expect(await taskRunner(connector.deps, run("scan-1", "execution-3", TASK_2, "connection-2"))).toEqual({ success: true });
+  readOfTheFirst.open();
+  await first;
+
+  expect(deliveriesOf(connector.graph)).toEqual([
+    ["scan-2", "execution-2", "failure", "RETRYABLE_ERROR"],
+    ["scan-1", "execution-3", "success", undefined],
+    ["scan-1", "execution-1", "success", undefined],
+  ]);
+});
+
+function errorNamed(name: string): Error {
+  return Object.assign(new Error("synthetic outage"), { name });
+}
+
+// A storage in which the key of a lease cannot be deleted.
+function withoutReleaseOfALease(kv: FakePrefixKv, outage: Error): ConnectorKv {
+  return { ...kv, delete: (key) => (key.startsWith("v1:twg:lease:") ? Promise.reject(outage) : kv.delete(key)) };
+}
+
+// Review of e461949, M4: the scenario of the review. 150 documents; Teamwork Graph rejects one of
+// the first batch and refuses the second batch with HTTP 429, and what the run stored for its
+// scan cannot be deleted. In e461949 the key of the scan stayed, and the next delivery reported
+// success without a call of setObjects.
+test("a scan whose sync failed, and whose lease could not be released, is not reported as done by its next delivery", async () => {
+  const connector = connectorOf(findingsForGraph(150));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  connector.graph.rejectDocuments([documentId(3)]);
+  const refusedAfterTheFirstBatch: ConnectorDeps = {
+    ...connector.deps,
+    kv: withoutReleaseOfALease(connector.kv, new TypeError("synthetic outage")),
+    graph: {
+      ...connector.graph.port,
+      async setObjects(request) {
+        const answer = await connector.graph.port.setObjects(request);
+        connector.graph.failEvery("setObjects", 429);
+        return answer;
+      },
+    },
+  };
+
+  expect(await taskRunner(refusedAfterTheFirstBatch, run("scan-1", "execution-1"))).toEqual(COULD_NOT_COMPLETE);
+  connector.graph.succeedAgain("setObjects");
+  expect(await taskRunner(connector.deps, run("scan-1", "execution-2"))).toEqual(COULD_NOT_COMPLETE);
+
+  expect(connector.graph.requests.setObjects.map((request) => request.objects.length)).toEqual([100, 50]);
+  expect(deliveriesOf(connector.graph)).toEqual([
+    ["scan-1", "execution-1", "failure", "RATE_LIMITED"],
+    ["scan-1", "execution-2", "failure", "RETRYABLE_ERROR"],
+  ]);
+  // Review Minor 1: the release that failed has a line of its own, and the line of the run has
+  // the error of the sync.
+  expect(connector.lines).toEqual([
+    { handler: "taskRunner", error: "TypeError", step: "releaseLease" },
+    { handler: "taskRunner", error: "GraphRefused", operation: "setObjects", status: 429, accepted: 99, rejected: 1, unreadableProjects: 0, unreadableFindings: 0 },
+    { handler: "taskRunner", error: "SyncInProgress" },
+  ]);
+  expect(keysOf(connector.kv).filter((key) => key.startsWith("v1:twg:scan:"))).toEqual([]);
+  expect(keysOf(connector.kv)).toContain(leaseKeyOf("connection-1", WINDOW_OF_MIDNIGHT));
+
+  // The lease that was left behind ends 16 minutes after its write. A delivery after that syncs.
+  connector.at("2026-12-18T00:16:00.000Z");
+  expect(await taskRunner(connector.deps, run("scan-1", "execution-3"))).toEqual({ success: true });
+  expect(connector.graph.requests.setObjects.map((request) => request.objects.length)).toEqual([100, 50, 100, 50]);
+});
+
+// Review of e461949, Minor 1: a lease that could not be released ends by itself. The failure has
+// a line of its own and does not change what the run reports.
+test("a run whose lease cannot be released reports the success of its sync, and the failed release is logged without its text", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  const withAnOutage: ConnectorDeps = { ...connector.deps, kv: withoutReleaseOfALease(connector.kv, errorNamed("synthetic.person@example.org")) };
+
+  expect(await taskRunner(withAnOutage, run("scan-1", "execution-1"))).toEqual({ success: true });
+
+  expect(deliveriesOf(connector.graph)).toEqual([["scan-1", "execution-1", "success", undefined]]);
+  expect(connector.lines).toEqual([
+    { handler: "taskRunner", accepted: 1, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 },
+    { handler: "taskRunner", error: "UnexpectedError", step: "releaseLease" },
+  ]);
+  expect(JSON.stringify(connector.lines)).not.toMatch(/example.org|outage/);
+  expect(connector.kv.entries().get(scanKeyOf("connection-1", "scan-1"))).toBe(GENERATION_1);
 });
 
 test("a sync that fails reports failure with the ids as given, and is logged", async () => {
@@ -758,135 +900,109 @@ test("a scan id with characters that a key of the storage does not take is run o
   expect(keysOf(kv).filter((key) => !/^[a-zA-Z0-9:._#-]+$/.test(key))).toEqual([]);
 });
 
-// Review of bb92b43: the task runs 288 times a day, so the key of a scan holds
-// the time at which it was written, and every run deletes the keys of its connection that are
-// more than an hour old.
-test("the key of a scan holds the time at which the scan was taken", async () => {
+// What says that a scan is done is a marker that is
+// written only after the sync of that scan ended. Its value is the generation of the connection,
+// and Forge storage deletes it by itself, some time after 24 hours.
+test("the marker of a scan is written after its sync, holds the generation of the connection and expires after 24 hours", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
-  connector.at("2026-12-18T00:05:00.000Z");
+  const ofTheScan = scanKeyOf("connection-1", "scan-1");
+  const steps: string[] = [];
+  const noted: ConnectorDeps = {
+    ...connector.deps,
+    graph: {
+      ...connector.graph.port,
+      setObjects(request) {
+        steps.push("setObjects");
+        return connector.graph.port.setObjects(request);
+      },
+    },
+    kv: {
+      ...connector.kv,
+      setExpiring(key, value, opts) {
+        steps.push(key === ofTheScan ? "marker" : "lease");
+        return connector.kv.setExpiring(key, value, opts);
+      },
+    },
+  };
 
-  await taskRunner(connector.deps, run("scan-1", "execution-1"));
+  await taskRunner(noted, run("scan-1", "execution-1"));
 
-  expect(connector.kv.entries().get(scanKeyOf("connection-1", "scan-1"))).toBe("2026-12-18T00:05:00.000Z");
+  expect(steps).toEqual(["lease", "setObjects", "marker"]);
+  expect(connector.kv.entries().get(ofTheScan)).toBe(GENERATION_1);
+  expect(connector.kv.hoursOf(ofTheScan)).toBe(24);
 });
 
-test("a run deletes the scan keys of its connection that are more than an hour old, and keeps the others", async () => {
+test("a second delivery of a scan hours later syncs nothing and reports success", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
   await taskRunner(connector.deps, run("scan-1", "execution-1"));
-  connector.at("2026-12-18T00:05:00.000Z");
-  await taskRunner(connector.deps, run("scan-2", "execution-2"));
-
-  connector.at("2026-12-18T01:00:00.000Z");
-  await taskRunner(connector.deps, run("scan-3", "execution-3"));
-  expect(keysOf(connector.kv).filter((key) => key.startsWith("v1:twg:scan:")).sort()).toEqual(
-    [scanKeyOf("connection-1", "scan-1"), scanKeyOf("connection-1", "scan-2"), scanKeyOf("connection-1", "scan-3")].sort(),
-  );
-
-  connector.at("2026-12-18T01:00:00.001Z");
-  await taskRunner(connector.deps, run("scan-4", "execution-4"));
-  expect(keysOf(connector.kv).filter((key) => key.startsWith("v1:twg:scan:")).sort()).toEqual(
-    [scanKeyOf("connection-1", "scan-2"), scanKeyOf("connection-1", "scan-3"), scanKeyOf("connection-1", "scan-4")].sort(),
-  );
-});
-
-test("a second delivery of a scan after more than an hour syncs nothing and keeps the key of that scan", async () => {
-  const connector = connectorOf(findingsForGraph(1));
-  await onConnectionChange(connector.deps, change("CREATED"));
-  await taskRunner(connector.deps, run("scan-1", "execution-1"));
-  const before = connector.graph.requests.setObjects.length;
 
   connector.at("2026-12-18T02:00:00.000Z");
   expect(await taskRunner(connector.deps, run("scan-1", "execution-2"))).toEqual({ success: true });
 
-  expect(connector.graph.requests.setObjects.length).toBe(before);
-  expect(connector.kv.entries().get(scanKeyOf("connection-1", "scan-1"))).toBe(MIDNIGHT);
+  expect(connector.graph.requests.setObjects).toHaveLength(1);
+  expect(statusesOf(connector.graph)).toEqual([
+    ["success", undefined],
+    ["success", undefined],
+  ]);
 });
 
-function errorNamed(name: string): Error {
-  return Object.assign(new Error("synthetic outage"), { name });
-}
-
-// Forge delivers a scan at least once, and a failure that
-// a second delivery reports replaces the success of the first. The scan of a second delivery is
-// done, so what fails while old keys are deleted is logged and the delivery reports success.
-test.each<{ step: string; failing: (kv: ConnectorKv, outage: Error) => ConnectorKv; thrown: Error; logged: string }>([
-  {
-    step: "the query of the keys",
-    failing: (kv, outage) => ({ ...kv, keysWithPrefix: () => Promise.reject(outage) }),
-    thrown: errorNamed("ForgeKvsError"),
-    logged: "ForgeKvsError",
-  },
-  {
-    step: "the read of a key",
-    failing: (kv, outage) => ({ ...kv, get: (key) => (key.startsWith(scanPrefixOf("connection-1")) ? Promise.reject(outage) : kv.get(key)) }),
-    thrown: errorNamed("synthetic.person@example.org"),
-    logged: "UnexpectedError",
-  },
-  {
-    step: "the delete of a key",
-    failing: (kv, outage) => ({ ...kv, delete: (key) => (key.startsWith(scanPrefixOf("connection-1")) ? Promise.reject(outage) : kv.delete(key)) }),
-    thrown: new TypeError("synthetic outage"),
-    logged: "TypeError",
-  },
-])("a second delivery of a scan reports success when $step fails while old keys are deleted, and the failure is logged", async ({ failing, thrown, logged }) => {
+// What an earlier version stored under the key of a scan, and what a connection of the same id
+// stored before it was deleted and created again. None of them says that this connection has the
+// documents of the scan.
+test.each([
+  { name: "true, as development 3.0.0 wrote", value: true },
+  { name: "a time, as e461949 wrote when it took a scan", value: "2026-12-18T00:00:00.000Z" },
+  { name: "the generation of a connection of before", value: "00000000-0000-4000-9000-000000000009" },
+])("a key of a scan that holds $name is no marker of this connection: the scan syncs", async ({ value }) => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
-  const withAnOutage: ConnectorDeps = { ...connector.deps, kv: failing(connector.kv, thrown) };
-  const syncsBefore = connector.graph.requests.setObjects.length;
-  const linesBefore = connector.lines.length;
+  await connector.kv.set(scanKeyOf("connection-1", "scan-1"), value);
 
   expect(await taskRunner(connector.deps, run("scan-1", "execution-1"))).toEqual({ success: true });
-  // The key of a scan of more than an hour ago, which the second delivery finds to delete.
-  await connector.kv.set(scanKeyOf("connection-1", "scan-0"), "2026-12-17T22:00:00.000Z");
-  expect(await taskRunner(withAnOutage, run("scan-1", "execution-2"))).toEqual({ success: true });
 
-  expect(connector.graph.requests.updateTaskStatus.map((request) => [request.scanId, request.taskExecutionId, request.status, request.failureReason])).toEqual([
-    ["scan-1", "execution-1", "success", undefined],
-    ["scan-1", "execution-2", "success", undefined],
-  ]);
-  expect(connector.graph.requests.setObjects.length).toBe(syncsBefore + 1);
-  expect(connector.lines.slice(linesBefore)).toEqual([
-    { handler: "taskRunner", accepted: 1, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 },
-    { handler: "taskRunner", error: logged, step: "forgetOldScans" },
-  ]);
-  expect(JSON.stringify(connector.lines)).not.toMatch(/example.org|outage/);
+  expect(connector.graph.requests.setObjects).toHaveLength(1);
+  expect(connector.kv.entries().get(scanKeyOf("connection-1", "scan-1"))).toBe(GENERATION_1);
 });
 
-test("a run does not delete the scan keys of another connection", async () => {
+// A failure leaves no marker.
+test("a run whose sync fails leaves no marker of its scan, and no lease", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
-  await onConnectionChange(connector.deps, change("CREATED", "connection-2"));
-  await taskRunner(connector.deps, run("scan-1", "execution-1", TASK_2, "connection-2"));
-
-  connector.at("2026-12-18T02:00:00.000Z");
-  await taskRunner(connector.deps, run("scan-2", "execution-2"));
-
-  expect(keysOf(connector.kv).filter((key) => key.startsWith("v1:twg:scan:")).sort()).toEqual([scanKeyOf("connection-1", "scan-2"), scanKeyOf("connection-2", "scan-1")].sort());
-});
-
-// A value that this version does not write, as true was by development 3.0.0 (bb92b43).
-test("a scan key whose value is no time counts as old", async () => {
-  const connector = connectorOf(findingsForGraph(1));
-  await onConnectionChange(connector.deps, change("CREATED"));
-  await connector.kv.set(scanKeyOf("connection-1", "scan-of-another-version"), true);
-
-  await taskRunner(connector.deps, run("scan-1", "execution-1"));
-
-  expect(keysOf(connector.kv).filter((key) => key.startsWith("v1:twg:scan:"))).toEqual([scanKeyOf("connection-1", "scan-1")]);
-});
-
-test("a run whose sync fails deletes the old scan keys too, and the key of its own scan", async () => {
-  const connector = connectorOf(findingsForGraph(1));
-  await onConnectionChange(connector.deps, change("CREATED"));
-  await taskRunner(connector.deps, run("scan-1", "execution-1"));
   connector.graph.failEvery("setObjects");
 
-  connector.at("2026-12-18T02:00:00.000Z");
-  expect(await taskRunner(connector.deps, run("scan-2", "execution-2"))).toEqual(COULD_NOT_COMPLETE);
+  expect(await taskRunner(connector.deps, run("scan-1", "execution-1"))).toEqual(COULD_NOT_COMPLETE);
 
-  expect(keysOf(connector.kv).filter((key) => key.startsWith("v1:twg:scan:"))).toEqual([]);
+  expect(keysOf(connector.kv)).toEqual([connectionKeyOf("connection-1"), `v1:twg:task:${TASK_1}`]);
+});
+
+// The connection is read again before the marker is written. The documents
+// of the second scan did not change, so no number is written, and the read before the marker is
+// the one that finds the connection gone.
+test("a run whose connection is deleted while its last batch is sent writes no marker and does not report success", async () => {
+  const connector = connectorOf(findingsForGraph(3));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  await taskRunner(connector.deps, run("scan-1", "execution-1"));
+  const deletedWhileItSends: ConnectorDeps = {
+    ...connector.deps,
+    graph: {
+      ...connector.graph.port,
+      async setObjects(request) {
+        const answer = await connector.graph.port.setObjects(request);
+        await onConnectionChange(connector.deps, change("DELETED"));
+        return answer;
+      },
+    },
+  };
+
+  expect(await taskRunner(deletedWhileItSends, run("scan-2", "execution-2"))).toEqual(COULD_NOT_COMPLETE);
+
+  expect(keysOf(connector.kv)).toEqual([scanKeyOf("connection-1", "scan-1"), tombstoneKeyOf("connection-1")]);
+  expect(statusesOf(connector.graph)).toEqual([
+    ["success", undefined],
+    ["failure", "ENTITY_NOT_FOUND"],
+  ]);
 });
 
 test("a status that Teamwork Graph refuses is logged and fails the run", async () => {

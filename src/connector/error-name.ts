@@ -14,6 +14,7 @@ const KNOWN_NAMES: ReadonlySet<string> = new Set([
   "TimeoutError",
   "GraphRefused",
   "ConnectionGone",
+  "SyncInProgress",
   "EveryDocumentRejected",
   "ConnectorStateUnreadable",
   "TaskNotKnown",

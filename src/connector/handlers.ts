@@ -5,7 +5,8 @@ import { KeyExistsError } from "../adapters/kv-types";
 import { COULD_NOT_COMPLETE } from "../resolvers/handlers";
 import { ConnectionGone, ensureStillConnected, liveConnection, storedConnection, UUID, type Connection } from "./connection";
 import { knownNameOf } from "./error-name";
-import { connectionKey, digestOf, forEachKey, scanKey, scanPrefix, sequenceKeys, taskKey, tombstoneKey } from "./keys";
+import { connectionKey, digestOf, forEachKey, scanKey, sequenceKeys, taskKey, tombstoneKey } from "./keys";
+import { withLease, type LeaseDeps } from "./lease";
 import type { ConnectorKv, GraphPort } from "./ports";
 import { SiteUrlUnavailable, textOf } from "./site-url";
 import { ConnectorStateUnreadable, storedAs } from "./stored";
@@ -17,14 +18,17 @@ export type ConnectorDeps = SyncDeps & {
   newTaskId: () => string;
   // The generation of a connection, a UUID.
   newGeneration: () => string;
+  // The owner of a lease, a UUID of one invocation (src/connector/lease.ts).
+  newLeaseOwner: () => string;
   log: (line: ConnectorLogLine) => void;
 };
 
 type HandlerName = "onConnectionChange" | "taskRunner";
 
-// step: the failure was of a step beside the sync, and did not fail the run. The
-// numbers: what a sync that did not end had counted until then.
-type Failure = Partial<SyncCounts> & { error: string; key?: string; operation?: GraphOperation; status?: number; gateway?: string; jira?: string; step?: "forgetOldScans" };
+// step: the failure was of a step beside the sync, and changed nothing of what the run reports.
+// The numbers: what a sync that did not end had
+// counted until then.
+type Failure = Partial<SyncCounts> & { error: string; key?: string; operation?: GraphOperation; status?: number; gateway?: string; jira?: string; step?: "releaseLease" };
 
 // What the log says of an id that was not taken: its type and, of a text, its length and which
 // kinds of character it holds. other: a character that is no letter, digit, dot, underscore,
@@ -212,7 +216,8 @@ async function scheduleAgain(deps: ConnectorDeps, connectionId: string): Promise
 // connection is deleted, so only what the connector stored for it goes.
 // The tombstone is written first. A run that is under way reads it before every
 // batch and before every write, and UPDATED reads it, so the connection is gone for both from
-// that write on. The tombstone stays until a CREATED of the same id.
+// that write on. The tombstone stays until a CREATED of the same id. The markers of its scans are
+// not listed: they hold the generation of this connection, and expire.
 async function forgetConnection(kv: ConnectorKv, connectionId: string): Promise<void> {
   await kv.set(tombstoneKey(connectionId), true);
   const stored = await storedConnection(kv, connectionId);
@@ -222,7 +227,7 @@ async function forgetConnection(kv: ConnectorKv, connectionId: string): Promise<
   await kv.delete(connectionKey(connectionId));
   // The numbers of its documents go with it: Teamwork Graph holds no document of the connection
   // any more.
-  await forEachKey([...sequenceKeys(connectionId), ...(await kv.keysWithPrefix(scanPrefix(connectionId)))], (key) => kv.delete(key));
+  await forEachKey(sequenceKeys(connectionId), (key) => kv.delete(key));
 }
 
 // The function behind datasource.onConnectionChange. request is the first argument of the
@@ -275,6 +280,8 @@ function reasonOfAStatus(status: number): FailureReason {
 // A connection that is gone is no error to try again, and neither is a sync of
 // which Teamwork Graph took no document (review m1). RETRYABLE_ERROR is the reason that Teamwork
 // Graph documents for an error of no other kind, and so that of a refusal without a status.
+// It is also the reason of a run that found the lease of its connection held
+// (SyncInProgress), which a later delivery of the scan can change.
 function failureReasonOf(error: unknown): FailureReason {
   if (error instanceof SyncFailed) {
     return failureReasonOf(error.cause);
@@ -307,80 +314,66 @@ async function connectionOfTheRun(kv: ConnectorKv, { connectionId, taskId }: Tas
   return connection;
 }
 
-// A scan is taken by the delivery that writes its key first. The reference marks the task as
-// completed instead; the root task of this connector runs every 5 minutes under one task id, so
-// that mark would end every run after the first. The value is the time of the
-// write, by which a later run finds the key old.
-async function isFirstDeliveryOf({ kv, now }: ConnectorDeps, key: string): Promise<boolean> {
-  try {
-    await kv.set(key, now(), { failIfExists: true });
-    return true;
-  } catch (error) {
-    if (!(error instanceof KeyExistsError)) {
-      throw error;
-    }
-    return false;
+// A scan is done when its marker is stored, and the marker
+// is written only after the sync of that scan ended. The reference marks the task as completed
+// instead; the root task of this connector runs every 5 minutes under one task id, so that mark
+// would end every run after the first. The value of the marker is the generation of the
+// connection: what a connection of the same id stored before it was deleted is no marker of this
+// one, and neither is what an earlier version stored under the key.
+async function isDone(kv: ConnectorKv, ofTheScan: string, { generation }: Connection): Promise<boolean> {
+  return (await kv.get(ofTheScan)) === generation;
+}
+
+// Forge delivers a scan again soon after its first delivery, and a marker is of no use after
+// that. The storage deletes it by itself some time after these hours, so no run and no DELETED
+// lists the markers of a connection.
+const MARKER_KEPT_HOURS = 24;
+
+function leaseOf({ kv, now, newLeaseOwner, log }: ConnectorDeps): LeaseDeps {
+  return {
+    kv,
+    now,
+    newLeaseOwner,
+    // Review of e461949, Minor 1: a line of its own. What the sync gave or threw is logged and
+    // reported as it is.
+    leaseNotReleased: (error) => {
+      log({ handler: "taskRunner", ...failureOf(error), step: "releaseLease" });
+    },
+  };
+}
+
+// The work of a run that holds the lease of its connection.
+async function syncOfTheScan(deps: ConnectorDeps, connection: Connection, ofTheScan: string): Promise<void> {
+  // The run that held the lease until now may have been one of this scan.
+  if (await isDone(deps.kv, ofTheScan, connection)) {
+    return;
   }
-}
-
-// The task runs 288 times a day, and DELETED deletes the keys of a connection one
-// by one in the time of one function. A second delivery of a scan comes soon after the first, so
-// a key of more than an hour has done its work.
-const SCAN_KEY_KEPT_MS = 60 * 60 * 1000;
-const TimeOfTheScanSchema = z.iso.datetime();
-
-// A value that is no time is not one that this version writes: it counts as old.
-function isOlderThanKept(value: unknown, now: string): boolean {
-  const written = TimeOfTheScanSchema.safeParse(value);
-  return !written.success || Date.parse(now) - Date.parse(written.data) > SCAN_KEY_KEPT_MS;
-}
-
-async function forgetOldScans({ kv, now }: ConnectorDeps, connectionId: string, ofThisScan: string): Promise<void> {
-  const others = (await kv.keysWithPrefix(scanPrefix(connectionId))).filter((key) => key !== ofThisScan);
-  await forEachKey(others, async (key) => {
-    if (isOlderThanKept(await kv.get(key), now())) {
-      await kv.delete(key);
-    }
-  });
-}
-
-// The scan of a second delivery is done. What fails while
-// old keys are deleted is logged and does not fail the delivery: a failure that it reported would
-// replace the success of the first. The keys that stay are found by the next run.
-async function forgetOldScansOfADoneScan(deps: ConnectorDeps, connectionId: string, ofThisScan: string): Promise<void> {
-  try {
-    await forgetOldScans(deps, connectionId, ofThisScan);
-  } catch (error) {
-    deps.log({ handler: "taskRunner", ...failureOf(error), step: "forgetOldScans" });
-  }
+  deps.log({ handler: "taskRunner", ...(await syncFindings(deps, connection)) });
+  // The connection is read again before the marker is
+  // written. A sync without a finding sent no batch, and so has not read it since its start.
+  await ensureStillConnected(deps.kv, connection);
+  await deps.kv.setExpiring(ofTheScan, connection.generation, { hours: MARKER_KEPT_HOURS });
 }
 
 async function outcomeOf(deps: ConnectorDeps, run: TaskRun): Promise<TaskOutcome> {
-  const ofThisScan = scanKey(run.connectionId, run.scanId);
   try {
     if (!(await isTaskOfTheConnection(deps.kv, run))) {
       deps.log({ handler: "taskRunner", ...failureOf(new TaskNotKnown()) });
       return { status: "failure", failureReason: "ENTITY_NOT_FOUND" };
     }
     const connection = await connectionOfTheRun(deps.kv, run);
-    // A delivery of a scan that is taken reports success and syncs nothing: Forge delivers at
-    // least once, and a failure that a second delivery reports would replace the success of the
-    // first.
-    if (!(await isFirstDeliveryOf(deps, ofThisScan))) {
-      await forgetOldScansOfADoneScan(deps, run.connectionId, ofThisScan);
+    const ofTheScan = scanKey(run.connectionId, run.scanId);
+    // Forge delivers at least once. A delivery of a scan that is done reports success and syncs
+    // nothing.
+    if (await isDone(deps.kv, ofTheScan, connection)) {
       return { status: "success" };
     }
-    try {
-      await forgetOldScans(deps, run.connectionId, ofThisScan);
-      deps.log({ handler: "taskRunner", ...(await syncFindings(deps, connection)) });
-      // A sync without a finding sends no batch, and so
-      // has not read the connection again.
-      await ensureStillConnected(deps.kv, connection);
-    } catch (error) {
-      // A scan whose sync failed is not done, so a later delivery of it may sync.
-      await deps.kv.delete(ofThisScan);
-      throw error;
-    }
+    // The key of a lease is state too, so the connection is read again before it is written.
+    await ensureStillConnected(deps.kv, connection);
+    // A run that finds the lease held has not synced.
+    // withLease throws SyncInProgress then, which is reported as a failure to try again and
+    // never as a success.
+    await withLease(leaseOf(deps), run.connectionId, () => syncOfTheScan(deps, connection, ofTheScan));
     return { status: "success" };
   } catch (error) {
     deps.log({ handler: "taskRunner", ...failureOf(error) });

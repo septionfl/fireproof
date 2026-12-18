@@ -51,13 +51,9 @@ export function sequenceKeys(connectionId: string): string[] {
   return SHARDS.map((shard) => sequenceShardKey(connectionId, shard));
 }
 
-// One key for each scan that a task runner took.
-export function scanPrefix(connectionId: string): string {
-  return `${CONNECTOR}scan:${digestOf(connectionId)}:`;
-}
-
+// The marker of a scan that is done (src/connector/handlers.ts).
 export function scanKey(connectionId: string, scanId: string): string {
-  return `${scanPrefix(connectionId)}${digestOf(scanId)}`;
+  return `${CONNECTOR}scan:${digestOf(connectionId)}:${digestOf(scanId)}`;
 }
 
 // A function has a limited time, so the keys of a connection are read and deleted this many at a

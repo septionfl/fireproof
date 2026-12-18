@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import { KeyExistsError } from "../../src/adapters/kv-types";
 import { StorageError, StoredValueError } from "../../src/adapters/kvs-repo";
 import { ConnectionGone } from "../../src/connector/connection";
+import { SyncInProgress } from "../../src/connector/lease";
 import { knownNameOf } from "../../src/connector/error-name";
 import { TaskNotKnown } from "../../src/connector/handlers";
 import { AppDataIsReadOnly } from "../../src/connector/read";
@@ -21,6 +22,7 @@ test.each([
   { thrown: new Error("synthetic"), name: "Error" },
   { thrown: new GraphRefused("setObjects", 403), name: "GraphRefused" },
   { thrown: new ConnectionGone(), name: "ConnectionGone" },
+  { thrown: new SyncInProgress(), name: "SyncInProgress" },
   { thrown: new EveryDocumentRejected(), name: "EveryDocumentRejected" },
   { thrown: new ConnectorStateUnreadable("v1:twg:task:synthetic"), name: "ConnectorStateUnreadable" },
   { thrown: new TaskNotKnown(), name: "TaskNotKnown" },
