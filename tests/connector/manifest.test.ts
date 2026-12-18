@@ -52,12 +52,11 @@ test("the two functions of the connector are the two exports of its entry", () =
   expect(Object.keys(entry).sort()).toEqual(["onConnectionChange", "taskRunner"]);
 });
 
-// Spec "Manifest": the three scopes of Teamwork Graph, and no egress. The whole list of scopes is
-// held by tests/resolvers/issue-panel.test.ts.
-test("the manifest has the three scopes of Teamwork Graph and no egress", () => {
-  expect(lines).toContain("    - read:object:jira");
-  expect(lines).toContain("    - write:object:jira");
-  expect(lines).toContain("    - delete:object:jira");
+// Spec "Manifest" had three scopes of Teamwork Graph. The connector deletes no
+// document, so the scope to delete is not asked for. No egress. The whole list of scopes is held
+// by tests/resolvers/issue-panel.test.ts.
+test("the manifest has the scopes of Teamwork Graph to read and to write, none to delete, and no egress", () => {
+  expect(lines.filter((line) => line.includes(":object:"))).toEqual(["    - read:object:jira", "    - write:object:jira"]);
   expect(lines.filter((line) => line.trim() === "external:")).toEqual([]);
 });
 

@@ -74,8 +74,9 @@ test("the module of the project page is as it was before the panel", () => {
 });
 
 // The panel needs no scope that the app did not have: the first four are the original scopes.
-// The connector adds the three scopes of Teamwork Graph, and no scope of the Jira REST API.
-test("the scopes of the manifest are the four of Task 1 and the three of Teamwork Graph", () => {
+// The connector adds two scopes of Teamwork Graph, and no scope of the Jira REST API.
+// It deletes no document, so it does not ask for delete:object:jira.
+test("the scopes of the manifest are the four of Task 1 and the two of Teamwork Graph", () => {
   const start = lines.indexOf("  scopes:");
   const end = lines.findIndex((line, index) => index > start && !line.startsWith("    - "));
   expect(start).toBeGreaterThan(-1);
@@ -86,7 +87,6 @@ test("the scopes of the manifest are the four of Task 1 and the three of Teamwor
     "    - storage:app",
     "    - read:object:jira",
     "    - write:object:jira",
-    "    - delete:object:jira",
   ]);
   expect(lines.filter((line) => line === "  scopes:")).toHaveLength(1);
 });
