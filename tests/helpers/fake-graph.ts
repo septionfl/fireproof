@@ -30,6 +30,8 @@ export function fakeGraph(): FakeGraph {
   const rejected = new Set<string>();
   const failing = new Set<Operation>();
   const tick = (): Promise<void> => Promise.resolve();
+  // What the SDK gives as originalError for an answer of the platform: an error with the HTTP status.
+  const forbidden = (): unknown => Object.assign(new Error("Forbidden - synthetic refusal"), { status: 403 });
   const documentsOf = (connectionId: string): Map<string, unknown> => {
     const held = documents.get(connectionId) ?? new Map<string, unknown>();
     documents.set(connectionId, held);
@@ -59,7 +61,7 @@ export function fakeGraph(): FakeGraph {
         requests.setObjects.push(structuredClone(request));
         await tick();
         if (failing.has("setObjects")) {
-          return { success: false, error: "Failed to set objects: Forbidden - synthetic refusal" };
+          return { success: false, error: "Failed to set objects: Forbidden - synthetic refusal", originalError: forbidden() };
         }
         const accepted = request.objects.filter((object) => !rejected.has(object.id));
         accepted.forEach((object) => documentsOf(request.connectionId).set(object.id, structuredClone(object)));
@@ -78,7 +80,7 @@ export function fakeGraph(): FakeGraph {
         requests.deleteObjectsByExternalId.push(structuredClone(request));
         await tick();
         if (failing.has("deleteObjectsByExternalId")) {
-          return { success: false, error: "Failed to delete objects by external ID: Forbidden - synthetic refusal" };
+          return { success: false, error: "Failed to delete objects by external ID: Forbidden - synthetic refusal", originalError: forbidden() };
         }
         request.externalIds.forEach((id) => documentsOf(request.connectionId).delete(id));
         return { success: true };
@@ -87,7 +89,7 @@ export function fakeGraph(): FakeGraph {
         requests.scheduleOrUpdateTask.push(structuredClone(request));
         await tick();
         if (failing.has("scheduleOrUpdateTask")) {
-          return { status: "", message: "", taskId: "", error: "Failed to schedule task: Forbidden - synthetic refusal" };
+          return { status: "", message: "", taskId: "", error: "Failed to schedule task: Forbidden - synthetic refusal", originalError: forbidden() };
         }
         return { status: "ACCEPTED", message: "Task scheduled successfully", taskId: request.task.taskId };
       },
@@ -95,7 +97,7 @@ export function fakeGraph(): FakeGraph {
         requests.updateTaskStatus.push(structuredClone(request));
         await tick();
         if (failing.has("updateTaskStatus")) {
-          return { status: "", message: "", error: "Failed to update task status: Forbidden - synthetic refusal" };
+          return { status: "", message: "", error: "Failed to update task status: Forbidden - synthetic refusal", originalError: forbidden() };
         }
         return { status: "ACCEPTED", message: "Task status updated successfully" };
       },
