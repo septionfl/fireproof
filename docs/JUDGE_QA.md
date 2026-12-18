@@ -18,7 +18,7 @@ No. The requester change is a relaxation, and ContextGuard reports it as one: no
 
 Sample and custom input go through the same import path; paste the bundle from the README to see different verdicts; 50/50 defined test cases pass in the repository.
 
-The 50 cases are F01–F50. `npx vitest run` on 18 December 2026 ran 59 test files with 2061 tests, and all passed. One of those tests imports the bundle of the README through the same handler as the app.
+The 50 cases are F01–F50. `npx vitest run` on 18 December 2026 ran 61 test files with 2145 tests, and all passed. One of those tests imports the bundle of the README through the same handler as the app.
 
 ## 5. How do you know old evidence is trustworthy?
 
@@ -38,4 +38,4 @@ It is designed for synthetic test data only. It does not detect or block patient
 
 ## 9. Can the findings be found in Rovo Search?
 
-Yes, once an admin connects the optional Teamwork Graph connector; the steps are in the README under "Rovo Search and Chat (Teamwork Graph)". Each finding is then a document with its verdict, its claim, the key of its work item and the time of its last check, and Rovo Chat can refer to it. Three limits are stated there: everyone in the workspace can see these documents, because Jira project permissions are not copied; Rovo can be up to 5 minutes behind, plus indexing time; and "Done in Jira, not verified" is not sent. No artifact content and no name or e-mail address of a person is sent.
+Yes, once an admin connects the optional Teamwork Graph connector; the steps are in the README under "Rovo Search and Chat (Teamwork Graph)". Each finding is then a document with its verdict, its claim, the key of its work item and the time of its last check, and Rovo Chat can refer to it. Its limits are stated there. The four that matter most: everyone in the workspace can see these documents, because Jira project permissions are not copied; the connector removes no document, so a finding that is gone from ContextGuard stays in Rovo until an admin disconnects the connector; Rovo is behind ContextGuard by the 5-minute interval of the sync plus the time of the sync and of indexing; and the documents do not carry "Done in Jira, not verified". No artifact content and no name or e-mail address of a person is sent.
