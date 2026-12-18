@@ -18,7 +18,7 @@ No. The requester change is a relaxation, and ContextGuard reports it as one: no
 
 Sample and custom input go through the same import path; paste the bundle from the README to see different verdicts; 50/50 defined test cases pass in the repository.
 
-The 50 cases are F01–F50. `npx vitest run` on 18 December 2026 ran 51 test files with 1944 tests, and all passed. One of those tests imports the bundle of the README through the same handler as the app.
+The 50 cases are F01–F50. `npx vitest run` on 18 December 2026 ran 59 test files with 2055 tests, and all passed. One of those tests imports the bundle of the README through the same handler as the app.
 
 ## 5. How do you know old evidence is trustworthy?
 
@@ -35,3 +35,7 @@ Not measured, so not claimed. What ContextGuard offers is coordination, and find
 ## 8. Does it handle patient data?
 
 It is designed for synthetic test data only. It does not detect or block patient data; the import screen warns against it. Resolver logs exclude request payloads.
+
+## 9. Can the findings be found in Rovo Search?
+
+Yes, once an admin connects the optional Teamwork Graph connector; the steps are in the README under "Rovo Search and Chat (Teamwork Graph)". Each finding is then a document with its verdict, its claim, the key of its work item and the time of its last check, and Rovo Chat can refer to it. Three limits are stated there: everyone in the workspace can see these documents, because Jira project permissions are not copied; Rovo can be up to 5 minutes behind, plus indexing time; and "Done in Jira, not verified" is not sent. No artifact content and no name or e-mail address of a person is sent.

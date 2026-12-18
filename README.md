@@ -14,6 +14,7 @@ An integration team has verification evidence for its FHIR artifacts: check resu
 - Only a passing check resolves a finding. A work item that is moved to Done in Jira does not: the assessment shows it under "Done in Jira, not verified". ContextGuard doesn’t change the work item’s status in Jira.
 - On a Jira work item that ContextGuard created, the ContextGuard panel shows the finding: its verdict, whether the work item is Done in Jira but not verified, and when a passing check resolved it.
 - A read-only Rovo agent, "ContextGuard Assurance Agent", explains the results of the project that is open. It cannot change them.
+- Optional: a Teamwork Graph connector sends every finding to Atlassian’s Teamwork Graph as a document, so that Rovo Search finds it and Rovo Chat can refer to it. See "Rovo Search and Chat (Teamwork Graph)" for what is sent and who can see it.
 
 The six verdicts, as the app labels them:
 
@@ -181,6 +182,40 @@ To see that the sample is not hard-coded, import another input. On the assessmen
 
 If Rovo is available on the site, choose "Ask the Assurance Agent" on the assessment page to ask the agent about this project in Rovo Chat. You can also open the agent "ContextGuard Assurance Agent" from the Jira project and ask "Which claims need action after the specification upgrade, and why?". The agent reads the newest assessment in the project and only explains its results.
 
+Optional, and only after an admin has connected the Teamwork Graph connector (see "Rovo Search and Chat (Teamwork Graph)"): search in Rovo Search for "ContextGuard Dosage instructions". After step 9 the connector sends the finding of case-t as a document with the title "ContextGuard: Dosage instructions — Selected check passed", whose link is the work item of step 5. Allow up to 5 minutes after a change in ContextGuard, plus the time that Rovo needs to index.
+
+## Rovo Search and Chat (Teamwork Graph)
+
+ContextGuard has a connector for Atlassian’s Teamwork Graph. It is optional. When an admin connects it, every finding of the site becomes a document in Teamwork Graph, so that Rovo Search can find it and Rovo Chat can refer to it. The connector reads app storage only: it changes no finding, and the app works the same without it.
+
+One finding is one document:
+
+- Title: "ContextGuard: <claim> — <verdict>", for example "ContextGuard: Dosage instructions — Confirmed conflict".
+- Text: the status (for example "Needs action"), the verdict, the claim with its path, the key of the Jira work item if the finding has one, the time of the last check if one was run, and the sentence "Only a passing check resolves a finding; ContextGuard doesn't change the work item's status in Jira."
+- Link: the Jira work item of the finding, or the Jira site if the finding has none.
+
+Nothing else is sent: no content of an artifact, no part of an imported bundle (so no name of an artifact or of an assessment), and no name or e-mail address of a person. A claim that ContextGuard has no name for is sent as "Custom claim", without its path.
+
+### Connect
+
+An admin of the Atlassian organization does this once for a site. The site needs Rovo.
+
+1. Open Atlassian Administration, choose Apps, then the site, then "Connected apps".
+2. Find ContextGuard, choose "View app details", then the tab "Connections".
+3. Choose "Connect" under the connector "ContextGuard". Atlassian shows what the connector declares, including that it does not replicate permissions.
+4. Wait a few minutes, then search in Rovo Search for "ContextGuard", or ask Rovo Chat about a finding, for example "What is the status of the ContextGuard finding for dosage instructions?".
+
+At Connect the connector sends the findings of every Jira project of the site, and from then on it sends them again every 5 minutes. A finding that is no longer in the active dataset, for example after "Reset demo data", is then removed from Teamwork Graph. When the admin disconnects the connector, Atlassian deletes its documents.
+
+### Limits of the connector
+
+- Every finding is visible to everyone in the Atlassian workspace, also to a person who cannot browse the Jira project of the finding: the connector does not copy the permissions of Jira projects. The admin sees this declaration at Connect. Do not connect it on a site where findings must stay inside their project.
+- Rovo can be up to 5 minutes behind ContextGuard, plus the time that Rovo needs to index a document.
+- "Done in Jira, not verified" is not sent. A document gives the verdict of a finding; that its work item is Done in Jira without a passing check is shown only in ContextGuard.
+- Two findings of the same claim with the same verdict have the same title, because the name of an artifact is not sent. The key of the work item and the link tell them apart.
+- A finding without a work item links to the Jira site, not to the ContextGuard page of its project.
+- The two icons of the connector are files of this repository, which Atlassian Administration loads from GitHub.
+
 ## The sample, artifact by artifact
 
 "Load sample migration" imports seven synthetic MedicationRequest artifacts, one for each kind of result that the demo shows. Six of them have the claim `MedicationRequest.requester` on US Core 3.1.1 → 6.1.0. The seventh, case-t, has the claim `MedicationRequest.dosageInstruction` on the synthetic specification 1.0.0 → 2.0.0. The files are in `src/sample/fixtures/`, and `src/sample/sample-bundle.ts` puts them together with their evidence.
@@ -227,6 +262,7 @@ us-core-21 is the one invariant that is evaluated. In US Core 6.1.0 the requeste
 - An import takes at most 400 KB, 8 artifacts, 16 mappings and 32 evidence seeds. An artifact keeps at most 10 evidence records, an artifact revision for a revalidation is at most 100 KB, and a project keeps at most 10 assessments. At a storage limit the app answers "Limit reached. Reset demo data to continue."
 - Status messages and the waiting indicator are not announced to screen readers as live regions; Forge UI Kit gives no control over this.
 - The Rovo agent is read-only and needs Rovo on the site.
+- The Teamwork Graph connector is optional. Once it is connected, every finding is visible to everyone in the workspace, and Rovo can be minutes behind ContextGuard; see "Limits of the connector".
 
 ## Architecture
 
@@ -244,11 +280,14 @@ src/resolvers/  Forge resolvers: they parse every payload with strict zod schema
 src/frontend/   UI Kit (@forge/react): the project page (Onboarding, Assessment, Finding,
                 Settings) and the read-only panel on a Jira work item.
 src/rovo/       The one read-only action of the Rovo agent, get-assessment-status.
+src/connector/  The optional Teamwork Graph connector: it reads the findings of every project
+                from app storage, maps each to one document through an allowlist of fields, and
+                mirrors them to Teamwork Graph at Connect and every 5 minutes.
 src/sample/     The synthetic sample: artifacts, two published US Core profiles and two synthetic
                 specifications.
 ```
 
-Forge modules: `jira:projectPage` with the function `resolver`; `jira:issueContext`, the panel on a work item, with the function `issue-panel`, which only reads; `rovo:agent` and one `action` with the function `rovo-status`. Storage is Forge KVS (`@forge/kvs`). Scopes: `read:jira-work`, `write:jira-work`, `read:jira-user`, `storage:app`. The app calls no service outside Atlassian.
+Forge modules: `jira:projectPage` with the function `resolver`; `jira:issueContext`, the panel on a work item, with the function `issue-panel`, which only reads; `rovo:agent` and one `action` with the function `rovo-status`; `graph:connector` with the functions `connector-change` and `connector-task`. Storage is Forge KVS (`@forge/kvs`). Scopes: `read:jira-work`, `write:jira-work`, `read:jira-user`, `storage:app`, and for the connector `read:object:jira`, `write:object:jira`, `delete:object:jira`. The app calls no service outside Atlassian. The connector asks Atlassian’s GraphQL gateway for the host name of the site, and asks Jira as the app for its base URL only if the gateway gives none; it reads nothing else from Jira.
 
 Forge reports this version as eligible for the Runs on Atlassian program: the app sends no data outside Atlassian and stores data only in Forge storage.
 
@@ -262,6 +301,7 @@ The sample and a pasted bundle go through the same path: import, comparison of t
 - `src/resolvers/handlers.ts`: every function that the frontend calls, each with its payload schema, the permissions it needs, and the one place where named errors become result codes.
 - `src/frontend/writes.ts`: the rule that the page sends one write at a time, and what it does with a write whose screen is gone.
 - `src/rovo/actions.ts`: what the Rovo agent is given, which is codes and identifiers and no text that a bundle brought.
+- `src/connector/map.ts` and `src/connector/sync.ts`: what the Teamwork Graph connector sends of a finding, which is the fields of an allowlist, and how it mirrors the findings with one stored key for each document.
 - `src/frontend/screens/IssuePanel.tsx` and `src/resolvers/issue-panel.ts`: the panel on a Jira work item and its read-only resolver.
 
 
