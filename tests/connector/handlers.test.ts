@@ -463,6 +463,21 @@ test("an error of the read of the findings reports failure too", async () => {
   expect(lines.at(-1)).toEqual({ handler: "taskRunner", error: "TypeError" });
 });
 
+// The name of an error is a text of whoever threw it. The
+// log has it only when it is a known name.
+test("an error whose name is an e-mail address is logged as UnexpectedError, in a change and in a run", async () => {
+  const { deps, lines } = connectorOf(findingsForGraph(1));
+  const failing: ConnectorDeps = { ...deps, findings: () => Promise.reject(Object.assign(new Error("synthetic"), { name: "synthetic.person@example.org" })) };
+
+  await onConnectionChange(failing, change("CREATED"));
+  await taskRunner(failing, run("scan-1", "execution-1"));
+
+  expect(lines).toEqual([
+    { handler: "onConnectionChange", error: "UnexpectedError" },
+    { handler: "taskRunner", error: "UnexpectedError" },
+  ]);
+});
+
 test("a site that is not known is logged with what the gateway and Jira failed at", async () => {
   const { deps, lines } = connectorOf(findingsForGraph(1));
   await onConnectionChange(deps, change("CREATED"));

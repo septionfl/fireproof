@@ -1,7 +1,10 @@
 import { z } from "zod";
 
+import { knownNameOf } from "./error-name";
+
 // Why a source gave no site: the step, the HTTP status of an answer that was no success, or the
-// name of an error that the request threw. Nothing of an answer is in it.
+// name of an error that the request threw, when that name is known. Nothing of an
+// answer is in it.
 export type SourceFailure = {
   reason: "NO_CLOUD_ID" | "REQUEST_FAILED" | "REQUEST_REFUSED" | "NO_HOST_NAME" | "NO_BASE_URL";
   status?: number;
@@ -54,7 +57,7 @@ async function bodyOf(request: () => Promise<Answer>): Promise<{ body: unknown }
     const answer = await request();
     return answer.ok ? { body: await answer.json() } : { failure: { reason: "REQUEST_REFUSED", status: answer.status } };
   } catch (error) {
-    return { failure: { reason: "REQUEST_FAILED", error: error instanceof Error ? error.name : typeof error } };
+    return { failure: { reason: "REQUEST_FAILED", error: knownNameOf(error) } };
   }
 }
 

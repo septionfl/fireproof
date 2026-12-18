@@ -1,0 +1,51 @@
+import { expect, test } from "vitest";
+
+import { KeyExistsError } from "../../src/adapters/kv-types";
+import { StorageError, StoredValueError } from "../../src/adapters/kvs-repo";
+import { knownNameOf } from "../../src/connector/error-name";
+import { ConnectorStateUnreadable, TaskNotKnown } from "../../src/connector/handlers";
+import { AppDataIsReadOnly } from "../../src/connector/read";
+import { SiteUrlUnavailable } from "../../src/connector/site-url";
+import { ConnectionGone, GraphRefused } from "../../src/connector/sync";
+
+function errorNamed(name: string): Error {
+  return Object.assign(new Error("synthetic"), { name });
+}
+
+// The name of an error is a text that whoever threw the
+// error chose, so a log line has it only when it is a name of the list.
+test.each([
+  { thrown: new TypeError("synthetic"), name: "TypeError" },
+  { thrown: new Error("synthetic"), name: "Error" },
+  { thrown: new GraphRefused("setObjects", 403), name: "GraphRefused" },
+  { thrown: new ConnectionGone(), name: "ConnectionGone" },
+  { thrown: new ConnectorStateUnreadable("v1:twg:task:synthetic"), name: "ConnectorStateUnreadable" },
+  { thrown: new TaskNotKnown(), name: "TaskNotKnown" },
+  { thrown: new SiteUrlUnavailable({ reason: "NO_HOST_NAME" }, { reason: "NO_BASE_URL" }), name: "SiteUrlUnavailable" },
+  { thrown: new AppDataIsReadOnly("set"), name: "AppDataIsReadOnly" },
+  { thrown: new StorageError("v1:p:10000:generation", new Error("synthetic")), name: "StorageError" },
+  { thrown: new StoredValueError("v1:p:10000:generation"), name: "StoredValueError" },
+  { thrown: new KeyExistsError("v1:twg:scan:synthetic"), name: "KeyExistsError" },
+  // The names that @forge/kvs 2.1.4, @forge/teamwork-graph 5.5.0 and @forge/api 8.6.1 give their
+  // errors (out/errors.js, out/utils/errors.js, out/api/errors.js).
+  { thrown: errorNamed("ForgeKvsError"), name: "ForgeKvsError" },
+  { thrown: errorNamed("ForgeTeamWorkGraphAPIError"), name: "ForgeTeamWorkGraphAPIError" },
+  { thrown: errorNamed("ForgeTeamWorkGraphNetworkError"), name: "ForgeTeamWorkGraphNetworkError" },
+  { thrown: errorNamed("ForgeTeamWorkGraphValidationError"), name: "ForgeTeamWorkGraphValidationError" },
+  { thrown: errorNamed("FUNCTION_FETCH_ERR"), name: "FUNCTION_FETCH_ERR" },
+  { thrown: errorNamed("NEEDS_AUTHENTICATION_ERR"), name: "NEEDS_AUTHENTICATION_ERR" },
+])("an error with the known name $name is named in the log", ({ thrown, name }) => {
+  expect(knownNameOf(thrown)).toBe(name);
+});
+
+test.each([
+  { what: "a name that is an e-mail address", thrown: errorNamed("synthetic.person@example.org") },
+  { what: "a name with a text of a finding", thrown: errorNamed("leak-MedicationRequest.requester") },
+  { what: "a name that no list has", thrown: errorNamed("SomeOtherError") },
+  { what: "an empty name", thrown: errorNamed("") },
+  { what: "a text that was thrown", thrown: "leak-synthetic.person@example.org" },
+  { what: "an object that is no error", thrown: { name: "TypeError" } },
+  { what: "nothing", thrown: undefined },
+])("$what is logged as UnexpectedError", ({ thrown }) => {
+  expect(knownNameOf(thrown)).toBe("UnexpectedError");
+});

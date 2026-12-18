@@ -62,6 +62,13 @@ test.each<{ name: string; cloudId?: string; gateway: () => Promise<Response>; fa
   { name: "a host name with a user", cloudId: "synthetic-cloud-id", gateway: answering({ data: { tenantContexts: [{ hostName: "user@example.org" }] } }), failure: { reason: "NO_HOST_NAME" } },
   { name: "a host name without a dot", cloudId: "synthetic-cloud-id", gateway: answering({ data: { tenantContexts: [{ hostName: "localhost" }] } }), failure: { reason: "NO_HOST_NAME" } },
   { name: "a request that throws", cloudId: "synthetic-cloud-id", gateway: () => Promise.reject(new TypeError("synthetic")), failure: { reason: "REQUEST_FAILED", error: "TypeError" } },
+  // The name of an error is logged only when it is known.
+  {
+    name: "a request that throws an error whose name is an e-mail address",
+    cloudId: "synthetic-cloud-id",
+    gateway: () => Promise.reject(Object.assign(new Error("synthetic"), { name: "synthetic.person@example.org" })),
+    failure: { reason: "REQUEST_FAILED", error: "UnexpectedError" },
+  },
   { name: "no cloud id", gateway: answering(SITE_OF_THE_GATEWAY), failure: { reason: "NO_CLOUD_ID" } },
 ])("with $name of the gateway the site is the base URL of Jira, and the failure of the gateway is passed on", async ({ cloudId, gateway, failure }) => {
   const reached = atlassian(gateway, answering(SITE_OF_JIRA));
@@ -87,6 +94,11 @@ test.each<{ name: string; jira: () => Promise<Response>; failure: SourceFailure 
   { name: "gives a base URL with a path", jira: answering({ baseUrl: "https://jira.example.org/browse/X-1" }), failure: { reason: "NO_BASE_URL" } },
   { name: "gives a base URL with a user", jira: answering({ baseUrl: "https://user@jira.example.org" }), failure: { reason: "NO_BASE_URL" } },
   { name: "throws", jira: () => Promise.reject(new RangeError("synthetic")), failure: { reason: "REQUEST_FAILED", error: "RangeError" } },
+  {
+    name: "throws an error whose name is an e-mail address",
+    jira: () => Promise.reject(Object.assign(new Error("synthetic"), { name: "synthetic.person@example.org" })),
+    failure: { reason: "REQUEST_FAILED", error: "UnexpectedError" },
+  },
 ])("when the gateway gives no site and Jira $name, the site is unavailable and the error has both failures", async ({ jira, failure }) => {
   const reached = atlassian(answering({ data: { tenantContexts: [null] } }), jira);
 

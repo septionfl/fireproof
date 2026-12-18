@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { KeyExistsError } from "../adapters/kv-types";
 import { COULD_NOT_COMPLETE } from "../resolvers/handlers";
+import { knownNameOf } from "./error-name";
 import { connectionKey, digestOf, forEachKey, scanKey, scanPrefix, taskKey } from "./keys";
 import type { GraphPort, PrefixKv } from "./ports";
 import { SiteUrlUnavailable, textOf } from "./site-url";
@@ -137,17 +138,20 @@ function notUnderstood(request: unknown, error: z.ZodError): NotUnderstood {
   };
 }
 
+// The name is one of src/connector/error-name.ts. key is a key that
+// the connector built, which holds digests and no id.
 function failureOf(error: unknown): Failure {
+  const named = { error: knownNameOf(error) };
   if (error instanceof GraphRefused) {
-    return { error: error.name, operation: error.operation, ...(error.status === undefined ? {} : { status: error.status }) };
+    return { ...named, operation: error.operation, ...(error.status === undefined ? {} : { status: error.status }) };
   }
   if (error instanceof ConnectorStateUnreadable) {
-    return { error: error.name, key: error.key };
+    return { ...named, key: error.key };
   }
   if (error instanceof SiteUrlUnavailable) {
-    return { error: error.name, gateway: textOf(error.gateway), jira: textOf(error.jira) };
+    return { ...named, gateway: textOf(error.gateway), jira: textOf(error.jira) };
   }
-  return { error: error instanceof Error ? error.name : typeof error };
+  return named;
 }
 
 function storedAs<Stored>(schema: z.ZodType<Stored>, key: string, value: unknown): Stored {
