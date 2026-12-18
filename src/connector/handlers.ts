@@ -274,14 +274,31 @@ function reasonOfAStatus(status: number): FailureReason {
   if (status === 429) {
     return "RATE_LIMITED";
   }
+  // 408 is a timeout of the request, which a later
+  // try can pass (RFC 9110, section 15.5.9).
+  if (status === 408) {
+    return "RETRYABLE_ERROR";
+  }
   return status >= 400 && status < 500 ? "NON_RETRYABLE_ERROR" : "RETRYABLE_ERROR";
+}
+
+// @forge/teamwork-graph 5.5.0 checks a request before
+// it sends it, and throws a ForgeTeamWorkGraphValidationError, whose code is this text
+// (out/utils/errors.js). This module is loaded without the Forge runtime, so the class is not
+// imported; the code is a text of the SDK itself, and stays whatever a bundler makes of the name
+// of the class.
+const RefusedByTheSdkSchema = z.object({ code: z.literal("VALIDATION_ERROR") });
+
+function isRefusedByTheSdk(error: unknown): boolean {
+  return error instanceof Error && RefusedByTheSdkSchema.safeParse(error).success;
 }
 
 // A connection that is gone is no error to try again, and neither is a sync of
 // which Teamwork Graph took no document (review m1). RETRYABLE_ERROR is the reason that Teamwork
 // Graph documents for an error of no other kind, and so that of a refusal without a status.
 // It is also the reason of a run that found the lease of its connection held
-// (SyncInProgress), which a later delivery of the scan can change.
+// (SyncInProgress), which a later delivery of the scan can change. A request that the SDK refuses
+// before it sends it fails the same way at every try (review Minor 2).
 function failureReasonOf(error: unknown): FailureReason {
   if (error instanceof SyncFailed) {
     return failureReasonOf(error.cause);
@@ -289,7 +306,7 @@ function failureReasonOf(error: unknown): FailureReason {
   if (error instanceof ConnectionGone) {
     return "ENTITY_NOT_FOUND";
   }
-  if (error instanceof EveryDocumentRejected) {
+  if (error instanceof EveryDocumentRejected || isRefusedByTheSdk(error)) {
     return "NON_RETRYABLE_ERROR";
   }
   if (error instanceof GraphRefused && error.status !== undefined) {

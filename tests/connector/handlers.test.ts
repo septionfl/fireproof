@@ -1,4 +1,4 @@
-import { types } from "@forge/teamwork-graph";
+import { graph as sdkOfTeamworkGraph, types } from "@forge/teamwork-graph";
 import { expect, test } from "vitest";
 
 import { KeyExistsError } from "../../src/adapters/kv-types";
@@ -737,6 +737,8 @@ test.each([
   { status: 429, failureReason: "RATE_LIMITED" },
   { status: 400, failureReason: "NON_RETRYABLE_ERROR" },
   { status: 404, failureReason: "NON_RETRYABLE_ERROR" },
+  // Review of e461949, Minor 2: a timeout of the request, which a later try can pass.
+  { status: 408, failureReason: "RETRYABLE_ERROR" },
   { status: 413, failureReason: "NON_RETRYABLE_ERROR" },
   { status: 500, failureReason: "RETRYABLE_ERROR" },
   { status: 503, failureReason: "RETRYABLE_ERROR" },
@@ -749,6 +751,26 @@ test.each([
 
   expect(graph.requests.updateTaskStatus.map((request) => [request.status, request.failureReason])).toEqual([["failure", failureReason]]);
   expect(lines.at(-1)).toMatchObject({ handler: "taskRunner", error: "GraphRefused", operation: "setObjects", status });
+});
+
+// Review of e461949, Minor 2: @forge/teamwork-graph 5.5.0 checks a request before it sends it,
+// and throws. The same request fails the same way at every try. The connector sends no request
+// that the SDK refuses, so the test gives the SDK one without an object; the error is the one
+// that the SDK throws.
+test("a run whose request the SDK refuses before it is sent reports the failure NON_RETRYABLE_ERROR", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  const refusedByTheSdk: ConnectorDeps = {
+    ...connector.deps,
+    graph: { ...connector.graph.port, setObjects: (request) => sdkOfTeamworkGraph.setObjects({ ...request, objects: [] }) },
+  };
+
+  expect(await taskRunner(refusedByTheSdk, run("scan-1", "execution-1"))).toEqual(COULD_NOT_COMPLETE);
+
+  expect(statusesOf(connector.graph)).toEqual([["failure", "NON_RETRYABLE_ERROR"]]);
+  expect(connector.lines).toEqual([
+    { handler: "taskRunner", error: "ForgeTeamWorkGraphValidationError", accepted: 0, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 },
+  ]);
 });
 
 test("a refusal without an HTTP status reports the failure RETRYABLE_ERROR", async () => {

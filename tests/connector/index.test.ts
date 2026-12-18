@@ -33,9 +33,12 @@ const EntitiesSchema = z.object({ entities: z.array(z.object({ id: z.string() })
 // What the gateway answers. The paths and bodies of Teamwork Graph are the ones that
 // @forge/teamwork-graph 5.5.0 sends (out/graph.js and out/utils/endpoints.js): the path has the
 // text {contextAri} when the function runs for a Jira site, and Forge fills it in.
-function gatewayResponseTo(path: string, body: unknown, hostName: string | null): Response {
+function gatewayResponseTo(path: string, body: unknown, hostName: string | null, toDocuments: (() => Response) | undefined): Response {
   if (path === "/graphql") {
     return Response.json({ data: { tenantContexts: hostName === null ? [null] : [{ hostName }] } });
+  }
+  if (path === "/graph/connector/{contextAri}/entities" && toDocuments !== undefined) {
+    return toDocuments();
   }
   if (path === "/graph/connector/{contextAri}/entities") {
     const accepted = EntitiesSchema.parse(body).entities.map((entity) => ({ entityType: "atlassian:document", entityId: { id: entity.id } }));
@@ -53,8 +56,13 @@ function gatewayResponseTo(path: string, body: unknown, hostName: string | null)
 // The runtime of Forge, as @forge/api, @forge/kvs and @forge/teamwork-graph reach it: one
 // function for every request (tests/rovo/index.test.ts), and the context of the installation.
 // hostName null: the gateway knows no tenant for the cloud id. jira: what Jira answers to a
-// request, which is a 404 unless a test gives its server info.
-function forgeRuntime(hostName: string | null = "example.atlassian.net", jira: () => Response = () => new Response(null, { status: 404 })): Runtime {
+// request, which is a 404 unless a test gives its server info. toDocuments: what the gateway
+// answers to documents, in the place of accepting them all.
+function forgeRuntime(
+  hostName: string | null = "example.atlassian.net",
+  jira: () => Response = () => new Response(null, { status: 404 }),
+  toDocuments?: () => Response,
+): Runtime {
   const storage = fakeForgeStorage();
   const toGateway: ToGateway[] = [];
   const toJira: unknown[] = [];
@@ -73,7 +81,7 @@ function forgeRuntime(hostName: string | null = "example.atlassian.net", jira: (
     if ("remote" in target && target.remote === "stargate") {
       const sent: unknown = body === "" ? undefined : JSON.parse(body);
       toGateway.push({ target, method, path, connection: headers["Atl-Connection-Id"], body: sent });
-      return Promise.resolve(gatewayResponseTo(path, sent, hostName));
+      return Promise.resolve(gatewayResponseTo(path, sent, hostName, toDocuments));
     }
     if ("remote" in target && target.remote === "jira") {
       toJira.push({ target, method, path });
@@ -291,4 +299,35 @@ test("a site that neither the gateway nor Jira names sends nothing and is logged
     { handler: "siteUrl", error: "GatewayGaveNoSite", gateway: "NO_HOST_NAME" },
     { handler: "taskRunner", error: "SiteUrlUnavailable", gateway: "NO_HOST_NAME", jira: "REQUEST_REFUSED 404" },
   ]);
+});
+
+// Review of e461949, Minor 2: the reason of a failure, with the answer of the gateway going
+// through @forge/teamwork-graph 5.5.0. HTTP 408 is a timeout of the request, which a later try
+// can pass (RFC 9110, section 15.5.9).
+test.each([
+  { status: 400, failureReason: "NON_RETRYABLE_ERROR" },
+  { status: 401, failureReason: "UNAUTHORIZED" },
+  { status: 403, failureReason: "UNAUTHORIZED" },
+  { status: 404, failureReason: "NON_RETRYABLE_ERROR" },
+  { status: 408, failureReason: "RETRYABLE_ERROR" },
+  { status: 413, failureReason: "NON_RETRYABLE_ERROR" },
+  { status: 429, failureReason: "RATE_LIMITED" },
+  { status: 500, failureReason: "RETRYABLE_ERROR" },
+  { status: 503, failureReason: "RETRYABLE_ERROR" },
+])("documents that the gateway refuses with HTTP $status are reported through the SDK as the failure $failureReason", async ({ status, failureReason }) => {
+  const runtime = forgeRuntime("example.atlassian.net", undefined, () => Response.json({ message: "synthetic refusal" }, { status }));
+  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  await projectWithTheSample("10000");
+  await onConnectionChange({ action: "CREATED", connectionId: "connection-1" });
+
+  expect(await taskRunner({ connectionId: "connection-1", taskId: scheduledTaskId(runtime), scanId: "scan-1", taskExecutionId: "execution-1" })).toEqual({
+    success: false,
+    message: "ContextGuard could not complete this request. Try again.",
+  });
+
+  expect(runtime.toGateway.at(-1)).toMatchObject({
+    path: "/graph/connector/{contextAri}/scan/scan-1/taskExecution/execution-1/status",
+    body: { status: "failure", failureReason },
+  });
+  expect(logged(error)).toEqual([{ handler: "taskRunner", error: "GraphRefused", operation: "setObjects", status, accepted: 0, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 }]);
 });
