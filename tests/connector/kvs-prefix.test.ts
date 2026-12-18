@@ -8,18 +8,22 @@ afterEach(() => {
 });
 
 // Forge storage as @forge/kvs reaches it (tests/adapters/kv.test.ts), with the bodies of the
-// queries that it was asked.
-function forgeStorage(keys: readonly string[]): { queries: unknown[] } {
+// queries and of the writes that it was asked.
+function forgeStorage(keys: readonly string[]): { queries: unknown[]; sets: unknown[]; storage: ReturnType<typeof fakeForgeStorage> } {
   const storage = fakeForgeStorage();
   keys.forEach((key) => storage.stored.set(key, true));
   const queries: unknown[] = [];
+  const sets: unknown[] = [];
   vi.stubGlobal("__forge_fetch__", (target: unknown, path: string, init: { body: string }) => {
     if (path === "/api/v1/query") {
       queries.push(JSON.parse(init.body));
     }
+    if (path === "/api/v1/set") {
+      sets.push(JSON.parse(init.body));
+    }
     return storage.fetch(target, path, init);
   });
-  return { queries };
+  return { queries, sets, storage };
 }
 
 function numbered(prefix: string, count: number): string[] {
@@ -64,4 +68,34 @@ test("the other operations are those of the storage of the app", async () => {
   await expect(kvsWithPrefixQuery.set("v1:twg:task:t1", true, { failIfExists: true })).rejects.toMatchObject({ name: "KeyExistsError" });
   await kvsWithPrefixQuery.delete("v1:twg:task:t1");
   expect(await kvsWithPrefixQuery.keysWithPrefix("v1:twg:")).toEqual([]);
+});
+
+// The reference of kvs.set, "Time-to-live (TTL)": a relative time, from the write.
+test("a value that expires is written with its time to live in hours", async () => {
+  const { sets } = forgeStorage([]);
+
+  await kvsWithPrefixQuery.setExpiring("v1:twg:scan:c1:s1", "synthetic", { hours: 24 });
+
+  expect(sets).toEqual([{ key: "v1:twg:scan:c1:s1", value: "synthetic", options: { ttl: { value: 24, unit: "HOURS" } } }]);
+  expect(await kvsWithPrefixQuery.get("v1:twg:scan:c1:s1")).toBe("synthetic");
+});
+
+test("a value that expires and must be new is written with the key policy, and is refused when its key is stored", async () => {
+  const { sets } = forgeStorage([]);
+
+  await kvsWithPrefixQuery.setExpiring("v1:twg:lease:c1:1", { owner: "synthetic-1" }, { hours: 1, failIfExists: true });
+
+  await expect(kvsWithPrefixQuery.setExpiring("v1:twg:lease:c1:1", { owner: "synthetic-2" }, { hours: 1, failIfExists: true })).rejects.toMatchObject({ name: "KeyExistsError" });
+  expect(sets[0]).toEqual({ key: "v1:twg:lease:c1:1", value: { owner: "synthetic-1" }, options: { ttl: { value: 1, unit: "HOURS" }, keyPolicy: "FAIL_IF_EXISTS" } });
+  expect(await kvsWithPrefixQuery.get("v1:twg:lease:c1:1")).toEqual({ owner: "synthetic-1" });
+});
+
+test("a failure of the storage while such a value is written is passed on, and is no conflict of keys", async () => {
+  const { storage } = forgeStorage([]);
+  storage.respondOnceWith(Response.json({ code: "INTERNAL_SERVER_ERROR", message: "synthetic" }, { status: 500 }));
+
+  const failure: unknown = await kvsWithPrefixQuery.setExpiring("v1:twg:lease:c1:1", { owner: "synthetic-1" }, { hours: 1, failIfExists: true }).catch((error: unknown) => error);
+
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure).not.toMatchObject({ name: "KeyExistsError" });
 });
