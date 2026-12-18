@@ -37,7 +37,7 @@ function connectorOf(findings: FindingForGraph[]): Connector {
     deps: {
       graph: graph.port,
       kv,
-      findings: () => Promise.resolve({ findings: held, unreadableProjects: 0 }),
+      findings: () => Promise.resolve({ findings: held, unreadableProjects: 0, unreadableFindings: 0 }),
       newTaskId: () => {
         drawn += 1;
         return `00000000-0000-4000-8000-${String(drawn).padStart(12, "0")}`;
@@ -87,7 +87,7 @@ test("CREATED stores the connection and a TaskInfo, schedules a full ingestion e
   expect(kv.entries().get(connectionKeyOf("connection-1"))).toEqual({ connectionId: "connection-1", taskId: TASK_1 });
   expect(kv.entries().get(`v1:twg:task:${TASK_1}`)).toEqual({ taskId: TASK_1, connection: sha256("connection-1"), taskType: "entity_ingestion_full" });
   expect(graph.documentIdsOf("connection-1")).toEqual([documentId(0), documentId(1)]);
-  expect(lines).toEqual([{ handler: "onConnectionChange", accepted: 2, rejected: 0, unreadableProjects: 0 }]);
+  expect(lines).toEqual([{ handler: "onConnectionChange", accepted: 2, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 }]);
 });
 
 // The type of a task is a value of the SDK.
@@ -172,7 +172,7 @@ test("a first sync that fails is logged and does not fail the change", async () 
   expect(await onConnectionChange(deps, change("CREATED"))).toEqual({ success: true });
 
   expect(graph.requests.scheduleOrUpdateTask).toHaveLength(1);
-  expect(lines).toEqual([{ handler: "onConnectionChange", error: "GraphRefused", operation: "setObjects", status: 403, accepted: 0, rejected: 0, unreadableProjects: 0 }]);
+  expect(lines).toEqual([{ handler: "onConnectionChange", error: "GraphRefused", operation: "setObjects", status: 403, accepted: 0, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 }]);
 });
 
 // Atlassian deletes the data of the graph. The
@@ -390,7 +390,7 @@ test("a run of the task sends 250 findings in three calls and reports success", 
   expect(connector.graph.requests.updateTaskStatus).toEqual([
     { scanId: "scan-1", taskExecutionId: "execution-1", connectionId: "connection-1", status: "success", task: { taskId: TASK_1 } },
   ]);
-  expect(connector.lines.at(-1)).toEqual({ handler: "taskRunner", accepted: 250, rejected: 0, unreadableProjects: 0 });
+  expect(connector.lines.at(-1)).toEqual({ handler: "taskRunner", accepted: 250, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 });
 });
 
 // Spec, "Sinkron penuh": the log holds the numbers of accepted and rejected objects and nothing
@@ -403,7 +403,7 @@ test("documents that are rejected are recorded as a number in the log", async ()
 
   expect(await taskRunner(connector.deps, run("scan-1", "execution-1"))).toEqual({ success: true });
 
-  expect(connector.lines.at(-1)).toEqual({ handler: "taskRunner", accepted: 3, rejected: 2, unreadableProjects: 0 });
+  expect(connector.lines.at(-1)).toEqual({ handler: "taskRunner", accepted: 3, rejected: 2, unreadableProjects: 0, unreadableFindings: 0 });
   expect(JSON.stringify(connector.lines)).not.toContain("f_00");
 });
 
@@ -451,7 +451,7 @@ test("a sync that fails reports failure with the ids as given, and is logged", a
   expect(graph.requests.updateTaskStatus).toEqual([
     { scanId: "scan-1", taskExecutionId: "execution-1", connectionId: "connection-1", status: "failure", failureReason: "UNAUTHORIZED", task: { taskId: TASK_1 } },
   ]);
-  expect(lines.at(-1)).toEqual({ handler: "taskRunner", error: "GraphRefused", operation: "setObjects", status: 403, accepted: 0, rejected: 0, unreadableProjects: 0 });
+  expect(lines.at(-1)).toEqual({ handler: "taskRunner", error: "GraphRefused", operation: "setObjects", status: 403, accepted: 0, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 });
 });
 
 // The reason of a failure follows the HTTP status with
@@ -488,7 +488,7 @@ test("a refusal without an HTTP status reports the failure RETRYABLE_ERROR", asy
   expect(await taskRunner(refusedWithoutAStatus, run("scan-1", "execution-1"))).toEqual(COULD_NOT_COMPLETE);
 
   expect(graph.requests.updateTaskStatus.map((request) => [request.status, request.failureReason])).toEqual([["failure", "RETRYABLE_ERROR"]]);
-  expect(lines.at(-1)).toEqual({ handler: "taskRunner", error: "GraphRefused", operation: "setObjects", accepted: 0, rejected: 0, unreadableProjects: 0 });
+  expect(lines.at(-1)).toEqual({ handler: "taskRunner", error: "GraphRefused", operation: "setObjects", accepted: 0, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 });
 });
 
 // A sync of which Teamwork Graph took no document did not
@@ -502,7 +502,7 @@ test("a run in which every document is rejected reports the failure NON_RETRYABL
   expect(await taskRunner(connector.deps, run("scan-1", "execution-1"))).toEqual(COULD_NOT_COMPLETE);
 
   expect(connector.graph.requests.updateTaskStatus.map((request) => [request.status, request.failureReason])).toEqual([["failure", "NON_RETRYABLE_ERROR"]]);
-  expect(connector.lines.at(-1)).toEqual({ handler: "taskRunner", error: "EveryDocumentRejected", accepted: 0, rejected: 2, unreadableProjects: 0 });
+  expect(connector.lines.at(-1)).toEqual({ handler: "taskRunner", error: "EveryDocumentRejected", accepted: 0, rejected: 2, unreadableProjects: 0, unreadableFindings: 0 });
 });
 
 test("a first sync in which every document is rejected is logged as a failure with the numbers, and does not fail the change", async () => {
@@ -511,7 +511,7 @@ test("a first sync in which every document is rejected is logged as a failure wi
 
   expect(await onConnectionChange(deps, change("CREATED"))).toEqual({ success: true });
 
-  expect(lines).toEqual([{ handler: "onConnectionChange", error: "EveryDocumentRejected", accepted: 0, rejected: 2, unreadableProjects: 0 }]);
+  expect(lines).toEqual([{ handler: "onConnectionChange", error: "EveryDocumentRejected", accepted: 0, rejected: 2, unreadableProjects: 0, unreadableFindings: 0 }]);
 });
 
 test("a run whose second batch is refused logs what the first batch counted", async () => {
@@ -533,7 +533,7 @@ test("a run whose second batch is refused logs what the first batch counted", as
 
   expect(await taskRunner(refusedAfterTheFirstBatch, run("scan-1", "execution-1"))).toEqual(COULD_NOT_COMPLETE);
 
-  expect(connector.lines.at(-1)).toEqual({ handler: "taskRunner", error: "GraphRefused", operation: "setObjects", status: 403, accepted: 99, rejected: 1, unreadableProjects: 0 });
+  expect(connector.lines.at(-1)).toEqual({ handler: "taskRunner", error: "GraphRefused", operation: "setObjects", status: 403, accepted: 99, rejected: 1, unreadableProjects: 0, unreadableFindings: 0 });
 });
 
 test("an error of the read of the findings reports failure too", async () => {
@@ -724,7 +724,7 @@ test.each<{ step: string; failing: (kv: PrefixKv, outage: Error) => PrefixKv; th
   ]);
   expect(connector.graph.requests.setObjects.length).toBe(syncsBefore + 1);
   expect(connector.lines.slice(linesBefore)).toEqual([
-    { handler: "taskRunner", accepted: 1, rejected: 0, unreadableProjects: 0 },
+    { handler: "taskRunner", accepted: 1, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 },
     { handler: "taskRunner", error: logged, step: "forgetOldScans" },
   ]);
   expect(JSON.stringify(connector.lines)).not.toMatch(/example.org|outage/);

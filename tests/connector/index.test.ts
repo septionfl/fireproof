@@ -120,7 +120,7 @@ test("Connect schedules the task and sends the findings of the site to Teamwork 
   // The connector stores the connection and its TaskInfo, and no key for a document.
   expect(runtime.storedKeys().filter((key) => key.startsWith("v1:twg:")).map((key) => key.split(":")[2])).toEqual(["connection", "task"]);
   // The one line of a sync, with numbers only.
-  expect(logged(info)).toEqual([{ handler: "onConnectionChange", accepted: 7, rejected: 0, unreadableProjects: 0 }]);
+  expect(logged(info)).toEqual([{ handler: "onConnectionChange", accepted: 7, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 }]);
 });
 
 // The id of a connection is not held to letters, digits,

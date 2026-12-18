@@ -144,6 +144,57 @@ test("a failure of the storage ends the read with a StorageError, and counts no 
   expect(failure).toMatchObject({ name: "StorageError", key: "v1:p:10000:generation" });
 });
 
+// The storage as it would be if a finding had been written under another id: every key and every
+// value has otherId in the place of id.
+function withAFindingUnderAnotherId(kv: PrefixKv, id: string, otherId: string): PrefixKv {
+  const under = (text: string, from: string, to: string): string => text.split(from).join(to);
+  return {
+    async get(key) {
+      const stored = await kv.get(under(key, otherId, id));
+      if (stored === undefined) {
+        return undefined;
+      }
+      const renamed: unknown = JSON.parse(under(JSON.stringify(stored), id, otherId));
+      return renamed;
+    },
+    set: (key, value, opts) => kv.set(key, value, opts),
+    delete: (key) => kv.delete(key),
+    keysWithPrefix: async (prefix) => (await kv.keysWithPrefix(prefix)).map((key) => under(key, id, otherId)),
+  };
+}
+
+// The id of a finding becomes part of the id of its
+// document, and the schema of a stored finding takes any text as the id. An import gives a
+// finding the id f_ and 32 hex digits, which is the form that the resolvers take
+// (src/resolvers/handlers.ts); a finding with another id is not sent, and is counted.
+test.each([
+  { what: "a text of a person", otherId: "f_leak-synthetic.person@example.org" },
+  { what: "31 hex digits", otherId: `f_${"0".repeat(31)}` },
+  { what: "33 hex digits", otherId: `f_${"0".repeat(33)}` },
+  { what: "hex digits in capitals", otherId: `f_${"A".repeat(32)}` },
+  { what: "another prefix", otherId: `a_${"0".repeat(32)}` },
+])("a finding whose stored id is $what is left out and counted, and the other findings are read", async ({ otherId }) => {
+  const kv = fakePrefixKv();
+  await projectWithTheSample(kv, "10000");
+  const caseT = (await read(kv)).findings.find((given) => given.finding.artifactName === "case-t");
+
+  const { findings, unreadableFindings, unreadableProjects } = await read(withAFindingUnderAnotherId(kv, caseT?.finding.id ?? "", otherId));
+
+  expect(findings.map((given) => given.finding.artifactName).sort()).toEqual(["integration-f", "order-b", "order-d", "order-e", "plan-a", "plan-c"]);
+  expect({ unreadableFindings, unreadableProjects }).toEqual({ unreadableFindings: 1, unreadableProjects: 0 });
+  expect(JSON.stringify(findings)).not.toContain(otherId);
+});
+
+test("every finding of the sample has an id of the form that is sent", async () => {
+  const kv = fakePrefixKv();
+  await projectWithTheSample(kv, "10000");
+
+  const { findings, unreadableFindings } = await read(kv);
+
+  expect(findings.map((given) => given.finding.id).filter((id) => !/^f_[0-9a-f]{32}$/.test(id))).toEqual([]);
+  expect(unreadableFindings).toBe(0);
+});
+
 test("an error that is not of the repository ends the read", async () => {
   const kv = fakePrefixKv();
   await projectWithTheSample(kv, "10000");
@@ -152,5 +203,5 @@ test("an error that is not of the repository ends the read", async () => {
 });
 
 test("a site without a project has no findings", async () => {
-  expect(await read(fakePrefixKv())).toEqual({ findings: [], unreadableProjects: 0 });
+  expect(await read(fakePrefixKv())).toEqual({ findings: [], unreadableProjects: 0, unreadableFindings: 0 });
 });

@@ -14,7 +14,9 @@ export type SyncDeps = {
   now: () => string;
 };
 
-export type SyncCounts = { accepted: number; rejected: number; unreadableProjects: number };
+// accepted and rejected: the documents, as Teamwork Graph answered. unreadableProjects and
+// unreadableFindings: what the reader left out (src/connector/read.ts).
+export type SyncCounts = { accepted: number; rejected: number; unreadableProjects: number; unreadableFindings: number };
 
 export type GraphOperation = keyof GraphPort;
 
@@ -88,7 +90,7 @@ function chunksOf<Item>(items: readonly Item[], size: number): Item[][] {
 // sends greater numbers, so its documents are the newer ones (review of f1fc994, M1).
 export async function syncFindings({ graph, kv, findings, now }: SyncDeps, connectionId: string): Promise<SyncCounts> {
   const startedAt = now();
-  const { findings: ofTheSite, unreadableProjects } = await findings();
+  const { findings: ofTheSite, unreadableProjects, unreadableFindings } = await findings();
   const documents = ofTheSite.map((ofAFinding) => findingToGraphObject(ofAFinding, startedAt));
 
   let accepted = 0;
@@ -116,7 +118,7 @@ export async function syncFindings({ graph, kv, findings, now }: SyncDeps, conne
       throw new EveryDocumentRejected();
     }
   } catch (error) {
-    throw new SyncFailed(error, { accepted, rejected, unreadableProjects });
+    throw new SyncFailed(error, { accepted, rejected, unreadableProjects, unreadableFindings });
   }
-  return { accepted, rejected, unreadableProjects };
+  return { accepted, rejected, unreadableProjects, unreadableFindings };
 }

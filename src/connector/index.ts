@@ -9,9 +9,10 @@ import { findingsOfEveryProject } from "./read";
 import { siteUrlOf, textOf } from "./site-url";
 
 // The one place of the connector that writes to the log. A sync that sent every finding is
-// information; a failure, a rejected document and a project that could not be read are errors.
+// information; a failure, a rejected document, and a project or a finding that could not be read
+// are errors.
 function log(line: ConnectorLogLine): void {
-  if ("error" in line || line.rejected > 0 || line.unreadableProjects > 0) {
+  if ("error" in line || line.rejected > 0 || line.unreadableProjects > 0 || line.unreadableFindings > 0) {
     console.error(JSON.stringify(line));
     return;
   }
