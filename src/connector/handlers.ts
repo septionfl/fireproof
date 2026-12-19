@@ -59,7 +59,8 @@ export type ConnectorAnswer = { success: boolean; message?: string };
 // The page has this text for a failure without a text of its own; the connector has no other.
 const FAILED: ConnectorAnswer = { success: false, message: COULD_NOT_COMPLETE };
 
-// The task runner was given a task that the connector did not schedule for this connection.
+// The task runner was given a task that the connector did not schedule for this connection, or
+// UPDATED found no TaskInfo of the connection for its task.
 export class TaskNotKnown extends Error {
   constructor() {
     super("no TaskInfo of this connection is stored for the task");
@@ -233,11 +234,16 @@ async function connect(deps: ConnectorDeps, connectionId: string): Promise<void>
 
 // UPDATED. It writes nothing, so an UPDATED that goes on
 // after a DELETED cannot bring anything of the connection back. A connection that is not stored,
-// or has a tombstone, is not scheduled.
+// or has a tombstone, is not scheduled. Neither is a
+// task whose TaskInfo is not stored for the connection, as after a CREATED whose write of the
+// TaskInfo failed; every run of it would fail.
 async function scheduleAgain(deps: ConnectorDeps, connectionId: string): Promise<void> {
   const connection = await liveConnection(deps.kv, connectionId);
   if (connection === undefined) {
     throw new ConnectionGone();
+  }
+  if (!(await isTaskOfTheConnection(deps.kv, { taskId: connection.taskId, connectionId }))) {
+    throw new TaskNotKnown();
   }
   await scheduleTheTask(deps, connection);
 }
@@ -345,7 +351,7 @@ function failureReasonOf(error: unknown): FailureReason {
   return "RETRYABLE_ERROR";
 }
 
-async function isTaskOfTheConnection(kv: ConnectorKv, { taskId, connectionId }: TaskRun): Promise<boolean> {
+async function isTaskOfTheConnection(kv: ConnectorKv, { taskId, connectionId }: Pick<TaskRun, "taskId" | "connectionId">): Promise<boolean> {
   const key = taskKey(taskId);
   const stored = await kv.get(key);
   return stored !== undefined && storedAs(TaskInfoSchema, key, stored).connection === digestOf(connectionId);

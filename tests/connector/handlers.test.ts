@@ -178,6 +178,42 @@ test("UPDATED of a connection that is not stored fails, stores nothing and sched
   expect(lines).toEqual([{ handler: "onConnectionChange", error: "ConnectionGone" }]);
 });
 
+// Review of 7a9eef4, Minor 2: a CREATED whose write of the TaskInfo failed has stored the
+// connection and scheduled nothing. In 7a9eef4 an UPDATED after it scheduled the task, and every
+// run of it then failed with ENTITY_NOT_FOUND. UPDATED schedules only
+// a task whose TaskInfo is stored and names the connection, and still writes nothing.
+test("UPDATED after a CREATED whose TaskInfo was not written fails, schedules nothing and writes nothing", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  const outage = new Error("synthetic outage of the storage");
+  const taskInfoFails: ConnectorDeps = {
+    ...connector.deps,
+    kv: { ...connector.kv, set: (key, value, opts) => (key === `v1:twg:task:${TASK_1}` ? Promise.reject(outage) : connector.kv.set(key, value, opts)) },
+  };
+  expect(await onConnectionChange(taskInfoFails, change("CREATED"))).toEqual(COULD_NOT_COMPLETE);
+  const stored = connector.kv.entries();
+  expect([...stored.keys()]).toEqual([connectionKeyOf("connection-1")]);
+
+  expect(await onConnectionChange(connector.deps, change("UPDATED"))).toEqual(COULD_NOT_COMPLETE);
+
+  expect(connector.graph.requests.scheduleOrUpdateTask).toEqual([]);
+  expect(connector.kv.entries()).toEqual(stored);
+  expect(connector.lines).toEqual([
+    { handler: "onConnectionChange", error: "Error" },
+    { handler: "onConnectionChange", error: "TaskNotKnown" },
+  ]);
+});
+
+test("UPDATED of a connection whose TaskInfo names another connection fails and schedules nothing", async () => {
+  const { deps, graph, kv, lines } = connectorOf(findingsForGraph(1));
+  await onConnectionChange(deps, change("CREATED"));
+  await kv.set(`v1:twg:task:${TASK_1}`, { taskId: TASK_1, connection: sha256("connection-2"), taskType: "entity_ingestion_full" });
+
+  expect(await onConnectionChange(deps, change("UPDATED"))).toEqual(COULD_NOT_COMPLETE);
+
+  expect(graph.requests.scheduleOrUpdateTask).toHaveLength(1);
+  expect(lines).toEqual([{ handler: "onConnectionChange", error: "TaskNotKnown" }]);
+});
+
 // A DELETED that wrote its tombstone and did not get further leaves the record of the connection.
 test("UPDATED of a connection that has a tombstone schedules nothing", async () => {
   const { deps, graph, kv, lines } = connectorOf(findingsForGraph(1));
