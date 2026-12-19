@@ -34,21 +34,18 @@ export function leaseKey(connectionId: string, window: number): string {
   return `${CONNECTOR}lease:${digestOf(connectionId)}:${String(window)}`;
 }
 
-// The numbers of the documents of a connection (src/connector/sequence.ts), in 16
-// shards, so that no value comes near what Forge storage takes as one value (240 KiB). The shard
-// of a document is the first hex digit of the SHA-256 of its id.
-const SHARDS = Array.from({ length: 16 }, (_, index) => index.toString(16));
-
-function sequenceShardKey(connectionId: string, shard: string): string {
-  return `${CONNECTOR}sequence:${digestOf(connectionId)}:${shard}`;
+// The number of the last run of a connection (src/connector/sequence.ts).
+export function runSequenceKey(connectionId: string): string {
+  return `${CONNECTOR}runsequence:${digestOf(connectionId)}`;
 }
 
-export function sequenceKey(connectionId: string, documentId: string): string {
-  return sequenceShardKey(connectionId, digestOf(documentId).slice(0, 1));
-}
+// Development 5.0.0 (7a9eef4) stored the numbers of the documents of a connection
+// in these 16 shards, and was deployed. No code reads them any more. DELETED deletes them, so that
+// a disconnect leaves nothing of that version on a site that ran it.
+const SHARDS_OF_VERSION_5 = Array.from({ length: 16 }, (_, index) => index.toString(16));
 
-export function sequenceKeys(connectionId: string): string[] {
-  return SHARDS.map((shard) => sequenceShardKey(connectionId, shard));
+export function sequenceShardKeysOfVersion5(connectionId: string): string[] {
+  return SHARDS_OF_VERSION_5.map((shard) => `${CONNECTOR}sequence:${digestOf(connectionId)}:${shard}`);
 }
 
 // The marker of a scan that is done (src/connector/handlers.ts).

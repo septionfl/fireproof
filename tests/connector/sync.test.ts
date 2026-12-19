@@ -5,10 +5,9 @@ import type { KvLike } from "../../src/adapters/kv-types";
 import { ConnectionGone } from "../../src/connector/connection";
 import { EveryDocumentRejected, GraphRefused, SyncFailed, syncFindings, type SyncCounts, type SyncDeps } from "../../src/connector/sync";
 import { checkRun } from "../helpers/app-records";
-import { connectionKeyOf, sequenceKeyOf, tombstoneKeyOf } from "../helpers/connector-keys";
+import { connectionKeyOf, runSequenceKeyOf, tombstoneKeyOf } from "../helpers/connector-keys";
 import { fakeGraph, type FakeGraph } from "../helpers/fake-graph";
 import { fakeKv } from "../helpers/fake-kv";
-import { observedKv } from "../helpers/observed-kv";
 import { documentId, findingsForGraph } from "../helpers/graph-findings";
 
 type Site = { deps: SyncDeps; graph: FakeGraph; kv: KvLike; holds(findings: FindingForGraph[]): void; at(time: string): void };
@@ -224,8 +223,8 @@ test("a sync whose connection is deleted while it runs sends no further batch", 
 });
 
 // The generation is read again with a get before every batch and before
-// every write of state.
-test("the tombstone and the record of the connection are read before every batch and before every write of a shard", async () => {
+// every write of state. The one write of a sync is the number of the run.
+test("the tombstone and the record of the connection are read before every batch and before the number of the run is written", async () => {
   const { deps, graph, kv } = siteWith(findingsForGraph(250));
   const steps: string[] = [];
   const noted: SyncDeps = {
@@ -252,17 +251,18 @@ test("the tombstone and the record of the connection are read before every batch
 
   const guarded = steps.flatMap((step, index) => (step === "setObjects" || step === "set" ? [[steps[index - 2], steps[index - 1], step]] : []));
   expect(guarded.filter(([, , step]) => step === "setObjects")).toHaveLength(3);
-  expect(guarded.filter(([, , step]) => step === "set").length).toBeGreaterThan(0);
+  expect(guarded.filter(([, , step]) => step === "set")).toHaveLength(1);
   expect(new Set(guarded.map(([first, second]) => `${first}, ${second}`))).toEqual(
     new Set([`get ${tombstoneKeyOf("connection-1")}, get ${connectionKeyOf("connection-1")}`]),
   );
 });
 
-test("setObjects is not called without a finding", async () => {
-  const { deps, graph } = siteWith([]);
+test("setObjects is not called without a finding, and no number is stored", async () => {
+  const { deps, graph, kv } = siteWith([]);
 
   expect(await syncFindings(deps, CONNECTION_1)).toEqual({ accepted: 0, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 });
   expect(graph.requests.setObjects).toEqual([]);
+  expect(await kv.get(runSequenceKeyOf("connection-1"))).toBeUndefined();
 });
 
 // Addition on concurrency: a sync at Connect and one of the task runner can run at the same time.
@@ -341,9 +341,9 @@ test("a finding that changed is sent again under the same id, with its new conte
   });
 });
 
-// The number of a document is kept with the digest
-// of the document, and a document is sent at every sync.
-test("a document that did not change is sent again at the next sync with the number that it had", async () => {
+// Every document of a sync is sent with
+// the one number of the sync, also a document that did not change.
+test("every document is sent at every sync, with the number of that sync", async () => {
   const site = siteWith(findingsForGraph(2));
   await syncFindings(site.deps, CONNECTION_1);
 
@@ -352,10 +352,12 @@ test("a document that did not change is sent again at the next sync with the num
 
   expect(site.graph.requests.setObjects.map((request) => request.objects.map((object) => object.updateSequenceNumber))).toEqual([
     [1797552000000, 1797552000000],
-    [1797552000000, 1797552000000],
+    [1797552300000, 1797552300000],
   ]);
 });
 
+// Review of e461949, M1: two syncs can read the same clock, and the clock of one function can be
+// behind that of another.
 test.each([
   { clock: "did not move", at: MIDNIGHT },
   { clock: "is behind", at: "2026-12-17T23:55:00.000Z" },
@@ -371,83 +373,12 @@ test.each([
     displayName: "ContextGuard: Who requested the medication — Insufficient context",
     updateSequenceNumber: 1797552000001,
   });
-  expect(site.graph.documentOf("connection-1", documentId(1))).toMatchObject({ updateSequenceNumber: 1797552000000 });
+  expect(site.graph.documentOf("connection-1", documentId(1))).toMatchObject({ updateSequenceNumber: 1797552000001 });
 });
 
-test("a sync in which no document changed writes nothing", async () => {
-  const site = siteWith(findingsForGraph(120));
-  await syncFindings(site.deps, CONNECTION_1);
-  const observed = observedKv(site.kv);
-
-  site.at(FIVE_PAST);
-  await syncFindings({ ...site.deps, kv: observed.kv }, CONNECTION_1);
-
-  expect(observed.sets).toEqual([]);
-});
-
-// The record is updated for accepted documents only. The second sync runs
-// with a clock that is behind, so the number of a document says whether the first was remembered.
-test("the number of a rejected document is not remembered, and that of an accepted one is", async () => {
-  const site = siteWith(findingsForGraph(2));
-  site.graph.rejectDocuments([documentId(0)]);
-  site.at(FIVE_PAST);
-  await syncFindings(site.deps, CONNECTION_1);
-
-  site.at(MIDNIGHT);
-  await syncFindings(site.deps, CONNECTION_1);
-
-  expect(site.graph.requests.setObjects.map((request) => request.objects.map((object) => object.updateSequenceNumber))).toEqual([
-    [1797552300000, 1797552300000],
-    [1797552000000, 1797552300000],
-  ]);
-});
-
-// @forge/teamwork-graph 5.5.0 types the id of a rejected object as a record of texts, and
-// Teamwork Graph documents no key of it. A rejection that names no document of its batch does
-// not say which document was accepted.
-test("nothing of a batch is remembered when a rejection names none of its documents", async () => {
-  const site = siteWith(findingsForGraph(2));
-  const rejectingWithoutAName: SyncDeps = {
-    ...site.deps,
-    graph: {
-      async setObjects(request) {
-        await site.graph.port.setObjects(request);
-        return { success: true, results: { rejected: [{ key: { entityType: "atlassian:document", entityId: { synthetic: "no id of the batch" } }, errors: [{ key: "url", message: "synthetic rejection" }] }] } };
-      },
-    },
-  };
-  site.at(FIVE_PAST);
-  expect(await syncFindings(rejectingWithoutAName, CONNECTION_1)).toMatchObject({ accepted: 1, rejected: 1 });
-
-  site.at(MIDNIGHT);
-  await syncFindings(site.deps, CONNECTION_1);
-
-  expect(site.graph.requests.setObjects.at(-1)?.objects.map((object) => object.updateSequenceNumber)).toEqual([1797552000000, 1797552000000]);
-});
-
-test("a rejection is found by any key of its id", async () => {
-  const site = siteWith(findingsForGraph(2));
-  const rejectingByAnotherKey: SyncDeps = {
-    ...site.deps,
-    graph: {
-      async setObjects(request) {
-        await site.graph.port.setObjects(request);
-        return { success: true, results: { rejected: [{ key: { entityType: "atlassian:document", entityId: { externalId: documentId(0) } }, errors: [{ key: "url", message: "synthetic rejection" }] }] } };
-      },
-    },
-  };
-  site.at(FIVE_PAST);
-  await syncFindings(rejectingByAnotherKey, CONNECTION_1);
-
-  site.at(MIDNIGHT);
-  await syncFindings(site.deps, CONNECTION_1);
-
-  expect(site.graph.requests.setObjects.at(-1)?.objects.map((object) => object.updateSequenceNumber)).toEqual([1797552000000, 1797552300000]);
-});
-
-// The numbers are stored after every batch, so a sync that a later batch ends has remembered what
-// the batches before it sent.
-test("a sync that a later batch ends has remembered the documents of the batches before it", async () => {
+// The number of a sync is stored before its first batch, so the sync after one that
+// a later batch ended counts up from it, also with a clock that is behind.
+test("after a sync that a later batch ends, the next sync sends every document with a greater number", async () => {
   const site = siteWith(findingsForGraph(150));
   site.at(FIVE_PAST);
   await failureOf(
@@ -471,11 +402,11 @@ test("a sync that a later batch ends has remembered the documents of the batches
   await syncFindings(site.deps, CONNECTION_1);
 
   const numbers = site.graph.requests.setObjects.slice(-2).map((request) => [...new Set(request.objects.map((object) => object.updateSequenceNumber))]);
-  expect(numbers).toEqual([[1797552300000], [1797552000000]]);
+  expect(numbers).toEqual([[1797552300001], [1797552300001]]);
 });
 
-// No state is written for a connection that is gone.
-test("a sync whose connection is deleted while a batch is sent writes no number", async () => {
+// DELETED writes the tombstone first.
+test("a sync whose connection gets a tombstone while a batch is sent sends no further batch", async () => {
   const site = siteWith(findingsForGraph(250));
 
   const { cause, counts } = await failureOf(
@@ -496,5 +427,63 @@ test("a sync whose connection is deleted while a batch is sent writes no number"
 
   expect(cause).toBeInstanceOf(ConnectionGone);
   expect(counts).toEqual({ accepted: 100, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 });
-  expect(await site.kv.get(sequenceKeyOf("connection-1", documentId(0)))).toBeUndefined();
+  expect(site.graph.requests.setObjects.map((request) => request.objects.length)).toEqual([100]);
+});
+
+// A run stores its number in one record
+// of its connection, read with a get, before its first batch.
+test("a run stores its number in the record of its connection before it sends its first batch", async () => {
+  const site = siteWith(findingsForGraph(150));
+  const steps: string[] = [];
+  const noted: SyncDeps = {
+    ...site.deps,
+    kv: {
+      get: (key) => site.kv.get(key),
+      async set(key, value, opts) {
+        steps.push(`set ${key} ${JSON.stringify(value)}`);
+        await site.kv.set(key, value, opts);
+      },
+    },
+    graph: {
+      setObjects(request) {
+        steps.push("setObjects");
+        return site.graph.port.setObjects(request);
+      },
+    },
+  };
+
+  await syncFindings(noted, CONNECTION_1);
+
+  expect(steps).toEqual([`set ${runSequenceKeyOf("connection-1")} {"lastRunSequence":1797552000000}`, "setObjects", "setObjects"]);
+});
+
+// A run that could not store its number sends nothing, so no number that Teamwork
+// Graph may hold is unknown to the next run.
+test("a run whose number cannot be stored fails before it sends anything", async () => {
+  const site = siteWith(findingsForGraph(3));
+  const outage = new Error("synthetic outage of the storage");
+  const writesFail: SyncDeps = { ...site.deps, kv: { get: (key) => site.kv.get(key), set: () => Promise.reject(outage) } };
+
+  const { cause, counts } = await failureOf(syncFindings(writesFail, CONNECTION_1));
+
+  expect(cause).toBe(outage);
+  expect(counts).toEqual({ accepted: 0, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 });
+
+  expect(site.graph.requests.setObjects).toEqual([]);
+});
+
+// The stored times of the findings come from other functions, whose clocks can be
+// ahead. A last change that is ahead of the clock raises the number, and the next runs still
+// count up from it.
+test("when the last change of a finding is ahead of the clock, every run still sends a greater number than the run before", async () => {
+  const site = siteWith(findingsForGraph(1));
+  const lastChange = Date.parse("2026-12-10T01:00:00.000Z");
+  site.at("2026-12-01T00:00:00.000Z");
+  await syncFindings(site.deps, CONNECTION_1);
+
+  site.at("2026-12-01T00:05:00.000Z");
+  await syncFindings(site.deps, CONNECTION_1);
+  await syncFindings(site.deps, CONNECTION_1);
+
+  expect(site.graph.requests.setObjects.map((request) => request.objects.map((object) => object.updateSequenceNumber))).toEqual([[lastChange], [lastChange + 1], [lastChange + 2]]);
 });

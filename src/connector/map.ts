@@ -75,12 +75,12 @@ function earliestOf(first: string, others: readonly string[]): string {
   return others.reduce((earliest, time) => (time < earliest ? time : earliest), first);
 }
 
-// A document without its sequence number, which the sync gives it from what it
-// remembers of the document (src/connector/sequence.ts).
+// A document without its sequence number. The sync gives every document of a run
+// the one number of the run (src/connector/sequence.ts).
 export type GraphDocumentContent = Omit<GraphDocument, "updateSequenceNumber">;
 
 // One finding as one document of Teamwork Graph. The result depends on what is given and on
-// nothing else, so two syncs of the same data have the same content, and the same digest of it.
+// nothing else, so two syncs of the same data send the same content.
 export function findingToGraphContent({ projectId, siteUrl, assessmentCreatedAt, finding, verdict, checkRuns }: FindingForGraph): GraphDocumentContent {
   const { remediation } = finding;
   const workItemKey = remediation?.state === "CREATED" && WORK_ITEM_KEY.test(remediation.issueKey) ? remediation.issueKey : undefined;

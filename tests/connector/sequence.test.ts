@@ -3,8 +3,8 @@ import { expect, test } from "vitest";
 
 import { ConnectionGone } from "../../src/connector/connection";
 import type { GraphDocumentContent } from "../../src/connector/map";
-import { numbered, rememberAccepted, rememberedOf, rememberedSequences, type NumberedDocument } from "../../src/connector/sequence";
-import { connectionKeyOf, sequenceKeyOf, sha256, tombstoneKeyOf } from "../helpers/connector-keys";
+import { reserveSequenceOfTheRun, sequenceOfTheRun } from "../../src/connector/sequence";
+import { connectionKeyOf, runSequenceKeyOf, tombstoneKeyOf } from "../helpers/connector-keys";
 import { fakeKv } from "../helpers/fake-kv";
 import { observedKv } from "../helpers/observed-kv";
 
@@ -17,92 +17,51 @@ const IMPORTED = "2026-12-10T01:00:00.000Z";
 const GENERATION = "00000000-0000-4000-9000-000000000001";
 const CONNECTION = { connectionId: "connection-1", generation: GENERATION };
 
-// A document as the mapper gives it, without its number. verdict is what changes in the examples.
-function content(verdict: string, lastUpdatedAt = IMPORTED, id = "10000-f_000"): GraphDocumentContent {
+// A document as the mapper gives it, without its number.
+function content(lastUpdatedAt = IMPORTED, id = "10000-f_000"): GraphDocumentContent {
   return {
     schemaVersion: "1.0",
     id,
-    displayName: `ContextGuard: Who requested the medication — ${verdict}`,
+    displayName: "ContextGuard: Who requested the medication — Confirmed conflict",
     url: "https://example.atlassian.net",
     createdAt: IMPORTED,
     lastUpdatedAt,
     permissions: [{ accessControls: [{ principals: [{ type: "EVERYONE" }] }] }],
-    "atlassian:document": { type: { category: "DOCUMENT", mimeType: "text/plain" }, content: { mimeType: "text/plain", text: `Verdict: ${verdict}` } },
+    "atlassian:document": { type: { category: "DOCUMENT", mimeType: "text/plain" }, content: { mimeType: "text/plain", text: "Verdict: Confirmed conflict" } },
   };
 }
 
-function numberOf(sent: NumberedDocument): number {
-  return sent.document.updateSequenceNumber;
-}
-
-function asRemembered(sent: NumberedDocument): { digest: string; sequence: number } {
-  return { digest: sent.digest, sequence: numberOf(sent) };
-}
-
-// The number of a document that changed is the greatest of the number before
-// it plus one, the clock and the time of its last change. A document that was never sent has no
-// number before it.
-test("a document that was never sent gets the start of the sync as its number", () => {
-  expect(numberOf(numbered(content("Confirmed conflict"), undefined, MIDNIGHT))).toBe(1797552000000);
-});
-
-test("a document that was never sent and whose last change is ahead of the clock gets the time of that change", () => {
-  expect(numberOf(numbered(content("Confirmed conflict", "2026-12-18T00:00:05.000Z"), undefined, MIDNIGHT))).toBe(1797552005000);
-});
-
-test("a numbered document is its content and its number, and nothing else", () => {
-  const given = content("Confirmed conflict");
-
-  expect(numbered(given, undefined, MIDNIGHT).document).toEqual({ ...given, updateSequenceNumber: 1797552000000 });
-});
-
-// The digest is of the document as the allowlist of the mapper leaves it.
-test("the digest of a document is the SHA-256 of its content as JSON", () => {
-  const given = content("Confirmed conflict");
-
-  expect(numbered(given, undefined, MIDNIGHT).digest).toBe(sha256(JSON.stringify(given)));
-  expect(numbered(structuredClone(given), undefined, FIVE_PAST).digest).toBe(numbered(given, undefined, MIDNIGHT).digest);
-  expect(numbered(content("Insufficient context"), undefined, MIDNIGHT).digest).not.toBe(numbered(given, undefined, MIDNIGHT).digest);
-});
-
+// The number of a run is the greatest of
+// the start of the run, the last change of every document of the run, and the number of the run
+// before plus one.
 test.each([
-  { clock: "later", at: FIVE_PAST },
-  { clock: "the same", at: MIDNIGHT },
-  { clock: "earlier", at: FIVE_TO },
-])("a document that did not change keeps its number when the clock of the next sync is $clock", ({ at }) => {
-  const first = numbered(content("Confirmed conflict"), undefined, MIDNIGHT);
-
-  expect(numberOf(numbered(content("Confirmed conflict"), asRemembered(first), at))).toBe(1797552000000);
-});
-
-// Review of e461949, M1: two syncs can read the same clock, and the clock of one function can be
-// behind that of another.
-test.each([
-  { what: "the clock of the next sync is later", at: FIVE_PAST, lastUpdatedAt: IMPORTED, number: 1797552300000 },
-  { what: "the clock did not move", at: MIDNIGHT, lastUpdatedAt: IMPORTED, number: 1797552000001 },
-  { what: "the clock is behind", at: FIVE_TO, lastUpdatedAt: IMPORTED, number: 1797552000001 },
-  { what: "its last change is ahead of the clock and of its number", at: FIVE_PAST, lastUpdatedAt: "2026-12-18T00:06:00.000Z", number: 1797552360000 },
-])("a document that changed gets a greater number when $what", ({ at, lastUpdatedAt, number }) => {
-  const first = numbered(content("Revalidation required"), undefined, MIDNIGHT);
-
-  expect(numberOf(numbered(content("Confirmed conflict", lastUpdatedAt), asRemembered(first), at))).toBe(number);
+  { what: "the start of the run, when no run stored a number and every change is before it", at: MIDNIGHT, changes: [IMPORTED], last: undefined, number: 1797552000000 },
+  { what: "the latest last change of a document, when it is ahead of the clock", at: MIDNIGHT, changes: [IMPORTED, "2026-12-18T00:00:05.000Z", "2026-12-18T00:00:02.000Z"], last: undefined, number: 1797552005000 },
+  { what: "the start of the run, when it is later than the number of the run before", at: FIVE_PAST, changes: [IMPORTED], last: 1797552000000, number: 1797552300000 },
+  { what: "the number of the run before plus one, when the clock did not move", at: MIDNIGHT, changes: [IMPORTED], last: 1797552000000, number: 1797552000001 },
+  { what: "the number of the run before plus one, when the clock is behind", at: FIVE_TO, changes: [IMPORTED], last: 1797552000000, number: 1797552000001 },
+])("the number of a run is $what", ({ at, changes, last, number }) => {
+  expect(sequenceOfTheRun(at, changes.map((change, index) => content(change, `10000-f_${String(index)}`)), last)).toBe(number);
 });
 
 const instant = fc.integer({ min: Date.UTC(2020, 0, 1), max: Date.UTC(2035, 0, 1) }).map((milliseconds) => new Date(milliseconds).toISOString());
-const verdictText = fc.constantFrom("Evidence retained", "Selected check passed", "Revalidation required", "Confirmed conflict", "Insufficient context", "Out of scope");
 
-// Review of e461949, M1: the property of the earlier version held only while no stored time was
-// ahead of the clock of the first sync. This one has no such condition: the clocks and the stored
-// times are any instants, in any order.
-test("whatever the clocks and the stored times are, a document that changed gets a greater number and one that did not keeps its own", () => {
+// Whatever the clocks of the runs and the stored times of the findings are, and in
+// whatever order they come, every run has a greater number than the run before, and no document
+// gets a number below its last change.
+test("whatever the clocks and the stored times are, every run has a greater number than the run before, and not below any last change", () => {
   fc.assert(
-    fc.property(verdictText, verdictText, instant, instant, instant, instant, (verdictBefore, verdictAfter, changedBefore, changedAfter, firstClock, secondClock) => {
-      const first = numbered(content(verdictBefore, changedBefore), undefined, firstClock);
-      const second = numbered(content(verdictAfter, changedAfter), asRemembered(first), secondClock);
-      if (verdictBefore === verdictAfter && changedBefore === changedAfter) {
-        expect(numberOf(second)).toBe(numberOf(first));
-      } else {
-        expect(numberOf(second)).toBeGreaterThan(numberOf(first));
+    fc.property(fc.array(fc.tuple(instant, fc.array(instant, { minLength: 1, maxLength: 4 })), { minLength: 2, maxLength: 6 }), (runs) => {
+      let last: number | undefined;
+      for (const [startedAt, changes] of runs) {
+        const number = sequenceOfTheRun(
+          startedAt,
+          changes.map((change) => content(change)),
+          last,
+        );
+        expect(number).toBeGreaterThan(last ?? Number.NEGATIVE_INFINITY);
+        expect(number).toBeGreaterThanOrEqual(Math.max(Date.parse(startedAt), ...changes.map((change) => Date.parse(change))));
+        last = number;
       }
     }),
     { numRuns: 300 },
@@ -114,78 +73,26 @@ function connectedStorage(): Map<string, unknown> {
   return new Map<string, unknown>([[connectionKeyOf("connection-1"), { connectionId: "connection-1", taskId: "00000000-0000-4000-8000-000000000001", generation: GENERATION }]]);
 }
 
-// One record for each connection, in shards so that it stays below the
-// limit of a value of Forge storage. The shard of a document is the first hex digit of the
-// SHA-256 of its id.
-test("the numbers of accepted documents are stored in the shard of each document, by the id of the document", async () => {
+test("the number of a run is stored in one record of its connection, and the next run counts up from it", async () => {
   const stored = connectedStorage();
   const kv = fakeKv(stored);
-  const one = numbered(content("Confirmed conflict", IMPORTED, "10000-f_000"), undefined, MIDNIGHT);
-  const other = numbered(content("Confirmed conflict", IMPORTED, "10000-f_001"), undefined, MIDNIGHT);
-  expect(sequenceKeyOf("connection-1", "10000-f_000")).toBe(`v1:twg:sequence:${sha256("connection-1")}:${sha256("10000-f_000").slice(0, 1)}`);
-  expect(sequenceKeyOf("connection-1", "10000-f_000")).not.toBe(sequenceKeyOf("connection-1", "10000-f_001"));
 
-  await rememberAccepted(kv, CONNECTION, await rememberedSequences(kv, "connection-1", ["10000-f_000", "10000-f_001"]), [one, other]);
+  expect(await reserveSequenceOfTheRun(kv, CONNECTION, [content()], MIDNIGHT)).toBe(1797552000000);
+  expect(stored.get(runSequenceKeyOf("connection-1"))).toEqual({ lastRunSequence: 1797552000000 });
+  expect(await reserveSequenceOfTheRun(kv, CONNECTION, [content()], FIVE_TO)).toBe(1797552000001);
 
-  expect(stored.get(sequenceKeyOf("connection-1", "10000-f_000"))).toEqual({ "10000-f_000": { digest: one.digest, sequence: 1797552000000 } });
-  expect(stored.get(sequenceKeyOf("connection-1", "10000-f_001"))).toEqual({ "10000-f_001": { digest: other.digest, sequence: 1797552000000 } });
+  expect(stored.get(runSequenceKeyOf("connection-1"))).toEqual({ lastRunSequence: 1797552000001 });
 });
 
-test("what one sync remembered is what the next sync reads", async () => {
-  const kv = fakeKv(connectedStorage());
-  const sent = numbered(content("Confirmed conflict"), undefined, MIDNIGHT);
-  await rememberAccepted(kv, CONNECTION, await rememberedSequences(kv, "connection-1", ["10000-f_000"]), [sent]);
-
-  const memory = await rememberedSequences(kv, "connection-1", ["10000-f_000", "10000-f_001"]);
-
-  expect(rememberedOf(memory, "connection-1", "10000-f_000")).toEqual({ digest: sent.digest, sequence: 1797552000000 });
-  expect(rememberedOf(memory, "connection-1", "10000-f_001")).toBeUndefined();
-});
-
-test("a document that is remembered beside others of its shard leaves the others", async () => {
-  const stored = connectedStorage();
-  const kv = fakeKv(stored);
-  const key = sequenceKeyOf("connection-1", "10000-f_000");
-  await kv.set(key, { "synthetic-other-document": { digest: "synthetic-digest", sequence: 7 } });
-  const sent = numbered(content("Confirmed conflict"), undefined, MIDNIGHT);
-
-  await rememberAccepted(kv, CONNECTION, await rememberedSequences(kv, "connection-1", ["10000-f_000"]), [sent]);
-
-  expect(stored.get(key)).toEqual({ "synthetic-other-document": { digest: "synthetic-digest", sequence: 7 }, "10000-f_000": { digest: sent.digest, sequence: 1797552000000 } });
-});
-
-// The record is read with a get, which Forge storage answers with what is stored at that moment.
-test("only the shards of the documents of the sync are read, each with one get", async () => {
+// The record is read with a get, and the connection is read again before the
+// write (review of e461949, M5).
+test("the record is read with a get, and the tombstone and the record of the connection are read before it is written", async () => {
   const observed = observedKv(fakeKv(connectedStorage()));
 
-  await rememberedSequences(observed.kv, "connection-1", ["10000-f_000", "10000-f_001", "10000-f_000"]);
+  await reserveSequenceOfTheRun(observed.kv, CONNECTION, [content()], MIDNIGHT);
 
-  expect([...observed.gets].sort()).toEqual([sequenceKeyOf("connection-1", "10000-f_000"), sequenceKeyOf("connection-1", "10000-f_001")].sort());
-});
-
-test("a shard in which nothing changed is not written", async () => {
-  const kv = fakeKv(connectedStorage());
-  const sent = numbered(content("Confirmed conflict"), undefined, MIDNIGHT);
-  await rememberAccepted(kv, CONNECTION, await rememberedSequences(kv, "connection-1", ["10000-f_000"]), [sent]);
-  const observed = observedKv(kv);
-  const memory = await rememberedSequences(observed.kv, "connection-1", ["10000-f_000"]);
-
-  await rememberAccepted(observed.kv, CONNECTION, memory, [numbered(content("Confirmed conflict"), rememberedOf(memory, "connection-1", "10000-f_000"), FIVE_PAST)]);
-
-  expect(observed.sets).toEqual([]);
-});
-
-// The generation is read again before every write of state.
-test("the tombstone and the record of the connection are read before every write of a shard", async () => {
-  const observed = observedKv(fakeKv(connectedStorage()));
-  const memory = await rememberedSequences(observed.kv, "connection-1", ["10000-f_000", "10000-f_001"]);
-  const sent = ["10000-f_000", "10000-f_001"].map((id) => numbered(content("Confirmed conflict", IMPORTED, id), undefined, MIDNIGHT));
-  observed.gets.length = 0;
-
-  await rememberAccepted(observed.kv, CONNECTION, memory, sent);
-
-  expect(observed.sets).toHaveLength(2);
-  expect(observed.gets).toEqual([tombstoneKeyOf("connection-1"), connectionKeyOf("connection-1"), tombstoneKeyOf("connection-1"), connectionKeyOf("connection-1")]);
+  expect(observed.gets).toEqual([runSequenceKeyOf("connection-1"), tombstoneKeyOf("connection-1"), connectionKeyOf("connection-1")]);
+  expect(observed.sets).toEqual([runSequenceKeyOf("connection-1")]);
 });
 
 test.each([
@@ -195,30 +102,34 @@ test.each([
     what: "is stored with another generation",
     change: (kv: ReturnType<typeof fakeKv>) => kv.set(connectionKeyOf("connection-1"), { connectionId: "connection-1", taskId: "00000000-0000-4000-8000-000000000001", generation: "00000000-0000-4000-9000-000000000002" }),
   },
-])("no shard is written for a connection that $what", async ({ change }) => {
+])("no number is stored for a connection that $what", async ({ change }) => {
   const stored = connectedStorage();
   const kv = fakeKv(stored);
-  const memory = await rememberedSequences(kv, "connection-1", ["10000-f_000"]);
   await change(kv);
 
-  await expect(rememberAccepted(kv, CONNECTION, memory, [numbered(content("Confirmed conflict"), undefined, MIDNIGHT)])).rejects.toBeInstanceOf(ConnectionGone);
+  await expect(reserveSequenceOfTheRun(kv, CONNECTION, [content()], MIDNIGHT)).rejects.toBeInstanceOf(ConnectionGone);
 
-  expect([...stored.keys()].filter((key) => key.startsWith("v1:twg:sequence:"))).toEqual([]);
+  expect(stored.has(runSequenceKeyOf("connection-1"))).toBe(false);
 });
 
-test("a stored shard that is not what the connector writes fails the read with its key", async () => {
-  const kv = fakeKv(connectedStorage());
-  const key = sequenceKeyOf("connection-1", "10000-f_000");
-  await kv.set(key, { "10000-f_000": { digest: "synthetic-digest", sequence: "not a number" } });
+test.each([
+  { what: "a number that is not whole", value: { lastRunSequence: 1797552000000.5 } },
+  { what: "a text", value: { lastRunSequence: "1797552000000" } },
+  { what: "a field more", value: { lastRunSequence: 1797552000000, generation: GENERATION } },
+])("a stored record with $what is not what the connector writes, and fails the run with its key before anything is stored", async ({ value }) => {
+  const stored = connectedStorage();
+  const kv = fakeKv(stored);
+  await kv.set(runSequenceKeyOf("connection-1"), value);
 
-  await expect(rememberedSequences(kv, "connection-1", ["10000-f_000"])).rejects.toMatchObject({ name: "ConnectorStateUnreadable", key });
+  await expect(reserveSequenceOfTheRun(kv, CONNECTION, [content()], MIDNIGHT)).rejects.toMatchObject({ name: "ConnectorStateUnreadable", key: runSequenceKeyOf("connection-1") });
+
+  expect(stored.get(runSequenceKeyOf("connection-1"))).toEqual(value);
 });
 
-test("the numbers of one connection are not those of another", async () => {
-  const kv = fakeKv(connectedStorage());
-  await rememberAccepted(kv, CONNECTION, await rememberedSequences(kv, "connection-1", ["10000-f_000"]), [numbered(content("Confirmed conflict"), undefined, MIDNIGHT)]);
+test("the number of one connection is not that of another", async () => {
+  const stored = new Map([...connectedStorage(), [connectionKeyOf("connection-10"), { connectionId: "connection-10", taskId: "00000000-0000-4000-8000-000000000002", generation: GENERATION }]]);
+  const kv = fakeKv(stored);
+  await reserveSequenceOfTheRun(kv, CONNECTION, [content()], FIVE_PAST);
 
-  const ofAnother = await rememberedSequences(kv, "connection-10", ["10000-f_000"]);
-
-  expect(rememberedOf(ofAnother, "connection-10", "10000-f_000")).toBeUndefined();
+  expect(await reserveSequenceOfTheRun(kv, { connectionId: "connection-10", generation: GENERATION }, [content()], MIDNIGHT)).toBe(1797552000000);
 });

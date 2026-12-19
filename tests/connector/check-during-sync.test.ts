@@ -182,11 +182,11 @@ test("a run that started later and read before the evidence of a check does not 
 
   expect(site.verdictOfCaseT()).toBe("Verdict: Confirmed conflict");
   // B found the lease of A and read nothing. Its second delivery read what A had
-  // read, so the document kept its number.
+  // read, and sent it with the number of its own run.
   expect(statusesOf(site.graph)).toEqual([
     ["scan-b", "execution-b", "failure", "RETRYABLE_ERROR"],
     ["scan-a", "execution-a", "success", undefined],
     ["scan-b", "execution-b-2", "success", undefined],
   ]);
-  expect(site.sequenceOfCaseT()).toBe(1797555601000);
+  expect(site.sequenceOfCaseT()).toBe(1797555602000);
 });

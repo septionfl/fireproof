@@ -6,7 +6,7 @@ import { onConnectionChange, taskRunner, type ConnectorDeps, type ConnectorLogLi
 import type { FindingForGraph } from "../../src/connector/map";
 import { SiteUrlUnavailable } from "../../src/connector/site-url";
 import type { ConnectorKv } from "../../src/connector/ports";
-import { connectionKeyOf, leaseKeyOf, scanKeyOf, sequenceKeyOf, sha256, tombstoneKeyOf } from "../helpers/connector-keys";
+import { connectionKeyOf, leaseKeyOf, runSequenceKeyOf, scanKeyOf, sha256, tombstoneKeyOf } from "../helpers/connector-keys";
 import { fakeGraph, type FakeGraph } from "../helpers/fake-graph";
 import { fakePrefixKv, type FakePrefixKv } from "../helpers/fake-prefix-kv";
 import { gate } from "../helpers/gate";
@@ -299,14 +299,14 @@ test("DELETED leaves a tombstone of the connection, removes what the connector s
   const before = keysOf(kv);
   expect(before).toContain(scanKeyOf("connection-1", "scan-1"));
   expect(before).toContain(scanKeyOf("connection-1", "scan-2"));
-  // The numbers of its documents go too.
-  expect(before).toContain(sequenceKeyOf("connection-1", documentId(0)));
+  // The number of its last run goes too.
+  expect(before).toContain(runSequenceKeyOf("connection-1"));
   const sentBefore = graph.requests.setObjects.length;
 
   expect(await onConnectionChange(deps, change("DELETED"))).toEqual({ success: true });
 
   const ofTheOtherConnection = before.filter((key) => key.includes(sha256("connection-2")) || key === `v1:twg:task:${TASK_2}`);
-  expect(ofTheOtherConnection).toContain(sequenceKeyOf("connection-2", documentId(0)));
+  expect(ofTheOtherConnection).toContain(runSequenceKeyOf("connection-2"));
   // The markers of its scans are not listed and deleted. They hold the generation
   // of the connection that is gone, and Forge storage deletes them after their 24 hours.
   const markers = [scanKeyOf("connection-1", "scan-1"), scanKeyOf("connection-1", "scan-2")];
@@ -317,9 +317,9 @@ test("DELETED leaves a tombstone of the connection, removes what the connector s
   expect(graph.requests.scheduleOrUpdateTask).toHaveLength(2);
 });
 
-// A run stores the marker of its scan and the numbers of the documents that it
-// sent, in the shards of those documents. The key of its lease is gone when it ends.
-test("a run of the task stores the marker of its scan and the numbers of its documents, and nothing else", async () => {
+// A run stores the marker of its scan, and the key of its lease is gone when it
+// ends. It stores the number of the run in one record of its connection.
+test("a run of the task stores the marker of its scan and the number of the run, and nothing else", async () => {
   const { deps, kv } = connectorOf(findingsForGraph(3));
   await onConnectionChange(deps, change("CREATED"));
   const afterConnect = keysOf(kv);
@@ -327,13 +327,12 @@ test("a run of the task stores the marker of its scan and the numbers of its doc
 
   await taskRunner(deps, run("scan-1", "execution-1"));
 
-  const numbers = [...new Set([0, 1, 2].map((index) => sequenceKeyOf("connection-1", documentId(index))))].sort();
-  expect(keysOf(kv)).toEqual([connectionKeyOf("connection-1"), scanKeyOf("connection-1", "scan-1"), ...numbers, `v1:twg:task:${TASK_1}`]);
+  expect(keysOf(kv)).toEqual([connectionKeyOf("connection-1"), runSequenceKeyOf("connection-1"), scanKeyOf("connection-1", "scan-1"), `v1:twg:task:${TASK_1}`]);
 });
 
 // DELETED writes the tombstone before it clears the state. A run that is
 // under way reads the tombstone and the record before every batch.
-test("DELETED writes the tombstone first, then deletes the TaskInfo and the record of the connection, and then its numbers", async () => {
+test("DELETED writes the tombstone first, then deletes the TaskInfo and the record of the connection, and then the number of its last run and the shards of 5.0.0", async () => {
   const { deps, kv } = connectorOf(findingsForGraph(1));
   await onConnectionChange(deps, change("CREATED"));
   await taskRunner(deps, run("scan-1", "execution-1"));
@@ -362,7 +361,8 @@ test("DELETED writes the tombstone first, then deletes the TaskInfo and the reco
     ["delete", `v1:twg:task:${TASK_1}`],
     ["delete", connectionKeyOf("connection-1")],
   ]);
-  // The 16 shards of the numbers, whichever of them are stored.
+  // The record of the number of its last run, and the 16 shards that development
+  // 5.0.0 stored, whichever of them are stored.
   const shards = Array.from({ length: 16 }, (_, index) => index.toString(16)).map((shard) => `v1:twg:sequence:${sha256("connection-1")}:${shard}`);
   expect(new Set(changes.slice(3).map(([change]) => change))).toEqual(new Set(["delete"]));
   expect(
@@ -370,7 +370,7 @@ test("DELETED writes the tombstone first, then deletes the TaskInfo and the reco
       .slice(3)
       .map(([, key]) => key)
       .sort(),
-  ).toEqual(shards);
+  ).toEqual([runSequenceKeyOf("connection-1"), ...shards].sort());
 });
 
 // A run that is past the check of its TaskInfo when the
@@ -506,11 +506,11 @@ test("no key holds a connection id: the id is in the record of the connection an
   const stored = kv.entries();
   expect([...stored.keys()]).toEqual([
     connectionKeyOf(ID_WITH_OTHER_CHARACTERS),
+    runSequenceKeyOf(ID_WITH_OTHER_CHARACTERS),
     scanKeyOf(ID_WITH_OTHER_CHARACTERS, "scan-1"),
-    sequenceKeyOf(ID_WITH_OTHER_CHARACTERS, documentId(0)),
     `v1:twg:task:${TASK_1}`,
   ]);
-  expect([...stored.keys()].filter((key) => !/^v1:twg:(connection:[0-9a-f]{64}|scan:[0-9a-f]{64}:[0-9a-f]{64}|sequence:[0-9a-f]{64}:[0-9a-f]|task:[0-9a-f-]{36})$/.test(key))).toEqual([]);
+  expect([...stored.keys()].filter((key) => !/^v1:twg:(connection:[0-9a-f]{64}|runsequence:[0-9a-f]{64}|scan:[0-9a-f]{64}:[0-9a-f]{64}|task:[0-9a-f-]{36})$/.test(key))).toEqual([]);
   expect(stored.get(connectionKeyOf(ID_WITH_OTHER_CHARACTERS))).toEqual({ connectionId: ID_WITH_OTHER_CHARACTERS, taskId: TASK_1, generation: GENERATION_1 });
   expect([...stored].filter(([, value]) => JSON.stringify(value).includes("synthetic")).map(([key]) => key)).toEqual([connectionKeyOf(ID_WITH_OTHER_CHARACTERS)]);
 });
@@ -1001,15 +1001,16 @@ test.each([
   expect(connector.kv.entries().get(scanKeyOf("connection-1", "scan-1"))).toBe(GENERATION_1);
 });
 
-// A failure leaves no marker.
-test("a run whose sync fails leaves no marker of its scan, and no lease", async () => {
+// A failure leaves no marker. The number that the run stored
+// before its first batch stays, as Teamwork Graph may hold documents with it.
+test("a run whose sync fails leaves no marker of its scan and no lease, and keeps the number of the run", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
   connector.graph.failEvery("setObjects");
 
   expect(await taskRunner(connector.deps, run("scan-1", "execution-1"))).toEqual(COULD_NOT_COMPLETE);
 
-  expect(keysOf(connector.kv)).toEqual([connectionKeyOf("connection-1"), `v1:twg:task:${TASK_1}`]);
+  expect(keysOf(connector.kv)).toEqual([connectionKeyOf("connection-1"), runSequenceKeyOf("connection-1"), `v1:twg:task:${TASK_1}`]);
 });
 
 // The connection is read again before the marker is written. The documents
@@ -1252,4 +1253,47 @@ test("a connection id and a scan id with a character of two surrogates are taken
   expect(await taskRunner(deps, run("scan-\uD83D\uDE00", "execution-1", TASK_1, connectionId))).toEqual({ success: true });
 
   expect(graph.requests.setObjects).toHaveLength(1);
+});
+
+// Review of 7a9eef4, Major 1: Teamwork Graph accepted B, and the storage failed after that. In
+// 7a9eef4 the connector remembered A with the number that A was accepted with, sent A again with
+// that number, and Teamwork Graph kept B, which ContextGuard no longer shows.
+// Every run stores one number above the number of the run before, before it sends
+// its first batch, and sends every document with it.
+test("A, then B that Teamwork Graph accepts before the storage fails, then A again: Teamwork Graph holds A, with a greater number than B", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  expect(await taskRunner(connector.deps, run("scan-1", "execution-1"))).toEqual({ success: true });
+  let outage = false;
+  const failWhileOut = (): Promise<never> => Promise.reject(new Error("synthetic outage of the storage"));
+  const storageFailsAfterTheBatch: ConnectorDeps = {
+    ...connector.deps,
+    kv: {
+      ...connector.kv,
+      set: (key, value, opts) => (outage ? failWhileOut() : connector.kv.set(key, value, opts)),
+      setExpiring: (key, value, opts) => (outage ? failWhileOut() : connector.kv.setExpiring(key, value, opts)),
+    },
+    graph: {
+      ...connector.graph.port,
+      async setObjects(request) {
+        const answer = await connector.graph.port.setObjects(request);
+        outage = true;
+        return answer;
+      },
+    },
+  };
+
+  connector.holds(findingsForGraph(1).map((given) => ({ ...given, verdict: "UNKNOWN" })));
+  connector.at("2026-12-18T00:20:00.000Z");
+  expect(await taskRunner(storageFailsAfterTheBatch, run("scan-2", "execution-2"))).toEqual(COULD_NOT_COMPLETE);
+  const numberOfB = connector.graph.requests.setObjects.at(-1)?.objects[0]?.updateSequenceNumber ?? Number.POSITIVE_INFINITY;
+  expect(connector.graph.documentOf("connection-1", documentId(0))).toMatchObject({ displayName: "ContextGuard: Who requested the medication — Insufficient context", updateSequenceNumber: numberOfB });
+
+  connector.holds(findingsForGraph(1));
+  connector.at("2026-12-18T00:40:00.000Z");
+  expect(await taskRunner(connector.deps, run("scan-3", "execution-3"))).toEqual({ success: true });
+
+  const numberOfA = connector.graph.requests.setObjects.at(-1)?.objects[0]?.updateSequenceNumber ?? Number.NEGATIVE_INFINITY;
+  expect(connector.graph.documentOf("connection-1", documentId(0))).toMatchObject({ displayName: "ContextGuard: Who requested the medication — Confirmed conflict", updateSequenceNumber: numberOfA });
+  expect(numberOfA).toBeGreaterThan(numberOfB);
 });

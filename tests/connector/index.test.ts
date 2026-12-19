@@ -145,9 +145,9 @@ test("the first run of the scheduled task sends the findings of the site to Team
   expect(sent).toHaveLength(7);
   expect(new Set(sent.map((document) => document.url))).toEqual(new Set(["https://example.atlassian.net"]));
   expect(sent.map((document) => document.displayName)).toContain("ContextGuard: Dosage instructions — Revalidation required");
-  // The connector stores the connection, its TaskInfo, the key of the scan and the
-  // numbers of the documents that it sent.
-  expect(new Set(runtime.storedKeys().filter((key) => key.startsWith("v1:twg:")).map((key) => key.split(":")[2]))).toEqual(new Set(["connection", "scan", "sequence", "task"]));
+  // The connector stores the connection, its TaskInfo and the key of the scan.
+  // And the number of the run.
+  expect(new Set(runtime.storedKeys().filter((key) => key.startsWith("v1:twg:")).map((key) => key.split(":")[2]))).toEqual(new Set(["connection", "runsequence", "scan", "task"]));
   // The one line of a sync, with numbers only.
   expect(logged(info)).toEqual([{ handler: "taskRunner", accepted: 7, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 }]);
 });
@@ -167,8 +167,8 @@ test("a connection id with colons and a slash reaches Teamwork Graph under that 
   expect(schedule).toMatchObject({ path: "/graph/connector/{contextAri}/task/schedule", connection: connectionId, body: { connectionId } });
   expect(entities).toMatchObject({ path: "/graph/connector/{contextAri}/entities", connection: connectionId });
   const ofTheConnector = runtime.storedKeys().filter((key) => key.startsWith("v1:twg:"));
-  expect(ofTheConnector.filter((key) => !/^v1:twg:(connection:[0-9a-f]{64}|scan:[0-9a-f]{64}:[0-9a-f]{64}|sequence:[0-9a-f]{64}:[0-9a-f]|task:[0-9a-f-]{36})$/.test(key))).toEqual([]);
-  expect(ofTheConnector.filter((key) => !key.startsWith("v1:twg:sequence:"))).toHaveLength(3);
+  expect(ofTheConnector.filter((key) => !/^v1:twg:(connection:[0-9a-f]{64}|runsequence:[0-9a-f]{64}|scan:[0-9a-f]{64}:[0-9a-f]{64}|task:[0-9a-f-]{36})$/.test(key))).toEqual([]);
+  expect(ofTheConnector).toHaveLength(4);
 });
 
 // After a reset the findings are gone, and the next run asks

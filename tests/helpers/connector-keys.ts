@@ -29,7 +29,7 @@ export function tombstoneKeyOf(connectionId: string): string {
   return `v1:twg:tombstone:${sha256(connectionId)}`;
 }
 
-// The shard that holds the number of a document of a connection.
-export function sequenceKeyOf(connectionId: string, documentId: string): string {
-  return `v1:twg:sequence:${sha256(connectionId)}:${sha256(documentId).slice(0, 1)}`;
+// The record of the number of the last run of a connection.
+export function runSequenceKeyOf(connectionId: string): string {
+  return `v1:twg:runsequence:${sha256(connectionId)}`;
 }
