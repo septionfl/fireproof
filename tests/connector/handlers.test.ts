@@ -95,7 +95,7 @@ const FIELDS_OF_A_CHANGE = ["action", "appId", "configProperties", "connectionId
 const FIELDS_OF_A_RUN = ["appId", "connectionId", "connectorFormFields", "environmentId", "extensionKey", "scanId", "taskExecutionId", "taskId"];
 
 // A change of a connection stores and schedules. It sends no document.
-test("CREATED stores the connection with a new generation and a TaskInfo, schedules a full ingestion every 5 minutes, and sends no document", async () => {
+test("CREATED stores the connection with a new generation and a TaskInfo, schedules a full ingestion at the requested interval of 5 minutes, and sends no document", async () => {
   const { deps, graph, kv, lines } = connectorOf(findingsForGraph(2));
 
   expect(await onConnectionChange(deps, change("CREATED"))).toEqual({ success: true });
@@ -600,8 +600,8 @@ test("documents that are rejected are recorded as a number in the log", async ()
   expect(JSON.stringify(connector.lines)).not.toContain("f_00");
 });
 
-// Spec, "taskRunner", and the root task runs again every 5 minutes under one task id, so
-// what is done is a scan and not the task.
+// Spec, "taskRunner", and the root task runs again and again under one task id, at the
+// requested interval of 5 minutes, so what is done is a scan and not the task.
 test("the same scan a second time syncs nothing and reports success, and a new scan syncs again", async () => {
   const { deps, graph } = connectorOf(findingsForGraph(1));
   await onConnectionChange(deps, change("CREATED"));

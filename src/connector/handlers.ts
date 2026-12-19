@@ -71,8 +71,9 @@ export class TaskNotKnown extends Error {
 // A literal with the type of the SDK and no import of its constant: this module is loaded
 // without the Forge runtime. The compiler refuses the text if the SDK does not have it.
 const FULL_INGESTION: types.ForgeTaskType = "entity_ingestion_full";
-// Spec, "onConnectionChange": every 5 minutes.
-const EVERY_FIVE_MINUTES: types.ScheduleInterval = { value: 5, timeUnit: "minutes" };
+// Spec, "onConnectionChange": the interval that the connector asks for is 5 minutes. When a run
+// comes is up to the platform.
+const REQUESTED_INTERVAL: types.ScheduleInterval = { value: 5, timeUnit: "minutes" };
 
 // A surrogate without its pair has no UTF-8 of its own
 // and is hashed as U+FFFD, so two ids that differ only in such a character would share every key.
@@ -214,7 +215,7 @@ async function storeTheConnection({ kv, newTaskId, newGeneration }: ConnectorDep
 }
 
 async function scheduleTheTask({ graph }: ConnectorDeps, { connectionId, taskId }: Connection): Promise<void> {
-  const answer = await graph.scheduleOrUpdateTask({ connectionId, scheduleInterval: EVERY_FIVE_MINUTES, task: { taskType: FULL_INGESTION, taskId } });
+  const answer = await graph.scheduleOrUpdateTask({ connectionId, scheduleInterval: REQUESTED_INTERVAL, task: { taskType: FULL_INGESTION, taskId } });
   // An answer of the orchestration has no field success.
   if (answer.error !== undefined) {
     throw refusalOf("scheduleOrUpdateTask", answer.originalError);
@@ -369,8 +370,8 @@ async function connectionOfTheRun(kv: ConnectorKv, { connectionId, taskId }: Tas
 
 // A scan is done when its marker is stored, and the marker
 // is written only after the sync of that scan ended. The reference marks the task as completed
-// instead; the root task of this connector runs every 5 minutes under one task id, so that mark
-// would end every run after the first. The value of the marker is the generation of the
+// instead; the root task of this connector runs again and again under one task id, at the
+// requested interval of 5 minutes, so that mark would end every run after the first. The value of the marker is the generation of the
 // connection: what a connection of the same id stored before it was deleted is no marker of this
 // one, and neither is what an earlier version stored under the key.
 async function isDone(kv: ConnectorKv, ofTheScan: string, { generation }: Connection): Promise<boolean> {
