@@ -1,3 +1,4 @@
+import { ForgeKvsAPIError } from "@forge/kvs";
 import { graph as sdkOfTeamworkGraph, types } from "@forge/teamwork-graph";
 import { expect, test } from "vitest";
 
@@ -61,6 +62,8 @@ function connectorOf(findings: FindingForGraph[]): Connector {
         return `owner-${String(owners)}`;
       },
       now: () => time,
+      // A read that is tried again does not wait in a test.
+      pause: () => Promise.resolve(),
       log: (line) => lines.push(line),
     },
     holds(next) {
@@ -755,12 +758,15 @@ test("after the lease is found held, a read of the marker that fails twice is tr
   expect(connector.lines.filter((line) => "error" in line)).toEqual([]);
 });
 
-test("after the lease is found held, a run whose three reads of the marker fail reports a failure to try again, and logs the failed read", async () => {
+// The read after the conflict is tried three times, and the last check of the
+// marker before a failure is reported three times more. A run whose six reads fail does not know
+// whether its scan is done.
+test("after the lease is found held, a run whose six reads of the marker fail reports a failure to try again, and logs the failed reads", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
   const readOfA = gate();
   const read = connector.deps.findings;
-  const b = deliveryWithAHeldConflict(connector, 3);
+  const b = deliveryWithAHeldConflict(connector, 6);
 
   const runA = taskRunner({ ...connector.deps, findings: () => readOfA.pass().then(read) }, run("scan-1", "execution-1"));
   await readOfA.reached;
@@ -771,12 +777,191 @@ test("after the lease is found held, a run whose three reads of the marker fail 
   b.conflict.open();
 
   expect(await runB).toEqual(COULD_NOT_COMPLETE);
-  expect(b.readsOfTheMarker()).toBe(4);
+  expect(b.readsOfTheMarker()).toBe(7);
   expect(deliveriesOf(connector.graph).at(-1)).toEqual(["scan-1", "execution-2", "failure", "RETRYABLE_ERROR"]);
   expect(connector.lines.filter((line) => "error" in line)).toEqual([
     { handler: "taskRunner", error: "Error", step: "checkMarkerAgain" },
-    { handler: "taskRunner", error: "SyncInProgress" },
+    { handler: "taskRunner", error: "Error" },
   ]);
+});
+
+// What Forge storage answers to a read that fails for a moment: HTTP 503, or HTTP 429 when the
+// reads of the installation are over their limit (review of 796b835, Major). Synthetic.
+function storageOutage(status: 503 | 429): ForgeKvsAPIError {
+  return new ForgeKvsAPIError({ status, statusText: status === 503 ? "Service Unavailable" : "Too Many Requests" }, { code: `SYNTHETIC_${String(status)}`, message: "synthetic outage of the storage" });
+}
+
+// The connector with a storage whose first reads of one key fail.
+function withReadsThatFail(connector: Connector, key: string, failures: number, outage: Error): { deps: ConnectorDeps; reads: () => number } {
+  let reads = 0;
+  return {
+    reads: () => reads,
+    deps: {
+      ...connector.deps,
+      kv: {
+        ...connector.kv,
+        get(given) {
+          if (given !== key) {
+            return connector.kv.get(given);
+          }
+          reads += 1;
+          return reads <= failures ? Promise.reject(outage) : connector.kv.get(given);
+        },
+      },
+    },
+  };
+}
+
+// Review of 796b835, Major, rows 2 and 3 of its table: A synced scan-1 and reported success. The
+// platform delivered scan-1 again, and one read of B failed. In 796b835 B reported a failure, and
+// Teamwork Graph takes the later status of a scan. The reads that
+// decide what a delivery reports are tried again. The rows of the TaskInfo and of the record of
+// the connection are the two other reads that the review names.
+test.each([
+  { name: "the marker of the scan, with HTTP 503", key: scanKeyOf("connection-1", "scan-1"), outage: storageOutage(503) },
+  { name: "the marker of the scan, with HTTP 429", key: scanKeyOf("connection-1", "scan-1"), outage: storageOutage(429) },
+  { name: "the TaskInfo, with HTTP 503", key: `v1:twg:task:${TASK_1}`, outage: storageOutage(503) },
+  { name: "the record of the connection, with HTTP 503", key: connectionKeyOf("connection-1"), outage: storageOutage(503) },
+])("a second delivery of a scan that is done, whose first read of $name fails, reports success and syncs nothing", async ({ key, outage }) => {
+  const connector = connectorOf(findingsForGraph(7));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  expect(await taskRunner(connector.deps, run("scan-1", "execution-1"))).toEqual({ success: true });
+  const b = withReadsThatFail(connector, key, 1, outage);
+
+  expect(await taskRunner(b.deps, run("scan-1", "execution-2"))).toEqual({ success: true });
+
+  expect(b.reads()).toBe(2);
+  expect(connector.graph.requests.setObjects).toHaveLength(1);
+  expect(deliveriesOf(connector.graph)).toEqual([
+    ["scan-1", "execution-1", "success", undefined],
+    ["scan-1", "execution-2", "success", undefined],
+  ]);
+  expect(connector.lines.filter((line) => "error" in line)).toEqual([]);
+});
+
+// Review of 796b835, Major, row 4: B read that scan-1 was not done while A synced it, took the
+// lease after A had let it go, and its read of the marker under the lease failed.
+test("a delivery that takes the lease after the sync of its scan ended, and whose read of the marker then fails once, reports success and syncs nothing", async () => {
+  const connector = connectorOf(findingsForGraph(7));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  const readOfA = gate();
+  const read = connector.deps.findings;
+  const leaseOfB = gate();
+  const ofTheScan = scanKeyOf("connection-1", "scan-1");
+  let readsOfB = 0;
+  const b: ConnectorDeps = {
+    ...connector.deps,
+    kv: {
+      ...connector.kv,
+      get(key) {
+        if (key !== ofTheScan) {
+          return connector.kv.get(key);
+        }
+        readsOfB += 1;
+        return readsOfB === 2 ? Promise.reject(storageOutage(503)) : connector.kv.get(key);
+      },
+      async setExpiring(key, value, opts) {
+        if (key.startsWith("v1:twg:lease:")) {
+          await leaseOfB.pass();
+        }
+        await connector.kv.setExpiring(key, value, opts);
+      },
+    },
+  };
+
+  const runA = taskRunner({ ...connector.deps, findings: () => readOfA.pass().then(read) }, run("scan-1", "execution-1"));
+  await readOfA.reached;
+  const runB = taskRunner(b, run("scan-1", "execution-2"));
+  await leaseOfB.reached;
+  readOfA.open();
+  expect(await runA).toEqual({ success: true });
+  leaseOfB.open();
+
+  expect(await runB).toEqual({ success: true });
+  expect(readsOfB).toBe(3);
+  expect(connector.graph.requests.setObjects).toHaveLength(1);
+  expect(deliveriesOf(connector.graph)).toEqual([
+    ["scan-1", "execution-1", "success", undefined],
+    ["scan-1", "execution-2", "success", undefined],
+  ]);
+  expect(connector.lines.filter((line) => "error" in line)).toEqual([]);
+});
+
+// Review of 796b835, Major, row 5: the read of the marker after the conflict was answered that
+// the marker is not stored, and that answer reached B only after A had synced scan-1 and reported
+// success. Before a failure to try again is reported, the marker is
+// read once more, also when a read before said that it is not stored.
+test("a delivery whose read after the conflict says that the scan is not done, and comes after the sync of the scan ended, reports success", async () => {
+  const connector = connectorOf(findingsForGraph(7));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  const readOfA = gate();
+  const read = connector.deps.findings;
+  const answerOfTheRead = gate();
+  const ofTheScan = scanKeyOf("connection-1", "scan-1");
+  let readsOfB = 0;
+  const b: ConnectorDeps = {
+    ...connector.deps,
+    kv: {
+      ...connector.kv,
+      async get(key) {
+        if (key !== ofTheScan) {
+          return connector.kv.get(key);
+        }
+        readsOfB += 1;
+        const stored = await connector.kv.get(key);
+        if (readsOfB === 2) {
+          await answerOfTheRead.pass();
+        }
+        return stored;
+      },
+    },
+  };
+
+  const runA = taskRunner({ ...connector.deps, findings: () => readOfA.pass().then(read) }, run("scan-1", "execution-1"));
+  await readOfA.reached;
+  const runB = taskRunner(b, run("scan-1", "execution-2"));
+  await answerOfTheRead.reached;
+  readOfA.open();
+  expect(await runA).toEqual({ success: true });
+  answerOfTheRead.open();
+
+  expect(await runB).toEqual({ success: true });
+  expect(readsOfB).toBe(3);
+  expect(connector.graph.requests.setObjects).toHaveLength(1);
+  expect(deliveriesOf(connector.graph)).toEqual([
+    ["scan-1", "execution-1", "success", undefined],
+    ["scan-1", "execution-2", "success", undefined],
+  ]);
+  expect(connector.lines.filter((line) => "error" in line)).toEqual([]);
+});
+
+// A run whose three reads of its TaskInfo fail reads the record of its connection
+// and the marker of its scan before it reports the failure.
+test("a second delivery of a scan that is done, whose three reads of the TaskInfo fail, reports success from the last check of the marker", async () => {
+  const connector = connectorOf(findingsForGraph(7));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  expect(await taskRunner(connector.deps, run("scan-1", "execution-1"))).toEqual({ success: true });
+  const b = withReadsThatFail(connector, `v1:twg:task:${TASK_1}`, 3, storageOutage(503));
+
+  expect(await taskRunner(b.deps, run("scan-1", "execution-2"))).toEqual({ success: true });
+
+  expect(b.reads()).toBe(3);
+  expect(connector.graph.requests.setObjects).toHaveLength(1);
+  expect(deliveriesOf(connector.graph).at(-1)).toEqual(["scan-1", "execution-2", "success", undefined]);
+});
+
+// Review of 796b835: a scan that is not done is still reported as a failure to try again.
+test("a delivery of a scan that is not done, whose three reads of the TaskInfo fail, reports a failure to try again", async () => {
+  const connector = connectorOf(findingsForGraph(7));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  const b = withReadsThatFail(connector, `v1:twg:task:${TASK_1}`, 3, storageOutage(503));
+
+  expect(await taskRunner(b.deps, run("scan-1", "execution-1"))).toEqual(COULD_NOT_COMPLETE);
+
+  expect(b.reads()).toBe(3);
+  expect(connector.graph.requests.setObjects).toEqual([]);
+  expect(deliveriesOf(connector.graph)).toEqual([["scan-1", "execution-1", "failure", "RETRYABLE_ERROR"]]);
+  expect(connector.lines).toEqual([{ handler: "taskRunner", error: "ForgeKvsError" }]);
 });
 
 // The marker that is read again is of the scan of the run.

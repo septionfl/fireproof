@@ -73,6 +73,7 @@ async function connectedSiteWithTheSample(): Promise<Site> {
       owners += 1;
       return `owner-${String(owners)}`;
     },
+    pause: () => Promise.resolve(),
     log: () => undefined,
   };
   await onConnectionChange(deps, { action: "CREATED", connectionId: "connection-1" });
