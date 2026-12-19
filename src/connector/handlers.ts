@@ -6,7 +6,7 @@ import { COULD_NOT_COMPLETE } from "../resolvers/handlers";
 import { ConnectionGone, ensureStillConnected, liveConnection, storedConnection, UUID, type Connection } from "./connection";
 import { knownNameOf } from "./error-name";
 import { connectionKey, digestOf, forEachKey, runSequenceKey, scanKey, sequenceShardKeysOfVersion5, taskKey, tombstoneKey } from "./keys";
-import { withLease, type LeaseDeps } from "./lease";
+import { SyncInProgress, withLease, type LeaseDeps } from "./lease";
 import type { ConnectorKv, GraphPort } from "./ports";
 import { SiteUrlUnavailable, textOf } from "./site-url";
 import { ConnectorStateUnreadable, storedAs } from "./stored";
@@ -25,10 +25,12 @@ export type ConnectorDeps = SyncDeps & {
 
 type HandlerName = "onConnectionChange" | "taskRunner";
 
-// step: the failure was of a step beside the sync, and changed nothing of what the run reports.
-// The numbers: what a sync that did not end had
-// counted until then.
-type Failure = Partial<SyncCounts> & { error: string; key?: string; operation?: GraphOperation; status?: number; gateway?: string; jira?: string; step?: "releaseLease" };
+// step: the failure was of a step beside the sync: the release of the lease, which changed
+// nothing of what the run reports, or the read of the
+// marker again after the lease was found held, after which the run reports SyncInProgress.
+// The numbers: what a sync that did not end had counted until then.
+
+type Failure = Partial<SyncCounts> & { error: string; key?: string; operation?: GraphOperation; status?: number; gateway?: string; jira?: string; step?: "releaseLease" | "checkMarkerAgain" };
 
 // What the log says of an id that was not taken: its type and, of a text, its length and which
 // kinds of character it holds. other: a character that is no letter, digit, dot, underscore,
@@ -387,6 +389,26 @@ function leaseOf({ kv, now, newLeaseOwner, log }: ConnectorDeps): LeaseDeps {
   };
 }
 
+// The first read and two more.
+const READS_OF_THE_MARKER_AFTER_A_CONFLICT = 3;
+
+// A run that found the lease held reads the marker of its scan again. The run that held the lease
+// may have synced this scan, and reported its success, while the answer to the write of this lease
+// was on its way, and Teamwork Graph takes the later status of a scan. A read that fails is tried
+// again at once. A run whose reads all failed does not know whether its scan is done.
+async function isDoneAfterAConflict({ kv, log }: ConnectorDeps, ofTheScan: string, connection: Connection): Promise<boolean> {
+  let failure: unknown;
+  for (let read = 0; read < READS_OF_THE_MARKER_AFTER_A_CONFLICT; read += 1) {
+    try {
+      return await isDone(kv, ofTheScan, connection);
+    } catch (error) {
+      failure = error;
+    }
+  }
+  log({ handler: "taskRunner", ...failureOf(failure), step: "checkMarkerAgain" });
+  return false;
+}
+
 // The work of a run that holds the lease of its connection.
 async function syncOfTheScan(deps: ConnectorDeps, connection: Connection, ofTheScan: string): Promise<void> {
   // The run that held the lease until now may have been one of this scan.
@@ -416,9 +438,16 @@ async function outcomeOf(deps: ConnectorDeps, run: TaskRun): Promise<TaskOutcome
     // The key of a lease is state too, so the connection is read again before it is written.
     await ensureStillConnected(deps.kv, connection);
     // A run that finds the lease held has not synced.
-    // withLease throws SyncInProgress then, which is reported as a failure to try again and
-    // never as a success.
-    await withLease(leaseOf(deps), run.connectionId, () => syncOfTheScan(deps, connection, ofTheScan));
+    // withLease throws SyncInProgress then, which is reported as a failure to try again, unless
+    // the marker of the scan is stored by then.
+    try {
+      await withLease(leaseOf(deps), run.connectionId, () => syncOfTheScan(deps, connection, ofTheScan));
+    } catch (error) {
+      if (error instanceof SyncInProgress && (await isDoneAfterAConflict(deps, ofTheScan, connection))) {
+        return { status: "success" };
+      }
+      throw error;
+    }
     return { status: "success" };
   } catch (error) {
     deps.log({ handler: "taskRunner", ...failureOf(error) });

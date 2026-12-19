@@ -9,7 +9,7 @@ import type { ConnectorKv } from "../../src/connector/ports";
 import { connectionKeyOf, leaseKeyOf, runSequenceKeyOf, scanKeyOf, sha256, tombstoneKeyOf } from "../helpers/connector-keys";
 import { fakeGraph, type FakeGraph } from "../helpers/fake-graph";
 import { fakePrefixKv, type FakePrefixKv } from "../helpers/fake-prefix-kv";
-import { gate } from "../helpers/gate";
+import { gate, type Gate } from "../helpers/gate";
 import { documentId, findingsForGraph } from "../helpers/graph-findings";
 
 // The text of a failure that has no text of its own.
@@ -630,6 +630,139 @@ test("a delivery of a scan whose sync is under way reports a failure to try agai
     ["scan-1", "execution-2", "failure", "RETRYABLE_ERROR"],
     ["scan-1", "execution-1", "success", undefined],
     ["scan-1", "execution-3", "success", undefined],
+  ]);
+});
+
+// A delivery of scan-1 that holds the answer of the write of its lease until the test lets it
+// go, when the write fails. markerReadsThatFail: of the reads of the marker of scan-1 after the
+// first, so many fail as when Forge storage fails.
+function deliveryWithAHeldConflict(connector: Connector, markerReadsThatFail = 0): { deps: ConnectorDeps; conflict: Gate; readsOfTheMarker: () => number } {
+  const { kv } = connector;
+  const conflict = gate();
+  let reads = 0;
+  return {
+    conflict,
+    readsOfTheMarker: () => reads,
+    deps: {
+      ...connector.deps,
+      kv: {
+        ...kv,
+        get(key) {
+          if (key !== scanKeyOf("connection-1", "scan-1")) {
+            return kv.get(key);
+          }
+          reads += 1;
+          return reads > 1 && reads <= 1 + markerReadsThatFail ? Promise.reject(new Error("synthetic outage of the storage")) : kv.get(key);
+        },
+        async setExpiring(key, value, opts) {
+          try {
+            await kv.setExpiring(key, value, opts);
+          } catch (error) {
+            await conflict.pass();
+            throw error;
+          }
+        },
+      },
+    },
+  };
+}
+
+// Review of 7a9eef4, Major 2: run B read that scan-1 was not done, and the answer that its lease
+// was held came after run A had synced scan-1, written its marker, let go of the lease and
+// reported success. In 7a9eef4 B then reported a failure, and Teamwork Graph takes the later
+// status of a scan. A run that finds the lease held reads the marker
+// of its scan again, with the generation of its connection, before it reports.
+test("a delivery whose lease is found held after the sync of its scan has ended reports success, and syncs nothing", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  const readOfA = gate();
+  const read = connector.deps.findings;
+  const b = deliveryWithAHeldConflict(connector);
+
+  const runA = taskRunner({ ...connector.deps, findings: () => readOfA.pass().then(read) }, run("scan-1", "execution-1"));
+  await readOfA.reached;
+  const runB = taskRunner(b.deps, run("scan-1", "execution-2"));
+  await b.conflict.reached;
+  readOfA.open();
+  expect(await runA).toEqual({ success: true });
+  b.conflict.open();
+
+  expect(await runB).toEqual({ success: true });
+  expect(connector.graph.requests.setObjects).toHaveLength(1);
+  expect(deliveriesOf(connector.graph)).toEqual([
+    ["scan-1", "execution-1", "success", undefined],
+    ["scan-1", "execution-2", "success", undefined],
+  ]);
+  expect(connector.lines.filter((line) => "error" in line)).toEqual([]);
+});
+
+// A read of the marker after the conflict that fails is tried again
+// at most twice.
+test("after the lease is found held, a read of the marker that fails twice is tried again, and the run reports success", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  const readOfA = gate();
+  const read = connector.deps.findings;
+  const b = deliveryWithAHeldConflict(connector, 2);
+
+  const runA = taskRunner({ ...connector.deps, findings: () => readOfA.pass().then(read) }, run("scan-1", "execution-1"));
+  await readOfA.reached;
+  const runB = taskRunner(b.deps, run("scan-1", "execution-2"));
+  await b.conflict.reached;
+  readOfA.open();
+  await runA;
+  b.conflict.open();
+
+  expect(await runB).toEqual({ success: true });
+  expect(b.readsOfTheMarker()).toBe(4);
+  expect(deliveriesOf(connector.graph).at(-1)).toEqual(["scan-1", "execution-2", "success", undefined]);
+  expect(connector.lines.filter((line) => "error" in line)).toEqual([]);
+});
+
+test("after the lease is found held, a run whose three reads of the marker fail reports a failure to try again, and logs the failed read", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  const readOfA = gate();
+  const read = connector.deps.findings;
+  const b = deliveryWithAHeldConflict(connector, 3);
+
+  const runA = taskRunner({ ...connector.deps, findings: () => readOfA.pass().then(read) }, run("scan-1", "execution-1"));
+  await readOfA.reached;
+  const runB = taskRunner(b.deps, run("scan-1", "execution-2"));
+  await b.conflict.reached;
+  readOfA.open();
+  await runA;
+  b.conflict.open();
+
+  expect(await runB).toEqual(COULD_NOT_COMPLETE);
+  expect(b.readsOfTheMarker()).toBe(4);
+  expect(deliveriesOf(connector.graph).at(-1)).toEqual(["scan-1", "execution-2", "failure", "RETRYABLE_ERROR"]);
+  expect(connector.lines.filter((line) => "error" in line)).toEqual([
+    { handler: "taskRunner", error: "Error", step: "checkMarkerAgain" },
+    { handler: "taskRunner", error: "SyncInProgress" },
+  ]);
+});
+
+// The marker that is read again is of the scan of the run.
+test("a delivery of another scan whose lease is found held after a sync has ended still reports a failure to try again", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  const readOfA = gate();
+  const read = connector.deps.findings;
+  const b = deliveryWithAHeldConflict(connector);
+
+  const runA = taskRunner({ ...connector.deps, findings: () => readOfA.pass().then(read) }, run("scan-2", "execution-1"));
+  await readOfA.reached;
+  const runB = taskRunner(b.deps, run("scan-1", "execution-2"));
+  await b.conflict.reached;
+  readOfA.open();
+  expect(await runA).toEqual({ success: true });
+  b.conflict.open();
+
+  expect(await runB).toEqual(COULD_NOT_COMPLETE);
+  expect(deliveriesOf(connector.graph)).toEqual([
+    ["scan-2", "execution-1", "success", undefined],
+    ["scan-1", "execution-2", "failure", "RETRYABLE_ERROR"],
   ]);
 });
 
