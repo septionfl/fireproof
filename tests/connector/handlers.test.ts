@@ -1502,6 +1502,66 @@ test("a stored connection that is not what the connector wrote fails the change 
   expect(lines).toEqual([{ handler: "onConnectionChange", error: "ConnectorStateUnreadable", key: connectionKeyOf("connection-1") }]);
 });
 
+// Review of e461949 and of 796b835, Minor 3: e461949 stored a connection without a generation,
+// and a TaskInfo of the form of today. In 796b835 every operation on such a record failed with
+// ConnectorStateUnreadable. DELETED clears it, a run and UPDATED take
+// its task for one that they do not know, and CREATED stores the connection in the form of today.
+async function connectorWithARecordOfE461949(): Promise<Connector> {
+  const connector = connectorOf(findingsForGraph(1));
+  await connector.kv.set(connectionKeyOf("connection-1"), { connectionId: "connection-1", taskId: TASK_1 });
+  await connector.kv.set(`v1:twg:task:${TASK_1}`, { taskId: TASK_1, connection: sha256("connection-1"), taskType: "entity_ingestion_full" });
+  return connector;
+}
+
+test("DELETED of a connection stored by e461949 removes its record and its TaskInfo", async () => {
+  const { deps, kv, lines } = await connectorWithARecordOfE461949();
+
+  expect(await onConnectionChange(deps, change("DELETED"))).toEqual({ success: true });
+
+  expect(keysOf(kv)).toEqual([tombstoneKeyOf("connection-1")]);
+  expect(lines).toEqual([]);
+});
+
+test("a run of the task of a connection stored by e461949 is reported as not found, and syncs nothing", async () => {
+  const { deps, graph, kv, lines } = await connectorWithARecordOfE461949();
+  const stored = kv.entries();
+
+  expect(await taskRunner(deps, run("scan-1", "execution-1"))).toEqual(COULD_NOT_COMPLETE);
+
+  expect(graph.requests.setObjects).toEqual([]);
+  expect(statusesOf(graph)).toEqual([["failure", "ENTITY_NOT_FOUND"]]);
+  expect(lines).toEqual([{ handler: "taskRunner", error: "TaskNotKnown" }]);
+  expect(kv.entries()).toEqual(stored);
+});
+
+test("UPDATED of a connection stored by e461949 fails with TaskNotKnown, schedules nothing and writes nothing", async () => {
+  const { deps, graph, kv, lines } = await connectorWithARecordOfE461949();
+  const stored = kv.entries();
+
+  expect(await onConnectionChange(deps, change("UPDATED"))).toEqual(COULD_NOT_COMPLETE);
+
+  expect(graph.requests.scheduleOrUpdateTask).toEqual([]);
+  expect(lines).toEqual([{ handler: "onConnectionChange", error: "TaskNotKnown" }]);
+  expect(kv.entries()).toEqual(stored);
+});
+
+// The task id of the record stays, so the schedule of that task is
+// updated.
+test("CREATED of a connection stored by e461949 stores it in the form of today, under its task id, and schedules it", async () => {
+  const { deps, graph, kv } = await connectorWithARecordOfE461949();
+
+  expect(await onConnectionChange(deps, change("CREATED"))).toEqual({ success: true });
+
+  expect(kv.entries()).toEqual(
+    new Map<string, unknown>([
+      [connectionKeyOf("connection-1"), { connectionId: "connection-1", taskId: TASK_1, generation: GENERATION_1 }],
+      [`v1:twg:task:${TASK_1}`, { taskId: TASK_1, connection: sha256("connection-1"), taskType: "entity_ingestion_full" }],
+    ]),
+  );
+  expect(graph.requests.scheduleOrUpdateTask.map((request) => request.task.taskId)).toEqual([TASK_1]);
+  expect(await taskRunner(deps, run("scan-1", "execution-1"))).toEqual({ success: true });
+});
+
 function statusesOf(graph: FakeGraph): unknown[] {
   return graph.requests.updateTaskStatus.map((request) => [request.status, request.failureReason]);
 }

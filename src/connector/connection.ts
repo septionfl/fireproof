@@ -29,23 +29,50 @@ export class ConnectionGone extends Error {
   }
 }
 
+// The task runner was given a task that the connector did not schedule for this connection, or
+// UPDATED found no TaskInfo of the connection for its task, or the record of the
+// connection is of e461949.
+export class TaskNotKnown extends Error {
+  constructor() {
+    super("no TaskInfo of this connection is stored for the task");
+    this.name = "TaskNotKnown";
+  }
+}
+
+// E461949 stored a connection without a
+// generation, and was deployed nowhere. Its task is one that no later version scheduled.
+const RecordOfE461949Schema = z.strictObject({ connectionId: z.string(), taskId: z.string().regex(UUID) });
+
+// What is stored under the key of a connection: a connection, or the record of e461949 with the
+// id of its task.
+export type StoredRecord = { kind: "connection"; connection: Connection } | { kind: "e461949"; taskId: string };
+
 type Readable = Pick<KvLike, "get">;
 
-export async function storedConnection(kv: Readable, connectionId: string): Promise<Connection | undefined> {
+export async function storedRecord(kv: Readable, connectionId: string): Promise<StoredRecord | undefined> {
   const key = connectionKey(connectionId);
   const stored = await kv.get(key);
-  return stored === undefined ? undefined : storedAs(ConnectionSchema, key, stored);
+  if (stored === undefined) {
+    return undefined;
+  }
+  const ofE461949 = RecordOfE461949Schema.safeParse(stored);
+  return ofE461949.success ? { kind: "e461949", taskId: ofE461949.data.taskId } : { kind: "connection", connection: storedAs(ConnectionSchema, key, stored) };
 }
 
 // The connection as it is stored, unless it has a tombstone. DELETED writes the
 // tombstone before it deletes anything, so from that write on the connection is gone for every
 // reader, also when DELETED gets no further. The tombstone is read first: a connection that is
 // deleted and created again between the two reads is then read with its new generation.
+// A record of e461949 is of a task that the connector does not know.
 export async function liveConnection(kv: Readable, connectionId: string): Promise<Connection | undefined> {
   if ((await kv.get(tombstoneKey(connectionId))) !== undefined) {
     return undefined;
   }
-  return storedConnection(kv, connectionId);
+  const stored = await storedRecord(kv, connectionId);
+  if (stored?.kind === "e461949") {
+    throw new TaskNotKnown();
+  }
+  return stored?.connection;
 }
 
 // Both reads are a get, which Forge storage answers with what is stored at that moment (reference

@@ -5,7 +5,7 @@ import { StorageError, StoredValueError } from "../../src/adapters/kvs-repo";
 import { ConnectionGone } from "../../src/connector/connection";
 import { SyncInProgress } from "../../src/connector/lease";
 import { knownNameOf } from "../../src/connector/error-name";
-import { TaskNotKnown } from "../../src/connector/handlers";
+import { TaskNotKnown } from "../../src/connector/connection";
 import { AppDataIsReadOnly } from "../../src/connector/read";
 import { SiteUrlUnavailable } from "../../src/connector/site-url";
 import { ConnectorStateUnreadable } from "../../src/connector/stored";

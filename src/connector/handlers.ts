@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { KeyExistsError } from "../adapters/kv-types";
 import { COULD_NOT_COMPLETE } from "../resolvers/handlers";
-import { ConnectionGone, ensureStillConnected, liveConnection, storedConnection, UUID, type Connection } from "./connection";
+import { ConnectionGone, ensureStillConnected, liveConnection, storedRecord, TaskNotKnown, UUID, type Connection } from "./connection";
 import { knownNameOf } from "./error-name";
 import { connectionKey, digestOf, forEachKey, runSequenceKey, scanKey, sequenceShardKeysOfVersion5, taskKey, tombstoneKey } from "./keys";
 import { SyncInProgress, withLease, type LeaseDeps } from "./lease";
@@ -64,15 +64,6 @@ export type ConnectorAnswer = { success: boolean; message?: string };
 
 // The page has this text for a failure without a text of its own; the connector has no other.
 const FAILED: ConnectorAnswer = { success: false, message: COULD_NOT_COMPLETE };
-
-// The task runner was given a task that the connector did not schedule for this connection, or
-// UPDATED found no TaskInfo of the connection for its task.
-export class TaskNotKnown extends Error {
-  constructor() {
-    super("no TaskInfo of this connection is stored for the task");
-    this.name = "TaskNotKnown";
-  }
-}
 
 // A literal with the type of the SDK and no import of its constant: this module is loaded
 // without the Forge runtime. The compiler refuses the text if the SDK does not have it.
@@ -194,13 +185,14 @@ function failureOf(error: unknown): Failure {
 // A connection has one root task, and scheduling under its id
 // again updates the schedule, so a connection that is stored keeps its task id.
 // Every CREATED draws a new generation. Of two CREATED at the same time one writes the record
-// and the other takes what it wrote.
+// and the other takes what it wrote. A record of e461949 is written again in the
+// form of today, with its task id.
 async function storeTheConnection({ kv, newTaskId, newGeneration }: ConnectorDeps, connectionId: string): Promise<Connection> {
   const key = connectionKey(connectionId);
   const generation = newGeneration();
-  const stored = await storedConnection(kv, connectionId);
+  const stored = await storedRecord(kv, connectionId);
   if (stored !== undefined) {
-    const createdAgain = { ...stored, generation };
+    const createdAgain = stored.kind === "connection" ? { ...stored.connection, generation } : { connectionId, taskId: stored.taskId, generation };
     await kv.set(key, createdAgain);
     return createdAgain;
   }
@@ -212,11 +204,11 @@ async function storeTheConnection({ kv, newTaskId, newGeneration }: ConnectorDep
     if (!(error instanceof KeyExistsError)) {
       throw error;
     }
-    const ofTheOther = await storedConnection(kv, connectionId);
-    if (ofTheOther === undefined) {
+    const ofTheOther = await storedRecord(kv, connectionId);
+    if (ofTheOther?.kind !== "connection") {
       throw new ConnectionGone();
     }
-    return ofTheOther;
+    return ofTheOther.connection;
   }
 }
 
@@ -260,12 +252,13 @@ async function scheduleAgain(deps: ConnectorDeps, connectionId: string): Promise
 // The tombstone is written first. A run that is under way reads it before every
 // batch and before every write, and UPDATED reads it, so the connection is gone for both from
 // that write on. The tombstone stays until a CREATED of the same id. The markers of its scans are
-// not listed: they hold the generation of this connection, and expire.
+// not listed: they hold the generation of this connection, and expire. A record
+// of e461949 goes the same way.
 async function forgetConnection(kv: ConnectorKv, connectionId: string): Promise<void> {
   await kv.set(tombstoneKey(connectionId), true);
-  const stored = await storedConnection(kv, connectionId);
+  const stored = await storedRecord(kv, connectionId);
   if (stored !== undefined) {
-    await kv.delete(taskKey(stored.taskId));
+    await kv.delete(taskKey(stored.kind === "connection" ? stored.connection.taskId : stored.taskId));
   }
   await kv.delete(connectionKey(connectionId));
   // The number of its last run goes with it: Teamwork Graph holds no document of the connection
@@ -346,7 +339,8 @@ function failureReasonOf(error: unknown): FailureReason {
   if (error instanceof SyncFailed) {
     return failureReasonOf(error.cause);
   }
-  if (error instanceof ConnectionGone) {
+  // Also a task of a record of e461949.
+  if (error instanceof ConnectionGone || error instanceof TaskNotKnown) {
     return "ENTITY_NOT_FOUND";
   }
   if (error instanceof EveryDocumentRejected || isRefusedByTheSdk(error)) {
