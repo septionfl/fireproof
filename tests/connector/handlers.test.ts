@@ -271,16 +271,100 @@ test("every CREATED draws a new generation, and keeps the task of the connection
   expect(keysOf(kv).filter((key) => key.startsWith("v1:twg:task:"))).toEqual([`v1:twg:task:${TASK_1}`]);
 });
 
-test("CREATED after DELETED removes the tombstone and stores the connection anew", async () => {
-  const { deps, kv } = connectorOf(findingsForGraph(1));
+test("CREATED a minute after DELETED removes the tombstone and stores the connection anew", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  const { deps, kv } = connector;
   await onConnectionChange(deps, change("CREATED"));
   await onConnectionChange(deps, change("DELETED"));
   expect(keysOf(kv)).toEqual([tombstoneKeyOf("connection-1")]);
+  connector.at("2026-12-18T00:01:00.000Z");
 
   expect(await onConnectionChange(deps, change("CREATED"))).toEqual({ success: true });
 
   expect(keysOf(kv)).toEqual([connectionKeyOf("connection-1"), `v1:twg:task:${TASK_2}`]);
   expect(kv.entries().get(connectionKeyOf("connection-1"))).toEqual({ connectionId: "connection-1", taskId: TASK_2, generation: GENERATION_2 });
+});
+
+// What DELETED of development 3.0.0 to 5.2.0 wrote as a tombstone, before CREATED
+// began.
+test("CREATED removes a tombstone that an earlier version wrote without a time", async () => {
+  const { deps, kv } = connectorOf(findingsForGraph(1));
+  await kv.set(tombstoneKeyOf("connection-1"), true);
+
+  expect(await onConnectionChange(deps, change("CREATED"))).toEqual({ success: true });
+
+  expect(keysOf(kv)).toEqual([connectionKeyOf("connection-1"), `v1:twg:task:${TASK_1}`]);
+});
+
+// Review of e461949, M5, and of 796b835, Minor 1 (old): the order that the reviewer reproduced. A
+// CREATED was held, a DELETED of the same connection ended, and the CREATED went on. In 796b835 it
+// deleted the tombstone of that DELETED, and when Teamwork Graph refused its schedule with HTTP
+// 404, the record of the connection and its TaskInfo stayed. CREATED
+// notes the time at which it began, writes the record and the TaskInfo, and then reads the
+// tombstone. A tombstone that was written after CREATED began, by a clock that is less than 30
+// seconds behind (as for the lease, src/connector/lease.ts), is of a DELETED in the middle: CREATED
+// deletes what it wrote, schedules nothing and fails.
+test.each([
+  { name: "before its first read", heldAt: "first read", clockOfDeleted: MIDNIGHT },
+  { name: "after its write of the record", heldAt: "write of the record", clockOfDeleted: MIDNIGHT },
+  { name: "before its first read, with a DELETED whose clock is 29.999 seconds behind", heldAt: "first read", clockOfDeleted: "2026-12-17T23:59:30.001Z" },
+])("a CREATED that is held $name while DELETED ends stores nothing of the connection and schedules nothing", async ({ heldAt, clockOfDeleted }) => {
+  const connector = connectorOf(findingsForGraph(1));
+  connector.graph.failEvery("scheduleOrUpdateTask", 404);
+  const held = gate();
+  let holds = 1;
+  const holdOnce = async (): Promise<void> => {
+    if (holds > 0) {
+      holds -= 1;
+      await held.pass();
+    }
+  };
+  const heldCreated: ConnectorDeps = {
+    ...connector.deps,
+    kv: {
+      ...connector.kv,
+      async get(key) {
+        if (heldAt === "first read") {
+          await holdOnce();
+        }
+        return connector.kv.get(key);
+      },
+      async set(key, value, opts) {
+        await connector.kv.set(key, value, opts);
+        if (heldAt === "write of the record" && key === connectionKeyOf("connection-1")) {
+          await holdOnce();
+        }
+      },
+    },
+  };
+
+  const created = onConnectionChange(heldCreated, change("CREATED"));
+  await held.reached;
+  expect(await onConnectionChange({ ...connector.deps, now: () => clockOfDeleted }, change("DELETED"))).toEqual({ success: true });
+  held.open();
+
+  expect(await created).toEqual(COULD_NOT_COMPLETE);
+  expect(keysOf(connector.kv)).toEqual([tombstoneKeyOf("connection-1")]);
+  expect(connector.graph.requests.scheduleOrUpdateTask).toEqual([]);
+  expect(connector.lines).toEqual([{ handler: "onConnectionChange", error: "ConnectionGone" }]);
+});
+
+// The cost of the 30 seconds. CREATED
+// cannot tell a DELETED in its middle, by a clock that is behind, from a DELETED that ended less
+// than 30 seconds before it began, so it fails for both.
+test.each([
+  { after: "29 seconds", at: "2026-12-18T00:00:29.000Z", answer: COULD_NOT_COMPLETE, keys: [tombstoneKeyOf("connection-1")], schedules: 1 },
+  { after: "30 seconds", at: "2026-12-18T00:00:30.000Z", answer: { success: true }, keys: [connectionKeyOf("connection-1"), `v1:twg:task:${TASK_2}`], schedules: 2 },
+])("a CREATED $after after a DELETED of the same connection, by the same clock, answers as a reconnect may", async ({ at, answer, keys, schedules }) => {
+  const connector = connectorOf(findingsForGraph(1));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  await onConnectionChange(connector.deps, change("DELETED"));
+  connector.at(at);
+
+  expect(await onConnectionChange(connector.deps, change("CREATED"))).toEqual(answer);
+
+  expect(keysOf(connector.kv)).toEqual(keys);
+  expect(connector.graph.requests.scheduleOrUpdateTask).toHaveLength(schedules);
 });
 
 // Review of f1fc994, n1: one of the two writes the record of the connection, and the other takes
@@ -379,7 +463,8 @@ test("DELETED leaves a tombstone of the connection, removes what the connector s
   // of the connection that is gone, and Forge storage deletes them after their 24 hours.
   const markers = [scanKeyOf("connection-1", "scan-1"), scanKeyOf("connection-1", "scan-2")];
   expect(keysOf(kv)).toEqual([...ofTheOtherConnection, ...markers, tombstoneKeyOf("connection-1")].sort());
-  expect(kv.entries().get(tombstoneKeyOf("connection-1"))).toBe(true);
+  // The tombstone holds the time of DELETED in milliseconds, here MIDNIGHT.
+  expect(kv.entries().get(tombstoneKeyOf("connection-1"))).toEqual({ deletedAt: 1797552000000 });
   expect(Object.keys(graph.requests).sort()).toEqual(["scheduleOrUpdateTask", "setObjects", "updateTaskStatus"]);
   expect(graph.requests.setObjects).toHaveLength(sentBefore);
   expect(graph.requests.scheduleOrUpdateTask).toHaveLength(2);
@@ -1659,6 +1744,8 @@ test("a run whose connection is deleted and created again while it runs sends no
       async setObjects(request) {
         const answer = await connector.graph.port.setObjects(request);
         await onConnectionChange(connector.deps, change("DELETED"));
+        // A CREATED within 30 seconds of a DELETED fails.
+        connector.at("2026-12-18T00:01:00.000Z");
         await onConnectionChange(connector.deps, change("CREATED"));
         return answer;
       },

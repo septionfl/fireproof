@@ -220,14 +220,54 @@ async function scheduleTheTask({ graph }: ConnectorDeps, { connectionId, taskId 
   }
 }
 
+// A tombstone holds the time of its DELETED, in milliseconds by the clock of that
+// DELETED. Development 3.0.0 to 5.2.0 wrote true.
+const TombstoneSchema = z.union([z.literal(true), z.strictObject({ deletedAt: z.number().int() })]);
+
+// As for the lease (src/connector/lease.ts), the clocks of two functions at the same
+// time are less than half a minute apart.
+const CLOCKS_APART_MS = 30 * 1000;
+
+// A tombstone of a DELETED that came after
+// a CREATED began. A tombstone of before is that of a connection that is connected again. One of
+// less than half a minute before cannot be told from one of a DELETED in the middle by a clock that
+// is behind, and counts as one.
+function isOfADeletedInTheMiddle(tombstone: z.infer<typeof TombstoneSchema>, createdAt: number): boolean {
+  return tombstone !== true && tombstone.deletedAt > createdAt - CLOCKS_APART_MS;
+}
+
+// What a CREATED wrote, unless a later CREATED has written the connection with another generation
+// since.
+async function undoTheConnection(kv: ConnectorKv, connection: Connection): Promise<void> {
+  const stored = await storedRecord(kv, connection.connectionId);
+  if (stored?.kind === "connection" && stored.connection.generation !== connection.generation) {
+    return;
+  }
+  await kv.delete(taskKey(connection.taskId));
+  await kv.delete(connectionKey(connection.connectionId));
+}
+
 // CREATED. The tombstone of an earlier DELETED goes once the record is stored, and
 // from then on the connection is there for a run of the task.
+// CREATED writes the record and the TaskInfo, and reads the tombstone after them, as a
+// run writes its lease before it reads the leases of others. A DELETED that came after CREATED
+// began has written its tombstone before that read, or reads the record after it and deletes it.
+// In the first case CREATED deletes what it wrote, schedules nothing and fails.
 async function connect(deps: ConnectorDeps, connectionId: string): Promise<void> {
+  const createdAt = Date.parse(deps.now());
   const connection = await storeTheConnection(deps, connectionId);
-  await deps.kv.delete(tombstoneKey(connectionId));
   // The task runner reads the TaskInfo, so it is written before
   // a task can run.
   await deps.kv.set(taskKey(connection.taskId), { taskId: connection.taskId, connection: digestOf(connectionId), taskType: FULL_INGESTION });
+  const key = tombstoneKey(connectionId);
+  const tombstone = await deps.kv.get(key);
+  if (tombstone !== undefined) {
+    if (isOfADeletedInTheMiddle(storedAs(TombstoneSchema, key, tombstone), createdAt)) {
+      await undoTheConnection(deps.kv, connection);
+      throw new ConnectionGone();
+    }
+    await deps.kv.delete(key);
+  }
   await scheduleTheTask(deps, connection);
 }
 
@@ -253,9 +293,9 @@ async function scheduleAgain(deps: ConnectorDeps, connectionId: string): Promise
 // batch and before every write, and UPDATED reads it, so the connection is gone for both from
 // that write on. The tombstone stays until a CREATED of the same id. The markers of its scans are
 // not listed: they hold the generation of this connection, and expire. A record
-// of e461949 goes the same way.
-async function forgetConnection(kv: ConnectorKv, connectionId: string): Promise<void> {
-  await kv.set(tombstoneKey(connectionId), true);
+// of e461949 goes the same way, and the tombstone holds the time of the DELETED.
+async function forgetConnection({ kv, now }: ConnectorDeps, connectionId: string): Promise<void> {
+  await kv.set(tombstoneKey(connectionId), { deletedAt: Date.parse(now()) });
   const stored = await storedRecord(kv, connectionId);
   if (stored !== undefined) {
     await kv.delete(taskKey(stored.kind === "connection" ? stored.connection.taskId : stored.taskId));
@@ -286,7 +326,7 @@ export async function onConnectionChange(deps: ConnectorDeps, request: unknown):
         await scheduleAgain(deps, connectionId);
         break;
       case "DELETED":
-        await forgetConnection(deps.kv, connectionId);
+        await forgetConnection(deps, connectionId);
         break;
     }
     return { success: true };
