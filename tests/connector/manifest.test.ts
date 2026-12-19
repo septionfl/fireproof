@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 import { expect, test } from "vitest";
 
@@ -52,12 +52,25 @@ test("the two functions of the connector are the two exports of its entry", () =
   expect(Object.keys(entry).sort()).toEqual(["onConnectionChange", "taskRunner"]);
 });
 
-// Spec "Manifest" had three scopes of Teamwork Graph. The connector deletes no
-// document, so the scope to delete is not asked for. No egress. The whole list of scopes is held
-// by tests/resolvers/issue-panel.test.ts.
-test("the manifest has the scopes of Teamwork Graph to read and to write, none to delete, and no egress", () => {
-  expect(lines.filter((line) => line.startsWith("    - ") && line.includes(":object:"))).toEqual(["    - read:object:jira", "    - write:object:jira"]);
+// Spec "Manifest": three scopes of Teamwork Graph. The previous manifest left out the scope to delete,
+// because the connector deletes no document. On a tenant Teamwork
+// Graph then refused scheduleOrUpdateTask with HTTP 401, and the manifest reference of Atlassian
+// lists the three scopes as required, so the scope to delete is asked for again. No egress. The
+// whole list of scopes is held by tests/resolvers/issue-panel.test.ts.
+test("the manifest has the three scopes of Teamwork Graph, and no egress", () => {
+  expect(lines.filter((line) => line.startsWith("    - ") && line.includes(":object:"))).toEqual(["    - read:object:jira", "    - write:object:jira", "    - delete:object:jira"]);
   expect(lines.filter((line) => line.trim() === "external:")).toEqual([]);
+});
+
+// The scope to delete is there because the platform requires it, and the connector
+// stays an upsert. Its port has no call that deletes (src/connector/ports.ts); this holds the
+// same for a call that would go past the port.
+test("no file of the connector names a call of Teamwork Graph that deletes", () => {
+  const folder = new URL("../../src/connector/", import.meta.url);
+  const files = readdirSync(folder).filter((name) => name.endsWith(".ts"));
+
+  expect(files).toContain("sync.ts");
+  expect(files.filter((name) => /\.delete[A-Z]|deleteObjects|deleteUsers|deleteGroups/.test(readFileSync(new URL(name, folder), "utf8")))).toEqual([]);
 });
 
 // The URL of an icon shows a file only if the repository holds it at that path.
