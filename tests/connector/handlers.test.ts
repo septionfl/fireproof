@@ -217,6 +217,35 @@ test("UPDATED of a connection whose TaskInfo names another connection fails and 
   expect(lines).toEqual([{ handler: "onConnectionChange", error: "TaskNotKnown" }]);
 });
 
+// Review of 796b835, Minor 2 (new): a TaskInfo under the key of task 1 whose own task id is task
+// 2 named the right connection, and UPDATED scheduled task 1 and its run synced.
+// The task id in the TaskInfo is the task id of its key.
+test.each([
+  {
+    name: "UPDATED fails and schedules nothing",
+    act: (deps: ConnectorDeps) => onConnectionChange(deps, change("UPDATED")),
+    line: { handler: "onConnectionChange", error: "TaskNotKnown" },
+    statuses: [],
+  },
+  {
+    name: "a run of the task is reported as not found and syncs nothing",
+    act: (deps: ConnectorDeps) => taskRunner(deps, run("scan-1", "execution-1")),
+    line: { handler: "taskRunner", error: "TaskNotKnown" },
+    statuses: [["failure", "ENTITY_NOT_FOUND"]],
+  },
+])("with a TaskInfo whose task id is not that of its key, $name", async ({ act, line, statuses }) => {
+  const { deps, graph, kv, lines } = connectorOf(findingsForGraph(1));
+  await onConnectionChange(deps, change("CREATED"));
+  await kv.set(`v1:twg:task:${TASK_1}`, { taskId: TASK_2, connection: sha256("connection-1"), taskType: "entity_ingestion_full" });
+
+  expect(await act(deps)).toEqual(COULD_NOT_COMPLETE);
+
+  expect(graph.requests.scheduleOrUpdateTask).toHaveLength(1);
+  expect(graph.requests.setObjects).toEqual([]);
+  expect(statusesOf(graph)).toEqual(statuses);
+  expect(lines).toEqual([line]);
+});
+
 // A DELETED that wrote its tombstone and did not get further leaves the record of the connection.
 test("UPDATED of a connection that has a tombstone schedules nothing", async () => {
   const { deps, graph, kv, lines } = connectorOf(findingsForGraph(1));

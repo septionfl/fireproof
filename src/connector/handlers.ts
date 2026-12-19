@@ -358,10 +358,16 @@ function failureReasonOf(error: unknown): FailureReason {
   return "RETRYABLE_ERROR";
 }
 
+// A TaskInfo is of the task of its key, and names the
+// connection by its digest.
 async function isTaskOfTheConnection(kv: Reads, { taskId, connectionId }: Pick<TaskRun, "taskId" | "connectionId">): Promise<boolean> {
   const key = taskKey(taskId);
   const stored = await kv.get(key);
-  return stored !== undefined && storedAs(TaskInfoSchema, key, stored).connection === digestOf(connectionId);
+  if (stored === undefined) {
+    return false;
+  }
+  const info = storedAs(TaskInfoSchema, key, stored);
+  return info.taskId === taskId && info.connection === digestOf(connectionId);
 }
 
 // The connection of a run, as it is stored at the start of the run. The run holds
