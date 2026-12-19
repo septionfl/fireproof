@@ -40,8 +40,9 @@ export function runSequenceKey(connectionId: string): string {
 }
 
 // Development 5.0.0 (7a9eef4) stored the numbers of the documents of a connection
-// in these 16 shards, and was deployed. No code reads them any more. DELETED deletes them, so that
-// a disconnect leaves nothing of that version on a site that ran it.
+// in these 16 shards, and was deployed. The first run that stores a record of its
+// number reads them (src/connector/sequence.ts); no run after it does. DELETED deletes them, so
+// that a disconnect leaves nothing of that version on a site that ran it.
 const SHARDS_OF_VERSION_5 = Array.from({ length: 16 }, (_, index) => index.toString(16));
 
 export function sequenceShardKeysOfVersion5(connectionId: string): string[] {

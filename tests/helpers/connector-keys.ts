@@ -33,3 +33,13 @@ export function tombstoneKeyOf(connectionId: string): string {
 export function runSequenceKeyOf(connectionId: string): string {
   return `v1:twg:runsequence:${sha256(connectionId)}`;
 }
+
+// Development 5.0.0 (7a9eef4) stored the numbers of the documents of a connection
+// in 16 shards; the shard of a document is the first hex digit of the SHA-256 of its id.
+export function shardKeysOfVersion5Of(connectionId: string): string[] {
+  return Array.from({ length: 16 }, (_, index) => `v1:twg:sequence:${sha256(connectionId)}:${index.toString(16)}`);
+}
+
+export function shardKeyOfVersion5Of(connectionId: string, documentId: string): string {
+  return `v1:twg:sequence:${sha256(connectionId)}:${sha256(documentId).slice(0, 1)}`;
+}

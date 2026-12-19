@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { ConnectionGone } from "../../src/connector/connection";
 import type { GraphDocumentContent } from "../../src/connector/map";
 import { reserveSequenceOfTheRun, sequenceOfTheRun } from "../../src/connector/sequence";
-import { connectionKeyOf, runSequenceKeyOf, tombstoneKeyOf } from "../helpers/connector-keys";
+import { connectionKeyOf, runSequenceKeyOf, shardKeyOfVersion5Of, shardKeysOfVersion5Of, tombstoneKeyOf } from "../helpers/connector-keys";
 import { fakeKv } from "../helpers/fake-kv";
 import { observedKv } from "../helpers/observed-kv";
 
@@ -85,14 +85,66 @@ test("the number of a run is stored in one record of its connection, and the nex
 });
 
 // The record is read with a get, and the connection is read again before the
-// write (review of e461949, M5).
+// write (review of e461949, M5). While no record is stored, the 16 shards of
+// development 5.0.0 are read too.
 test("the record is read with a get, and the tombstone and the record of the connection are read before it is written", async () => {
   const observed = observedKv(fakeKv(connectedStorage()));
 
   await reserveSequenceOfTheRun(observed.kv, CONNECTION, [content()], MIDNIGHT);
 
-  expect(observed.gets).toEqual([runSequenceKeyOf("connection-1"), tombstoneKeyOf("connection-1"), connectionKeyOf("connection-1")]);
+  expect(observed.gets).toEqual([runSequenceKeyOf("connection-1"), ...shardKeysOfVersion5Of("connection-1"), tombstoneKeyOf("connection-1"), connectionKeyOf("connection-1")]);
   expect(observed.sets).toEqual([runSequenceKeyOf("connection-1")]);
+});
+
+// The shards are read once, by the first run that stores a record.
+test("once a record is stored, the shards of 5.0.0 are not read", async () => {
+  const stored = connectedStorage();
+  stored.set(runSequenceKeyOf("connection-1"), { lastRunSequence: 1797552000000 });
+  const observed = observedKv(fakeKv(stored));
+
+  await reserveSequenceOfTheRun(observed.kv, CONNECTION, [content()], MIDNIGHT);
+
+  expect(observed.gets).toEqual([runSequenceKeyOf("connection-1"), tombstoneKeyOf("connection-1"), connectionKeyOf("connection-1")]);
+});
+
+// What development 5.0.0 stored for these documents: for each the digest of what it sent and the
+// number that it gave, in the shard of the document.
+function shardsOfVersion5(connectionId: string, numbers: Record<string, number>): Map<string, unknown> {
+  const shards = new Map<string, Record<string, { digest: string; sequence: number }>>();
+  for (const [documentId, sequence] of Object.entries(numbers)) {
+    const key = shardKeyOfVersion5Of(connectionId, documentId);
+    shards.set(key, { ...shards.get(key), [documentId]: { digest: `digest of ${documentId}`, sequence } });
+  }
+  return shards;
+}
+
+// Review of 796b835, Minor 1 (new): development 5.0.0 sent documents with numbers that it kept
+// per document, and the first run of a later version stored no record yet. In 796b835 that run
+// could send a document with the number that 5.0.0 had sent it with, and Teamwork Graph kept the
+// document of 5.0.0. While no record is stored, the greatest number
+// in the shards of 5.0.0 is the number of the run before.
+test("the first run after development 5.0.0 has a number above every number in the shards of that version", async () => {
+  const stored = new Map([
+    ...connectedStorage(),
+    ...shardsOfVersion5("connection-1", { "10000-f_001": 1797552000000, "10000-f_002": 1797552010000, "10001-f_003": 1797552004000, "10001-f_004": 1797552009000 }),
+    ...shardsOfVersion5("connection-2", { "10000-f_001": 1797559999999 }),
+  ]);
+  const kv = fakeKv(stored);
+
+  expect(await reserveSequenceOfTheRun(kv, CONNECTION, [content("2026-12-18T00:00:10.000Z")], "2026-12-18T00:00:09.000Z")).toBe(1797552010001);
+
+  expect(stored.get(runSequenceKeyOf("connection-1"))).toEqual({ lastRunSequence: 1797552010001 });
+});
+
+test("a shard of 5.0.0 that is not what that version wrote fails the run with its key before anything is stored", async () => {
+  const stored = connectedStorage();
+  const key = shardKeyOfVersion5Of("connection-1", "10000-f_001");
+  stored.set(key, { "10000-f_001": { sequence: 1797552000000 } });
+  const kv = fakeKv(stored);
+
+  await expect(reserveSequenceOfTheRun(kv, CONNECTION, [content()], MIDNIGHT)).rejects.toMatchObject({ name: "ConnectorStateUnreadable", key });
+
+  expect(stored.has(runSequenceKeyOf("connection-1"))).toBe(false);
 });
 
 test.each([
