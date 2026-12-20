@@ -71,6 +71,7 @@ async function connectedSiteWithTheSample(): Promise<Site> {
     now,
     newTaskId: () => TASK,
     newGeneration: () => "00000000-0000-4000-9000-000000000001",
+    newTombstoneId: () => "00000000-0000-4000-a000-000000000001",
     newLeaseOwner: () => {
       owners += 1;
       return `owner-${String(owners)}`;

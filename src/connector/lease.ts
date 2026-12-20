@@ -7,6 +7,8 @@ import { storedAs } from "./stored";
 
 // One writer for each connection. A run of the task works only while it holds the
 // lease of its connection, so no two runs read the findings and send them at the same time.
+// So does every change of the connection (src/connector/handlers.ts); the function of
+// a change has 25 seconds, less than a lease lasts.
 //
 // Forge storage has no write that depends on the value that is stored, only one that fails when
 // the key is stored, and it deletes a value that expires up to 48 hours after its time (reference

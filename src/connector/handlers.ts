@@ -1,9 +1,8 @@
 import type { types } from "@forge/teamwork-graph";
 import { z } from "zod";
 
-import { KeyExistsError } from "../adapters/kv-types";
 import { COULD_NOT_COMPLETE } from "../resolvers/handlers";
-import { ConnectionGone, ensureStillConnected, liveConnection, storedRecord, TaskNotKnown, UUID, type Connection } from "./connection";
+import { ConnectionGone, ensureStillConnected, liveConnection, storedRecord, TaskNotKnown, UUID, type Connection, type StoredRecord } from "./connection";
 import { knownNameOf } from "./error-name";
 import { connectionKey, digestOf, forEachKey, runSequenceKey, scanKey, sequenceShardKeysOfVersion5, taskKey, tombstoneKey } from "./keys";
 import { SyncInProgress, withLease, type LeaseDeps } from "./lease";
@@ -19,9 +18,12 @@ export type ConnectorDeps = SyncDeps & {
   newTaskId: () => string;
   // The generation of a connection, a UUID.
   newGeneration: () => string;
+  // The id of the tombstone of one DELETED, a UUID.
+  newTombstoneId: () => string;
   // The owner of a lease, a UUID of one invocation (src/connector/lease.ts).
   newLeaseOwner: () => string;
-  // The pause before a read of the storage is tried again.
+  // The pause before a read of the storage, or the lease of a change, is
+  // tried again.
   pause: Pause;
   log: (line: ConnectorLogLine) => void;
 };
@@ -184,32 +186,17 @@ function failureOf(error: unknown): Failure {
 
 // A connection has one root task, and scheduling under its id
 // again updates the schedule, so a connection that is stored keeps its task id.
-// Every CREATED draws a new generation. Of two CREATED at the same time one writes the record
-// and the other takes what it wrote. A record of e461949 is written again in the
-// form of today, with its task id.
-async function storeTheConnection({ kv, newTaskId, newGeneration }: ConnectorDeps, connectionId: string): Promise<Connection> {
-  const key = connectionKey(connectionId);
+// Every CREATED draws a new generation. A record of e461949 is written again in the
+// form of today, with its task id. A connection that is stored keeps the tombstone
+// after which it was created; a new one names the tombstone that this CREATED deleted.
+async function storeTheConnection({ kv, newTaskId, newGeneration }: ConnectorDeps, connectionId: string, stored: StoredRecord | undefined, createdAfter: string | undefined): Promise<Connection> {
   const generation = newGeneration();
-  const stored = await storedRecord(kv, connectionId);
-  if (stored !== undefined) {
-    const createdAgain = stored.kind === "connection" ? { ...stored.connection, generation } : { connectionId, taskId: stored.taskId, generation };
-    await kv.set(key, createdAgain);
-    return createdAgain;
-  }
-  const created = { connectionId, taskId: newTaskId(), generation };
-  try {
-    await kv.set(key, created, { failIfExists: true });
-    return created;
-  } catch (error) {
-    if (!(error instanceof KeyExistsError)) {
-      throw error;
-    }
-    const ofTheOther = await storedRecord(kv, connectionId);
-    if (ofTheOther?.kind !== "connection") {
-      throw new ConnectionGone();
-    }
-    return ofTheOther.connection;
-  }
+  const connection: Connection =
+    stored?.kind === "connection"
+      ? { ...stored.connection, generation }
+      : { connectionId, taskId: stored?.taskId ?? newTaskId(), generation, ...(createdAfter === undefined ? {} : { createdAfter }) };
+  await kv.set(connectionKey(connectionId), connection);
+  return connection;
 }
 
 async function scheduleTheTask({ graph }: ConnectorDeps, { connectionId, taskId }: Connection): Promise<void> {
@@ -220,90 +207,135 @@ async function scheduleTheTask({ graph }: ConnectorDeps, { connectionId, taskId 
   }
 }
 
-// A tombstone holds the time of its DELETED, in milliseconds by the clock of that
-// DELETED. Development 3.0.0 to 5.2.0 wrote true.
-const TombstoneSchema = z.union([z.literal(true), z.strictObject({ deletedAt: z.number().int() })]);
+// A tombstone holds an id of its DELETED, a UUID, and the time of the
+// DELETED in milliseconds by the clock of that DELETED. Development 4.0.0 to 5.2.0 wrote true
+// (review of 8bb186e, Minor 4).
+const TombstoneSchema = z.union([z.literal(true), z.strictObject({ id: z.string().regex(UUID), deletedAt: z.number().int() })]);
+
+type Tombstone = z.infer<typeof TombstoneSchema>;
+
+async function storedTombstone(kv: Reads, connectionId: string): Promise<Tombstone | undefined> {
+  const key = tombstoneKey(connectionId);
+  const stored = await kv.get(key);
+  return stored === undefined ? undefined : storedAs(TombstoneSchema, key, stored);
+}
 
 // As for the lease (src/connector/lease.ts), the clocks of two functions at the same
 // time are less than half a minute apart.
 const CLOCKS_APART_MS = 30 * 1000;
 
-// A tombstone of a DELETED that came after
-// a CREATED began. A tombstone of before is that of a connection that is connected again. One of
-// less than half a minute before cannot be told from one of a DELETED in the middle by a clock that
-// is behind, and counts as one.
-function isOfADeletedInTheMiddle(tombstone: z.infer<typeof TombstoneSchema>, createdAt: number): boolean {
+// A tombstone that was written less than half a minute before a
+// CREATED began, by the clocks of the two, cannot be told from one of a DELETED in the middle of
+// that CREATED by a clock that is behind, and counts as one.
+function isOfAnOverlappingDeleted(tombstone: Tombstone, createdAt: number): boolean {
   return tombstone !== true && tombstone.deletedAt > createdAt - CLOCKS_APART_MS;
 }
 
-// What a CREATED wrote, unless a later CREATED has written the connection with another generation
-// since.
-async function undoTheConnection(kv: ConnectorKv, connection: Connection): Promise<void> {
-  const stored = await storedRecord(kv, connection.connectionId);
-  if (stored?.kind === "connection" && stored.connection.generation !== connection.generation) {
-    return;
+// Every change of a connection holds the lease of the connection, as
+// a run of its task does (src/connector/lease.ts), so the changes of one connection come one after
+// the other. A change that finds the lease held tries again. The function behind
+// onConnectionChange has the 25 seconds of an invocation (Forge, invocation limits), so a change
+// tries 8 times, with 2 seconds between two tries.
+const LEASE_TRIES = 8;
+const PAUSE_BETWEEN_LEASE_TRIES_MS = 2000;
+
+async function underTheLease(deps: ConnectorDeps, connectionId: string, work: () => Promise<void>): Promise<void> {
+  for (let tried = 1; ; tried += 1) {
+    try {
+      await withLease(leaseOf(deps, "onConnectionChange"), connectionId, work);
+      return;
+    } catch (error) {
+      if (!(error instanceof SyncInProgress) || tried === LEASE_TRIES) {
+        throw error;
+      }
+    }
+    await deps.pause(PAUSE_BETWEEN_LEASE_TRIES_MS);
   }
-  await kv.delete(taskKey(connection.taskId));
-  await kv.delete(connectionKey(connection.connectionId));
 }
 
-// CREATED. The tombstone of an earlier DELETED goes once the record is stored, and
-// from then on the connection is there for a run of the task.
-// CREATED writes the record and the TaskInfo, and reads the tombstone after them, as a
-// run writes its lease before it reads the leases of others. A DELETED that came after CREATED
-// began has written its tombstone before that read, or reads the record after it and deletes it.
-// In the first case CREATED deletes what it wrote, schedules nothing and fails.
+// Atlassian deletes the data of the graph when a connection is
+// deleted, so only what the connector stored for it goes: its TaskInfo, its record, the number of
+// its last run and the shards that development 5.0.0 stored. The markers of its
+// scans are not listed: they hold the generation of the connection, and expire. A
+// record of e461949 goes the same way.
+async function clearTheState(kv: ConnectorKv, connectionId: string, stored: StoredRecord | undefined): Promise<void> {
+  if (stored !== undefined) {
+    await kv.delete(taskKey(stored.kind === "connection" ? stored.connection.taskId : stored.taskId));
+  }
+  await kv.delete(connectionKey(connectionId));
+  await forEachKey([runSequenceKey(connectionId), ...sequenceShardKeysOfVersion5(connectionId)], (key) => kv.delete(key));
+}
+
+// CREATED. CREATED reads the
+// tombstone and the record under the lease, and decides before it writes anything, so it has
+// nothing to undo. A tombstone of a DELETED that overlaps it fails it. Any other tombstone is of a
+// connection that is connected again: what a DELETED that did not get the lease left goes, then
+// the tombstone, and then the record and the TaskInfo are written. The task is scheduled under the
+// lease too, so a DELETED clears the state after it.
 async function connect(deps: ConnectorDeps, connectionId: string): Promise<void> {
   const createdAt = Date.parse(deps.now());
-  const connection = await storeTheConnection(deps, connectionId);
-  // The task runner reads the TaskInfo, so it is written before
-  // a task can run.
-  await deps.kv.set(taskKey(connection.taskId), { taskId: connection.taskId, connection: digestOf(connectionId), taskType: FULL_INGESTION });
-  const key = tombstoneKey(connectionId);
-  const tombstone = await deps.kv.get(key);
-  if (tombstone !== undefined) {
-    if (isOfADeletedInTheMiddle(storedAs(TombstoneSchema, key, tombstone), createdAt)) {
-      await undoTheConnection(deps.kv, connection);
-      throw new ConnectionGone();
+  await underTheLease(deps, connectionId, async () => {
+    const tombstone = await storedTombstone(deps.kv, connectionId);
+    let stored = await storedRecord(deps.kv, connectionId);
+    if (tombstone !== undefined) {
+      if (isOfAnOverlappingDeleted(tombstone, createdAt)) {
+        throw new ConnectionGone();
+      }
+      await clearTheState(deps.kv, connectionId, stored);
+      stored = undefined;
+      await deps.kv.delete(tombstoneKey(connectionId));
     }
-    await deps.kv.delete(key);
-  }
-  await scheduleTheTask(deps, connection);
+    const connection = await storeTheConnection(deps, connectionId, stored, tombstone === true ? undefined : tombstone?.id);
+    // The task runner reads the TaskInfo, so it is written before
+    // a task can run.
+    await deps.kv.set(taskKey(connection.taskId), { taskId: connection.taskId, connection: digestOf(connectionId), taskType: FULL_INGESTION });
+    await scheduleTheTask(deps, connection);
+  });
 }
 
 // UPDATED. It writes nothing, so an UPDATED that goes on
 // after a DELETED cannot bring anything of the connection back. A connection that is not stored,
 // or has a tombstone, is not scheduled. Neither is a
 // task whose TaskInfo is not stored for the connection, as after a CREATED whose write of the
-// TaskInfo failed; every run of it would fail.
+// TaskInfo failed; every run of it would fail. It reads under the lease.
 async function scheduleAgain(deps: ConnectorDeps, connectionId: string): Promise<void> {
-  const connection = await liveConnection(deps.kv, connectionId);
-  if (connection === undefined) {
-    throw new ConnectionGone();
-  }
-  if (!(await isTaskOfTheConnection(deps.kv, { taskId: connection.taskId, connectionId }))) {
-    throw new TaskNotKnown();
-  }
-  await scheduleTheTask(deps, connection);
+  await underTheLease(deps, connectionId, async () => {
+    const connection = await liveConnection(deps.kv, connectionId);
+    if (connection === undefined) {
+      throw new ConnectionGone();
+    }
+    if (!(await isTaskOfTheConnection(deps.kv, { taskId: connection.taskId, connectionId }))) {
+      throw new TaskNotKnown();
+    }
+    await scheduleTheTask(deps, connection);
+  });
 }
 
-// DELETED. Atlassian deletes the data of the graph when a
-// connection is deleted, so only what the connector stored for it goes.
-// The tombstone is written first. A run that is under way reads it before every
-// batch and before every write, and UPDATED reads it, so the connection is gone for both from
-// that write on. The tombstone stays until a CREATED of the same id. The markers of its scans are
-// not listed: they hold the generation of this connection, and expire. A record
-// of e461949 goes the same way, and the tombstone holds the time of the DELETED.
-async function forgetConnection({ kv, now }: ConnectorDeps, connectionId: string): Promise<void> {
-  await kv.set(tombstoneKey(connectionId), { deletedAt: Date.parse(now()) });
-  const stored = await storedRecord(kv, connectionId);
-  if (stored !== undefined) {
-    await kv.delete(taskKey(stored.kind === "connection" ? stored.connection.taskId : stored.taskId));
-  }
-  await kv.delete(connectionKey(connectionId));
-  // The number of its last run goes with it: Teamwork Graph holds no document of the connection
-  // any more. So do the shards that development 5.0.0 stored.
-  await forEachKey([runSequenceKey(connectionId), ...sequenceShardKeysOfVersion5(connectionId)], (key) => kv.delete(key));
+// DELETED. The tombstone is written first. A run that is
+// under way reads it before every batch and before every write, and UPDATED and CREATED read it,
+// so the connection is gone for all of them from that write on, also when DELETED gets no
+// further. It is written without the lease, so that a run that holds
+// the lease stops, and DELETED clears the state under the lease. A DELETED that does not get the
+// lease fails; its tombstone stays, and the next CREATED clears what is left.
+//
+//  Forge storage has no delete that
+// depends on the value that is stored, so a CREATED that read an older tombstone may have deleted
+// this one before DELETED gets the lease. Under the lease DELETED writes its tombstone again,
+// unless the record names it as the tombstone after which the connection was created.
+async function forgetConnection(deps: ConnectorDeps, connectionId: string): Promise<void> {
+  const key = tombstoneKey(connectionId);
+  const tombstone = { id: deps.newTombstoneId(), deletedAt: Date.parse(deps.now()) };
+  await deps.kv.set(key, tombstone);
+  await underTheLease(deps, connectionId, async () => {
+    const stored = await storedRecord(deps.kv, connectionId);
+    if (stored?.kind === "connection" && stored.connection.createdAfter === tombstone.id) {
+      return;
+    }
+    if ((await deps.kv.get(key)) === undefined) {
+      await deps.kv.set(key, tombstone);
+    }
+    await clearTheState(deps.kv, connectionId, stored);
+  });
 }
 
 // The function behind datasource.onConnectionChange. request is the first argument of the
@@ -429,15 +461,15 @@ async function isDone(kv: Reads, ofTheScan: string, { generation }: Connection):
 // lists the markers of a connection.
 const MARKER_KEPT_HOURS = 24;
 
-function leaseOf({ kv, now, newLeaseOwner, log }: ConnectorDeps): LeaseDeps {
+function leaseOf({ kv, now, newLeaseOwner, log }: ConnectorDeps, handler: HandlerName): LeaseDeps {
   return {
     kv,
     now,
     newLeaseOwner,
-    // Review of e461949, Minor 1: a line of its own. What the sync gave or threw is logged and
+    // Review of e461949, Minor 1: a line of its own. What the work gave or threw is logged and
     // reported as it is.
     leaseNotReleased: (error) => {
-      log({ handler: "taskRunner", ...failureOf(error), step: "releaseLease" });
+      log({ handler, ...failureOf(error), step: "releaseLease" });
     },
   };
 }
@@ -496,7 +528,7 @@ async function outcomeOf(deps: ConnectorDeps, run: TaskRun): Promise<TaskOutcome
     // withLease throws SyncInProgress then, which is reported as a failure to try again, unless
     // the marker of the scan is stored by then.
     try {
-      await withLease(leaseOf(deps), run.connectionId, () => syncOfTheScan(deps, reads, connection, ofTheScan));
+      await withLease(leaseOf(deps, "taskRunner"), run.connectionId, () => syncOfTheScan(deps, reads, connection, ofTheScan));
     } catch (error) {
       if (error instanceof SyncInProgress && (await isDone(reads, ofTheScan, connection))) {
         return { status: "success" };

@@ -11,7 +11,9 @@ export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 // nowhere else. Generation is a UUID that every CREATED
 // draws anew. A run of the task holds the generation of its start, so a connection that was
 // deleted and created again under the same id is not the connection of that run.
-const ConnectionSchema = z.strictObject({ connectionId: z.string(), taskId: z.string().regex(UUID), generation: z.string() });
+// createdAfter is the id of the tombstone that the CREATED of the
+// connection found and deleted, so a DELETED can tell that the connection came after it.
+const ConnectionSchema = z.strictObject({ connectionId: z.string(), taskId: z.string().regex(UUID), generation: z.string(), createdAfter: z.string().regex(UUID).optional() });
 
 export type Connection = z.infer<typeof ConnectionSchema>;
 
