@@ -18,14 +18,14 @@ function isPrimitiveType(type: string): boolean {
   return /^[a-z]/.test(type);
 }
 
-// Review of Task 10, finding 1: an element without a type (one that has a contentReference, for
-// example) is no candidate, and every() alone would let an empty list through.
+// An element without a type (one that has a contentReference, for example) is no candidate, and
+// every() alone would let an empty list through.
 function isOneKindOfType(types: readonly string[]): boolean {
   return types.length > 0 && (types.every(isPrimitiveType) || types.every((type) => !isPrimitiveType(type)));
 }
 
-// Review of Task 10, finding 2: the registry compares types sorted (plan Task 7, rule 4 of
-// resolveConstraint), so the filter does too.
+// The registry compares types sorted (plan Task 7, rule 4 of resolveConstraint), so the filter
+// does too.
 function haveSameMembers(left: readonly string[], right: readonly string[]): boolean {
   const sortedLeft = [...left].sort();
   const sortedRight = [...right].sort();
@@ -78,8 +78,8 @@ export function findTighteningCandidates(pairs: SpecPair[]): Candidate[] {
 
 // D-01: a claim gets its JSON form from base.max of the element ("1" is SINGLE, anything else is
 // ARRAY), and normalizeSnapshot leaves base out, so the CLI reads it from the file.
-// Review of Task 10, finding 3: each element is read on its own, so an element without a readable
-// base.max is the only one that is printed as unknown.
+// Each element is read on its own, so an element without a readable base.max is the only one that
+// is printed as unknown.
 const ElementListSchema = z.object({ snapshot: z.object({ element: z.array(z.unknown()) }) });
 const ElementBaseMaxSchema = z.object({ id: z.string(), base: z.object({ max: z.string() }) });
 

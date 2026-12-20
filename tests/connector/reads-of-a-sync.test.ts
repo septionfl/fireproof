@@ -100,11 +100,11 @@ function requestsOf10KbIn(reads: ReadsOfASync, bytesIn10Kb: number): number {
 // Each project adds 77 reads of a value. The connector's own state takes 15 reads, and 2 more for
 // each batch of 100 documents: the connection and the marks of a disconnect are read before each.
 test.each([
-  { projects: 1, readsOfProjects: 77, readsOfTheConnector: 17, keysOfTheQuery: 59, pages: 1 },
-  { projects: 2, readsOfProjects: 154, readsOfTheConnector: 17, keysOfTheQuery: 118, pages: 2 },
-  { projects: 15, readsOfProjects: 1155, readsOfTheConnector: 19, keysOfTheQuery: 885, pages: 9 },
+  { site: "1 project that holds", projects: 1, readsOfProjects: 77, readsOfTheConnector: 17, keysOfTheQuery: 59, inPages: "1 page", pages: 1 },
+  { site: "2 projects that each hold", projects: 2, readsOfProjects: 154, readsOfTheConnector: 17, keysOfTheQuery: 118, inPages: "2 pages", pages: 2 },
+  { site: "15 projects that each hold", projects: 15, readsOfProjects: 1155, readsOfTheConnector: 19, keysOfTheQuery: 885, inPages: "9 pages", pages: 9 },
 ])(
-  "a sync of $projects projects that each hold the sample reads $readsOfProjects values of the projects and $readsOfTheConnector of the connector one by one, and $keysOfTheQuery keys in $pages pages of the query",
+  "a sync of $site the sample reads $readsOfProjects values of project data and $readsOfTheConnector of the connector one by one, and $keysOfTheQuery keys in $inPages of the query",
   async ({ projects, readsOfProjects, readsOfTheConnector, keysOfTheQuery, pages }) => {
     const reads = await readsOfASyncOf(projects);
 
