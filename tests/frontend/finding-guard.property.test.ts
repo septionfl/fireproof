@@ -1540,7 +1540,7 @@ const scenario: fc.Arbitrary<Scenario> = fc.record({
 // button that is the document of now, and on a screen that no longer offers it, it is a click that
 // arrives late. The next eight cover reopening a screen. The next eleven cover concurrent writes, among them a modal that is
 // open when its screen is left, and the order in which a modal went while its session stayed. The
-// last two cover the CI gate.
+// last six cover the CI gate.
 const FIXED_ORDERS: { name: string; scenario: Scenario }[] = [
   {
     // The reading after Create work item fails while a revalidation and a Run check are under way,
@@ -1840,6 +1840,21 @@ const FIXED_ORDERS: { name: string; scenario: Scenario }[] = [
     name: "D-57: Create token of a Settings that was left, in the turn in which it was left",
     scenario: { beginning: "CONFLICT", steps: [ANSWER_ALL, go("SETTINGS"), LEAVES_SETTINGS_WITH_CREATE_TOKEN, ANSWER_ALL] },
   },
+  // A write of the token is sent, Settings is left and opened again, and that Settings reads
+  // the state of before the write. The answer then comes, or is lost after its handler has run, to
+  // the Settings that was left. The Settings that is shown reads the state again before it offers a
+  // button of the token, so its button does not send what the store no longer needs.
+  ...(["answer", "lose"] as const).map((ending) => ({
+    name: `D-57: Create token of a Settings that was opened again before the answer to a create (${ending})`,
+    scenario: { beginning: "CONFLICT" as const, steps: [ANSWER_ALL, go("SETTINGS"), act("CREATE_TOKEN"), go("ASSESSMENTS"), go("SETTINGS"), { do: ending, handler: "createCiToken" as const, nth: 0 }, act("CREATE_TOKEN"), ANSWER_ALL] },
+  })),
+  ...(["answer", "lose"] as const).map((ending) => ({
+    name: `D-57: a revocation of a Settings that was opened again before the answer to a revocation (${ending})`,
+    scenario: {
+      beginning: "CONFLICT" as const,
+      steps: [ANSWER_ALL, ...REVOKE_MODAL.opens, act("REVOKE"), go("ASSESSMENTS"), go("SETTINGS"), { do: ending, handler: "revokeCiToken" as const, nth: 0 }, act("OPEN_REVOKE"), act("REVOKE"), ANSWER_ALL],
+    },
+  })),
 ];
 
 // The clock of the screen is an interval of a second. It runs when a step lets it, and the

@@ -28,7 +28,7 @@ export function App() {
   // The write that is under way is kept here, because the screen of a finding is mounted anew
   // every time the user comes back to it. It is the one write of the app, of whichever
   // screen sent it, and with it what was refused of a write whose screen can no longer show it.
-  const { writes, underWay, unseenFailure, dismiss } = useWrites();
+  const { writes, underWay, unseenFailure, dismiss, tokenWritesEnded } = useWrites();
   // Rovo is asked once for the app, and not at every return to the page of an
   // assessment, so that the button is there when the page is drawn again.
   const agent = useAssuranceAgent();
@@ -77,6 +77,7 @@ export function App() {
         <Settings
           writes={writes}
           writeUnderWay={underWay}
+          tokenWritesEnded={tokenWritesEnded}
           onReset={() => {
             setResets((count) => count + 1);
             setView({ name: "home" });

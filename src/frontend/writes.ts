@@ -28,17 +28,23 @@ export type Writes = {
   // The answer has come: the write is over for every screen.
   end: () => void;
   failedUnseen: (message: string) => void;
+  // The writes of the token that have ended, answered, refused or lost, of whichever
+  // Settings sent them. A reading of the token that began before the last of them may show a state
+  // that is gone, also in a Settings that was opened again while the write was under way.
+  tokenWritesEnded: number;
 };
 
-// One for a session of the app. underWay and unseenFailure are what App draws.
-export function useWrites(): { writes: Writes; underWay: Write | undefined; unseenFailure: FailedWrite | undefined; dismiss: (id: number) => void } {
+// One for a session of the app. underWay, unseenFailure and tokenWritesEnded are what App draws.
+export function useWrites(): { writes: Writes; underWay: Write | undefined; unseenFailure: FailedWrite | undefined; dismiss: (id: number) => void; tokenWritesEnded: number } {
   const [underWay, setUnderWay] = useState<Write | undefined>(undefined);
   const [unseenFailure, setUnseenFailure] = useState<FailedWrite | undefined>(undefined);
+  const [tokenWritesEnded, setTokenWritesEnded] = useState(0);
   const [writes] = useState((): Writes => {
     let failures = 0;
     const made: Writes = {
       underWay: undefined,
       whenAnswered: undefined,
+      tokenWritesEnded: 0,
       begin: (kind) => {
         const write = { kind };
         made.underWay = write;
@@ -47,6 +53,10 @@ export function useWrites(): { writes: Writes; underWay: Write | undefined; unse
         return write;
       },
       end: () => {
+        if (made.underWay?.kind === "CREATE_TOKEN" || made.underWay?.kind === "REVOKE_TOKEN") {
+          made.tokenWritesEnded += 1;
+          setTokenWritesEnded(made.tokenWritesEnded);
+        }
         made.underWay = undefined;
         setUnderWay(undefined);
         made.whenAnswered?.();
@@ -63,7 +73,7 @@ export function useWrites(): { writes: Writes; underWay: Write | undefined; unse
     setUnseenFailure((shown) => (shown?.id === id ? undefined : shown));
   }
 
-  return { writes, underWay, unseenFailure, dismiss };
+  return { writes, underWay, unseenFailure, dismiss, tokenWritesEnded };
 }
 
 // Whether the component is there. A layout effect sets it: its cleanup runs when the component is

@@ -25,39 +25,56 @@ function lineOf(token: CiTokenState): string {
   }
 }
 
+// A reading of the state of the token, and how many writes of the token had ended when it began.
+type Reading = { afterWrites: number; gate: Loaded<CiGateView> };
+
+// A reading that began before the end of the last write of the
+// token is of a state that may be gone, also when another Settings sent that write. Until the
+// reading after it has come, the section shows no state and offers no button of the token.
+function gateOf(reading: Reading, tokenWritesEnded: number): Loaded<CiGateView> {
+  return reading.afterWrites === tokenWritesEnded ? reading.gate : { status: "loading" };
+}
+
 type Props = {
   // The one write of the app, as Settings has it.
   writes: Writes;
   writeUnderWay: Write | undefined;
+  // As App counts them (writes.ts).
+  tokenWritesEnded: number;
 };
 
 // The section of the CI gate in Settings, with the copy of the spec (section 8).
 // T2: the assessments of the active generation with their ids, which
 // a pipeline names in its query.
-export function CiGate({ writes, writeUnderWay }: Props) {
-  const [gate, setGate] = useState<Loaded<CiGateView>>({ status: "loading" });
+export function CiGate({ writes, writeUnderWay, tokenWritesEnded }: Props) {
+  const [reading, setReading] = useState<Reading>({ afterWrites: tokenWritesEnded, gate: { status: "loading" } });
   const [list, setList] = useState<Loaded<AssessmentListItem[]>>({ status: "loading" });
-  const [readings, setReadings] = useState(0);
   const [failure, setFailure] = useState<string | undefined>(undefined);
   // The token is kept only while its modal is open (it is shown once).
   const [shownToken, setShownToken] = useState<string | undefined>(undefined);
   // What a callback asks: the state of the token now, not the one of the document of its click.
-  const gateNow = useRef<Loaded<CiGateView>>(gate);
+  const readingNow = useRef<Reading>(reading);
   const isThere = useIsThere();
   const revoke = useWriteModal(writes);
+  const gate = gateOf(reading, tokenWritesEnded);
+
+  function gateNow(): Loaded<CiGateView> {
+    return gateOf(readingNow.current, writes.tokenWritesEnded);
+  }
 
   useEffect(() => {
     let isCurrent = true;
     load<CiGateView>("getCiGate", undefined, (settled) => {
       if (isCurrent) {
-        gateNow.current = settled;
-        setGate(settled);
+        const read = { afterWrites: tokenWritesEnded, gate: settled };
+        readingNow.current = read;
+        setReading(read);
       }
     });
     return () => {
       isCurrent = false;
     };
-  }, [readings]);
+  }, [tokenWritesEnded]);
 
   useEffect(() => {
     let isCurrent = true;
@@ -71,18 +88,10 @@ export function CiGate({ writes, writeUnderWay }: Props) {
     };
   }, []);
 
-  // After the answer to a write of the token, the state is read again, and no button
-  // of the token is offered until it has come.
-  function readAgain(): void {
-    gateNow.current = { status: "loading" };
-    setGate({ status: "loading" });
-    setReadings((count) => count + 1);
-  }
-
   // For every write: a click that arrives late does what the section offers now,
   // or nothing.
   function create(): void {
-    const now = gateNow.current;
+    const now = gateNow();
     if (!isThere() || writes.underWay !== undefined || now.status !== "loaded" || !now.data.canManage || now.data.token.state !== "NONE") {
       return;
     }
@@ -97,7 +106,6 @@ export function CiGate({ writes, writeUnderWay }: Props) {
         } else {
           setFailure(settled.message);
         }
-        readAgain();
       } else if (settled.status === "failed") {
         writes.failedUnseen(settled.message);
       }
@@ -235,24 +243,19 @@ export function CiGate({ writes, writeUnderWay }: Props) {
                 onClick={() => {
                   // A confirmation that arrives when the section no longer shows a
                   // token, such as after an answer that the bridge lost, sends nothing.
-                  if (!offersRevocation(gateNow.current)) {
+                  if (!offersRevocation(gateNow())) {
                     return;
                   }
+                  // The state is read again when the write ends, whatever its answer,
+                  // because the handler may have revoked the token (gateOf).
                   revoke.send<unknown>(
                     session,
                     "REVOKE_TOKEN",
                     (onSettled) => {
                       // The resolver takes this payload and no other.
-                      load<unknown>("revokeCiToken", { confirm: true }, (settled) => {
-                        onSettled(settled);
-                        // The state is read again after a refusal or a lost answer
-                        // too, because the handler may have revoked the token.
-                        if (settled.status === "failed" && isThere()) {
-                          readAgain();
-                        }
-                      });
+                      load<unknown>("revokeCiToken", { confirm: true }, onSettled);
                     },
-                    readAgain,
+                    () => undefined,
                   );
                 }}
               >
