@@ -785,6 +785,16 @@ test("a POST of a new revision of release-order, whose finding is not stored, an
   expect(site.logged).toEqual([{ handler: "ciGate", output: "stored-data-unreadable", error: "FindingNotStoredError" }]);
 });
 
+// The example workflow sends a file that holds one JSON value, and null is one; the gate refuses it
+// as a resource before anything is written.
+test("a POST whose resource is null answers input-invalid and writes nothing", async () => {
+  const site = await siteWith(DEMO);
+  const counted = kvThatCountsWrites(site.kv);
+
+  expect(await site.post(bodyOf(site.assessmentId, "release-order", null), { kv: counted.kv })).toBe("input-invalid");
+  expect(counted.writes()).toBe(0);
+});
+
 // Any other record that a check needs and that is not stored stays not-found.
 test("a POST of a new revision of release-order, whose specification is not stored, answers not-found", async () => {
   const site = await siteWith(DEMO);

@@ -150,7 +150,12 @@ test("the README and DECISIONS state the deployment of the gate and the run of t
   expect(readme).toContain("The commits after `deff04f`, among them the changes of the token and of the screens, are in no deployed version.");
   expect(readme).toContain("No version with the gate is installed on a site, and the gate has not been tested on a site.");
   expect(readme).toContain("production version 3.1.0 does not have it");
-  expect(readme).toContain("On 20 December the coordinator ran the jq filters of the example workflows twice, with `bash -e`, the real `jq` and a stand-in for `curl`.");
+  expect(readme).toContain("On 20 December the coordinator ran the jq filters of the example workflows three times, with `bash -e`, the real `jq` and a stand-in for `curl`.");
+  expect(readme).toContain("At commit `f4ebb2d`, at about 23:55 WIB, with the workflow that sends an artifact as blob `4a81f46`:");
+  expect(readme).not.toContain("that change has not been run yet");
+  expect(decisions).toContain("di `f4ebb2d` (blob workflow `4a81f46`), sekitar pukul 23.55 WIB");
+  expect(decisions).not.toContain("Workflow artifact sesudah B5 belum dijalankan");
+  expect(decisions).not.toContain("workflow sesudah B5 belum diuji dengan `jq`");
   expect(readme).toContain("At commit `f7c8f05`, on both workflows as they were then:");
   expect(readme).toContain("At commit `b5e7035`, on both workflows as they are now, 14 cases each:");
   expect(readme).not.toContain("Which commit of the workflow was run is not recorded.");
