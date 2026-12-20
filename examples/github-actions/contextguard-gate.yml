@@ -1,0 +1,32 @@
+# ContextGuard release gate (stage A): the pipeline asks whether an assessment of a Jira project
+# passes. See "Use ContextGuard as a release gate in CI" in the README.
+#
+# The URL of the gate and the token are secrets: whoever has the URL can send tokens to it, and
+# every call with a token of the right form costs at least one read of the app storage of the Jira
+# site. The id of the assessment is no secret. ContextGuard shows a token once, in Settings; it is
+# never written into this file.
+#
+# Exit 0: the gate passes. Exit 1: the gate fails, and the answer names the verdicts that block it.
+# Exit 2: ContextGuard could not evaluate the gate.
+name: ContextGuard gate
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask ContextGuard
+        env:
+          GATE_URL: ${{ secrets.CONTEXTGUARD_GATE_URL }}
+          ASSESSMENT_ID: ${{ vars.CONTEXTGUARD_ASSESSMENT_ID }}
+          GATE_TOKEN: ${{ secrets.CONTEXTGUARD_TOKEN }}
+        run: |
+          status=$(curl -sS -o answer.json -w '%{http_code}' -H "Authorization: Bearer $GATE_TOKEN" "$GATE_URL?assessmentId=$ASSESSMENT_ID") || exit 2
+          cat answer.json
+          [ "$status" = "200" ] || { echo "ContextGuard could not evaluate the gate (HTTP $status)."; exit 2; }
+          gate=$(jq -r '.gate' answer.json) || exit 2
+          [ "$gate" = "pass" ] && exit 0
+          [ "$gate" = "fail" ] && exit 1
+          exit 2
