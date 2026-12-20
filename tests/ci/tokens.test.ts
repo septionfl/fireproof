@@ -198,6 +198,24 @@ test("a project record whose token record names another project is not an active
   expect(await tokenStateOf(fakeKv(store), "10000")).toEqual({ state: "INCOMPLETE" });
 });
 
+// A revocation is the project's own. The record of a project that names the token of
+// another one is not active; revoking it deletes that record and leaves the token of the other
+// project, which stays accepted.
+test("revoking a project whose record names the token of another project leaves that token active", async () => {
+  const store = new Map<string, unknown>([
+    ["v1:ci:project:10000", { tokenHash: sha256Of(TOKEN_B), createdAt: CREATED_AT }],
+    ["v1:ci:project:10001", { tokenHash: sha256Of(TOKEN_B), createdAt: CREATED_AT }],
+    [`v1:ci:token:${sha256Of(TOKEN_B)}`, { projectId: "10001", createdAt: CREATED_AT }],
+  ]);
+  const kv = fakeKv(store);
+  expect([await tokenStateOf(kv, "10000"), await tokenStateOf(kv, "10001")]).toEqual([{ state: "INCOMPLETE" }, { state: "ACTIVE", createdAt: CREATED_AT }]);
+
+  await revokeToken(kv, "10000");
+
+  expect([await tokenStateOf(kv, "10000"), await tokenStateOf(kv, "10001")]).toEqual([{ state: "NONE" }, { state: "ACTIVE", createdAt: CREATED_AT }]);
+  expect(await projectOfToken(kv, TOKEN_B)).toBe("10001");
+});
+
 // The header is found by its name in any case and holds exactly one value
 // "Bearer <token>". A header that is missing or not of that form is refused without a read.
 test.each<{ name: string; headers: Record<string, string[]>; reason: string }>([

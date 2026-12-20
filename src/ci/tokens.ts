@@ -144,7 +144,8 @@ export async function createToken(kv: KvLike, projectId: string, token: string, 
 
 // The key of the project goes first, and the check needs both keys, so the token is
 // revoked from the first delete on. A record that cannot be read is deleted too; a
-// token key left behind is never accepted.
+// token key left behind is never accepted. A token record that names another
+// project is that project's token, which stays.
 export async function revokeToken(kv: KvLike, projectId: string): Promise<void> {
   const key = projectKeyOf(projectId);
   const stored = await kv.get(key);
@@ -153,8 +154,13 @@ export async function revokeToken(kv: KvLike, projectId: string): Promise<void> 
   }
   await kv.delete(key);
   const record = ProjectRecordSchema.safeParse(stored);
-  if (record.success) {
-    await kv.delete(tokenKeyOf(record.data.tokenHash));
+  if (!record.success) {
+    return;
+  }
+  const tokenKey = tokenKeyOf(record.data.tokenHash);
+  const token = TokenRecordSchema.safeParse(await kv.get(tokenKey));
+  if (!token.success || token.data.projectId === projectId) {
+    await kv.delete(tokenKey);
   }
 }
 
