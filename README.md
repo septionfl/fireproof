@@ -238,9 +238,11 @@ Connect, a disconnect and an update of the connection hold the same lease as a s
 
 ## Use ContextGuard as a release gate in CI
 
-The CI gate is not in the installed app: production version 3.1.0 does not have it. Development version 5.8.0 has the gate as this section describes it, but it is installed on no site. What this section states is what the tests in `tests/ci/`, `tests/resolvers/ci-token.test.ts` and `tests/frontend/` show; none of it has been seen on a site.
+The CI gate is not in the installed app: production version 3.1.0 does not have it. Development version 5.8.0 has the gate, which answers GET only, and it is installed on no site; sending an artifact with a POST is in no deployed version. What this section states is what the tests in `tests/ci/`, `tests/resolvers/ci-token.test.ts` and `tests/frontend/` show; none of it has been seen on a site.
 
-A CI pipeline can ask whether an assessment of this project passes. Only a passing check resolves a finding. The pipeline sends one GET request with the token of the project and the id of one assessment. The gate fails while a finding of that assessment is "Confirmed conflict", "Revalidation required" or "Insufficient context", and passes otherwise. The gate only reads: it stores nothing, runs no check, imports nothing, and does not call Jira. An assessment is imported, and a finding is checked or revalidated, in the app as before.
+A CI pipeline can ask whether an assessment of this project passes. Only a passing check resolves a finding. The pipeline sends one GET request with the token of the project and the id of one assessment. The gate fails while a finding of that assessment is "Confirmed conflict", "Revalidation required" or "Insufficient context", and passes otherwise. A GET only reads: it stores nothing, runs no check, and does not call Jira.
+
+A pipeline can also send a new revision of one artifact of the assessment with a POST. ContextGuard checks it on the server, as "Update artifact and revalidate" does, and answers with the gate of the assessment after the checks. The pipeline sends the content of the artifact and nothing else: a verdict, evidence or any other field is refused, so only a check that ContextGuard runs itself can make a finding "Selected check passed" or "Confirmed conflict". What a POST records shows in the history of a finding as "CI pipeline". A POST does not call Jira and creates no work item. An assessment is imported in the app; a pipeline never imports.
 
 ### Set it up
 
@@ -248,27 +250,47 @@ A CI pipeline can ask whether an assessment of this project passes. Only a passi
 2. Choose "Create token". The modal "Copy the token now" shows the token, and ContextGuard shows it only once. Copy it, then choose "Done". A project has one token at a time.
 3. Copy the URL next to "Gate URL", and the id of the assessment that the pipeline asks about: the section lists every assessment of the project with its id.
 4. In the repository on GitHub, store the URL as the secret `CONTEXTGUARD_GATE_URL`, the token as the secret `CONTEXTGUARD_TOKEN`, and the id as the variable `CONTEXTGUARD_ASSESSMENT_ID`.
-5. Copy [examples/github-actions/contextguard-gate.yml](examples/github-actions/contextguard-gate.yml) to `.github/workflows/` in that repository.
+5. Copy [examples/github-actions/contextguard-gate.yml](examples/github-actions/contextguard-gate.yml) to `.github/workflows/` in that repository. It asks the gate only.
+6. To send an artifact before the gate is asked, copy [examples/github-actions/contextguard-gate-with-artifact.yml](examples/github-actions/contextguard-gate-with-artifact.yml) instead. Store the name of the artifact, as the assessment shows it next to its findings, as the variable `CONTEXTGUARD_ARTIFACT_NAME`, and the path of its JSON file in the repository as the variable `CONTEXTGUARD_ARTIFACT_FILE`.
+
+### Send an artifact
+
+The POST goes to the same URL, with the same `Authorization` header, the header `Content-Type: application/json`, no query, and this body, with exactly one artifact:
+
+```json
+{ "assessmentId": "a_…", "artifacts": [{ "name": "release-order", "resource": { "resourceType": "MedicationRequest", "…": "…" } }] }
+```
+
+ContextGuard validates the whole request before it writes anything. When the artifact differs from the revision that the assessment has, the new revision is checked with the first finding of the artifact and becomes the revision of every claim about it; when the rule of that finding is not one that ContextGuard evaluates, the revision still becomes the revision of the artifact, without a check. Then each finding of the artifact that is "Revalidation required" is checked, one after the other. Each check is the selected check of its finding. An artifact that did not change adds no check to a finding that is "Confirmed conflict" or "Selected check passed". To send several artifacts, send one POST for each, then ask the gate.
 
 ### What the pipeline gets back
 
-The example workflow ends with exit 0 when the gate passes, 1 when it fails, and 2 when ContextGuard could not evaluate the gate.
+The example workflows end with exit 0 when the gate passes, 1 when it fails, and 2 when ContextGuard could not check the artifact or evaluate the gate. A POST is answered with the gate as a GET is, after its checks.
 
 | HTTP status | Body | Exit |
 | --- | --- | --- |
 | 200 | `{"gate":"pass"}` | 0 |
 | 200 | `{"gate":"fail","blocking":[…]}`, with the labels that block, in the order "Confirmed conflict", "Revalidation required", "Insufficient context" | 1 |
 | 400 | `{"error":"The input failed validation."}` | 2 |
+| 400 | `{"error":"Re-import this assessment to use the current rules."}` | 2 |
 | 401 | `{"error":"The token is missing or not valid."}` | 2 |
 | 404 | `{"error":"This item could not be found."}` | 2 |
-| 405 | `{"error":"Use GET."}` | 2 |
+| 405 | `{"error":"Use GET for the gate or POST for an artifact."}` | 2 |
+| 409 | `{"error":"Another change was saved at the same time. Refresh and try again."}` | 2 |
+| 413 | `{"error":"Too large. The limit is 100 KB."}` | 2 |
+| 422 | `{"error":"Limit reached. Reset demo data to continue."}` | 2 |
 | 500 | `{"error":"Stored data could not be read. A project admin can reset the demo data in Settings."}` | 2 |
 | 500 | `{"error":"ContextGuard could not complete this request. Try again."}` | 2 |
 
-- 400: the query is not one `assessmentId` of the form that ContextGuard gives, or it has another parameter.
+- 400, "The input failed validation.": for a GET, the query is not one `assessmentId` of the form that ContextGuard gives, or it has another parameter. For a POST, the body is not JSON, has a field other than `assessmentId` and `artifacts`, has not exactly one artifact, or an artifact has a field other than `name` and `resource`; or the assessment has no artifact of that name, the resource is not a JSON object of the type of that artifact, or the request has a query.
+- 400, "Re-import this assessment to use the current rules.": only for a POST. The assessment was imported under other rules of ContextGuard, so no check is recorded for it. Import its bundle again.
 - 401: the request has no `Authorization` header with exactly one `Bearer` token of the right form, or the token is not active: it was never created, or it was revoked. Each of these gets the same answer.
 - 404: the project of the token has no assessment with that id. The gate looks for the assessment in the project of the token only.
-- 405: a method other than GET.
+- 405: a method other than GET or POST.
+- 409: another change was saved during the call: the artifact was moved to another revision, by another pipeline or from the page, or the project was reset. The gate never answers for an artifact that the call did not send. Run the job again.
+- 413: the body of a POST is larger than 110,000 bytes, or its resource is larger than 100,000 bytes, the limit of "Update artifact and revalidate".
+- 422: the artifact, a finding or the assessment has no room for what a check would store, or a record would grow too large to store (see "Limits of the gate"). Nothing of that check is stored; the checks that finished before it in the same call stay.
+- 500, "ContextGuard could not complete this request. Try again.": also when the time for checks ran out (see "Limits of the gate").
 
 The answer names no artifact, finding or project. The gate is a static web trigger, so Forge sends only the answers of this table.
 
@@ -282,18 +304,24 @@ The sample cannot make the gate pass: its finding "Insufficient context" is one 
 4. Choose "Inspect" for release-order, then "Update artifact and revalidate". Replace the text of "Artifact revision (JSON)" with the text of [examples/pipeline-demo/release-order.fixed.json](examples/pipeline-demo/release-order.fixed.json), then choose "Revalidate". The verdict becomes "Selected check passed".
 5. Run the workflow again. The gate answers `{"gate":"pass"}`, and the workflow ends with exit 0.
 
-"Run check" on release-order before step 4 makes it "Confirmed conflict", and the gate then fails on that label. The tests in `tests/ci/pipeline-demo.test.ts` take these steps through the import and the checks of the app, and read the answer of the gate after each.
+"Run check" on release-order before step 4 makes it "Confirmed conflict", and the gate then fails on that label.
+
+The pipeline can make step 4 itself. Put the text of `release-order.fixed.json` in a file of the repository, store its path as `CONTEXTGUARD_ARTIFACT_FILE` and `release-order` as `CONTEXTGUARD_ARTIFACT_NAME`, and run the workflow with the artifact in place of steps 4 and 5. The POST answers `{"gate":"pass"}`, the workflow ends with exit 0, and the history of release-order names "CI pipeline". Sending the stored artifact of release-order after "Run check" answers `{"gate":"fail","blocking":["Confirmed conflict"]}` and adds no check. The tests in `tests/ci/pipeline-demo.test.ts` take these steps through the import, the checks and the POST of the app, and read the answer of the gate after each.
 
 ### Limits of the gate
 
 - The URL of the gate is a secret, as the token is. Whoever has the URL can send tokens to it. A token of the wrong form is refused before anything is read, but a call with a token of the right form reads app storage at least once, and every read counts against the budget that the page and the connector use too: Forge counts the reads of app storage of an installation in requests of 10 KB, at most 4000 a minute (Forge reference "KVS and Custom Entity Store limits").
-- One call that evaluates an assessment reads 22 keys of app storage for the demo, 61 keys in 65 requests of 10 KB for the sample, and 136 keys for the largest bundle that an import takes. The tests in `tests/ci/reads-of-a-gate.test.ts` give these numbers; they take the size of a read as the length of its key and value, and what Forge counts as the size of an answer has not been measured.
-- Forge gives a web trigger 55 seconds. The time of a call of the gate has not been measured on a site.
+- One GET that evaluates an assessment reads 22 keys of app storage for the demo, 61 keys in 65 requests of 10 KB for the sample, and 136 keys for the largest bundle that an import takes. The tests in `tests/ci/reads-of-a-gate.test.ts` give these numbers; they take the size of a read as the length of its key and value, and what Forge counts as the size of an answer has not been measured.
+- A POST reads and writes app storage as well. In the demo, the fixed artifact of release-order reads 40 keys and writes 10, and the stored artifact of release-order after "Run check" reads 26 keys and writes none; a changed artifact of the largest bundle reads 156 keys and writes 12. Each of these reads is smaller than 10 KB. The tests in `tests/ci/reads-of-a-post.test.ts` give these numbers. Forge counts the writes of app storage of an installation too, at most 4000 a minute.
+- An artifact keeps 10 evidence records: its seeds and the results of its checks together. Each new revision adds one record for each finding of the artifact that is checked; a revision that was checked before adds none. In the demo, release-order has one seed, so the tenth new revision is answered with 422. After that, the assessment needs "Reset demo data" and a new import.
+- A finding keeps 200 check runs, and the record of an assessment 300 revisions; each new revision of an artifact moves the record of its assessment once.
+- Use one assessment for each release branch. Two pipelines that send different revisions of the same artifact to one assessment move it back and forth, and a call whose artifact was replaced while it ran is answered with 409.
+- Forge gives a web trigger 55 seconds. A POST starts no check after 40 seconds from the start of the call; it is then answered with 500, and the checks that finished stay stored, so sending the artifact again goes on from there. A POST that reaches a limit keeps the checks that finished before it as well. The time of a call of the gate has not been measured on a site.
 - A token does not expire. It stays valid until an admin revokes it in Settings; revoke it at once if it leaks. "Reset demo data" does not revoke it. After a revocation, a pipeline that uses the token gets 401 until a new token is stored in its secret.
 - A token is shown once. If "Copy the token now" was closed before the token was copied, or the answer to "Create token" did not reach the page, revoke the token and create a new one.
-- The logs of a public repository are public. The example workflow prints the answer of the gate, which holds verdict labels only, and GitHub masks the values of secrets in its logs.
+- The logs of a public repository are public. The example workflows print the answers of the gate, which hold verdict labels only, and GitHub masks the values of secrets in its logs.
 - The URL of the gate and the buttons of the token are shown only to users with "Administer projects". A user with "Browse projects" sees whether a token is active, and the ids of the assessments.
-- The bundles and the artifacts that the gate evaluates must be synthetic and contain no patient data. ContextGuard does not detect or block patient data.
+- The bundles that the gate evaluates and the artifacts that a pipeline sends must be synthetic and contain no patient data. ContextGuard does not detect or block patient data.
 
 ## The sample, artifact by artifact
 
@@ -365,14 +393,15 @@ src/connector/  The optional Teamwork Graph connector: it reads the findings of 
                 requested interval of 5 minutes, one sync of a connection at a time. It deletes
                 none.
 src/ci/         The CI gate: a web trigger that checks the token of a project, reads one
-                assessment of that project, and answers whether it passes. It only reads.
+                assessment of that project, and answers whether it passes. A GET only reads; a
+                POST first checks one artifact that the pipeline sends, as the page does.
 src/sample/     The synthetic sample: artifacts, two published US Core profiles and two synthetic
                 specifications.
 ```
 
-Forge modules: `jira:projectPage` with the function `resolver`; `jira:issueContext`, the panel on a work item, with the function `issue-panel`, which only reads; `rovo:agent` and one `action` with the function `rovo-status`; `graph:connector` with the functions `connector-change` and `connector-task`; `webtrigger`, the CI gate, with the function `ci-gate`, which only reads. Storage is Forge KVS (`@forge/kvs`). Scopes: `read:jira-work`, `write:jira-work`, `read:jira-user`, `storage:app`, and for the connector `read:object:jira`, `write:object:jira` and `delete:object:jira`. Atlassian requires the three for a Teamwork Graph connector; the connector calls nothing that deletes a document. The app calls no service outside Atlassian. The connector asks Atlassian’s GraphQL gateway for the host name of the site, and asks Jira as the app for its base URL only if the gateway gives none; it reads nothing else from Jira.
+Forge modules: `jira:projectPage` with the function `resolver`; `jira:issueContext`, the panel on a work item, with the function `issue-panel`, which only reads; `rovo:agent` and one `action` with the function `rovo-status`; `graph:connector` with the functions `connector-change` and `connector-task`; `webtrigger`, the CI gate, with the function `ci-gate`, which only reads for a GET and runs the checks of the artifact that a POST sends. Storage is Forge KVS (`@forge/kvs`). Scopes: `read:jira-work`, `write:jira-work`, `read:jira-user`, `storage:app`, and for the connector `read:object:jira`, `write:object:jira` and `delete:object:jira`. Atlassian requires the three for a Teamwork Graph connector; the connector calls nothing that deletes a document. The app calls no service outside Atlassian. The connector asks Atlassian’s GraphQL gateway for the host name of the site, and asks Jira as the app for its base URL only if the gateway gives none; it reads nothing else from Jira.
 
-Forge reported the development deployments of version 3.0.0 (commit `bb92b43`, 18 December 2026), version 4.0.0 (commit `200d52d`), version 5.0.0 (commit `7a9eef4`), version 5.2.0 (commit `796b835`), version 5.6.0 (commit `0bb6f1f`), version 5.7.0 (commit `f3638a9`) and version 5.8.0 (commit `f61ec21`, 20 December 2026), and the production deployments of version 3.0.0 (commit `e3d9869`) and version 3.1.0 (commit `36c1284`), both on 20 December 2026, as eligible for the Runs on Atlassian program. Versions 5.0.0, 5.2.0, 5.6.0, 5.7.0 and 5.8.0 and production versions 3.0.0 and 3.1.0 ask for the seven scopes above. The commits after `36c1284` up to `684b4d5` change tests, documents, and comments in one script and in the configuration of the tests: `src/`, `manifest.yml`, `package.json` and `package-lock.json` are the same as at `36c1284`. The commits after `684b4d5` add the CI gate to `src/`, `manifest.yml`, tests, documents and examples, with the same scopes, `package.json` and `package-lock.json` as before. Development version 5.8.0 was deployed from commit `f61ec21`, before the branch was rebased onto `684b4d5`; its `src/`, `manifest.yml`, `package.json` and `package-lock.json` are those of commit `f0fe475`. Forge made it a minor version and asked for no approval, and `forge lint` found no issues. It is installed on no site. The app calls no service outside Atlassian: the CI gate answers whoever calls its URL with one of its fixed answers, and the app stores data only in Forge storage.
+Forge reported the development deployments of version 3.0.0 (commit `bb92b43`, 18 December 2026), version 4.0.0 (commit `200d52d`), version 5.0.0 (commit `7a9eef4`), version 5.2.0 (commit `796b835`), version 5.6.0 (commit `0bb6f1f`), version 5.7.0 (commit `f3638a9`) and version 5.8.0 (commit `f61ec21`, 20 December 2026), and the production deployments of version 3.0.0 (commit `e3d9869`) and version 3.1.0 (commit `36c1284`), both on 20 December 2026, as eligible for the Runs on Atlassian program. Versions 5.0.0, 5.2.0, 5.6.0, 5.7.0 and 5.8.0 and production versions 3.0.0 and 3.1.0 ask for the seven scopes above. The commits after `36c1284` up to `684b4d5` change tests, documents, and comments in one script and in the configuration of the tests: `src/`, `manifest.yml`, `package.json` and `package-lock.json` are the same as at `36c1284`. The commits after `684b4d5` add the CI gate to `src/`, `manifest.yml`, tests, documents and examples, with the same scopes, `package.json` and `package-lock.json` as before. The commits after `4ac8385` add the POST of an artifact, which no deployed version has. Development version 5.8.0 was deployed from commit `f61ec21`, before the branch was rebased onto `684b4d5`; its `src/`, `manifest.yml`, `package.json` and `package-lock.json` are those of commit `f0fe475`. Forge made it a minor version and asked for no approval, and `forge lint` found no issues. It is installed on no site. The app calls no service outside Atlassian: the CI gate answers whoever calls its URL with one of its fixed answers, and the app stores data only in Forge storage.
 
 The sample and a pasted bundle go through the same path: import, comparison of the two specifications, then reconciliation of the evidence. A verdict "Selected check passed" or "Confirmed conflict" comes only from a check that ContextGuard ran itself against the target rule.
 
@@ -387,7 +416,7 @@ The sample and a pasted bundle go through the same path: import, comparison of t
 - `src/connector/map.ts` and `src/connector/sync.ts`: what the Teamwork Graph connector sends of a finding, which is the fields of an allowlist, and how it sends them: as an upsert in batches of at most 100, each after a read of the connection, which has to be the one that the run began with.
 - `src/connector/lease.ts`, `src/connector/connection.ts` and `src/connector/sequence.ts`: why only one sync or change of a connection runs at a time, why a connection that was disconnected stays gone for a run that began before, and how a document gets its sequence number.
 - `src/frontend/screens/IssuePanel.tsx` and `src/resolvers/issue-panel.ts`: the panel on a Jira work item and its read-only resolver.
-- `src/ci/gate.ts` and `src/ci/tokens.ts`: the CI gate, which answers with one of a fixed set of answers, and its token, whose form is checked before anything is read and which is stored only as a hash.
+- `src/ci/gate.ts` and `src/ci/tokens.ts`: the CI gate, which answers with one of a fixed set of answers, and its token, whose form is checked before anything is read and which is stored only as a hash. `src/ci/artifact.ts`: the POST of one artifact, validated whole before the first write and checked with `runCheck`, as "Update artifact and revalidate" checks it.
 
 
 ## License

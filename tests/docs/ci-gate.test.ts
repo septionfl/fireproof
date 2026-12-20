@@ -20,6 +20,27 @@ test("the example workflow takes the URL and the token from secrets, and the id 
   expect(workflow).not.toContain("cg1_");
 });
 
+// T1 for artifact submissions: the workflow that sends an artifact keeps the same secrets, and the name of the
+// artifact and the path of its file are no secrets. It sends one artifact (K8) with a POST, then
+// asks the gate, and its exits are those of the workflow for GET.
+test("the example workflow of stage B takes the URL and the token from secrets, posts one artifact, then asks the gate", () => {
+  const workflow = textOf("examples/github-actions/contextguard-gate-with-artifact.yml");
+  const gate = textOf("examples/github-actions/contextguard-gate.yml");
+
+  expect([...new Set(workflow.match(/\$\{\{ *(?:secrets|vars)\.[A-Za-z_]+ *\}\}/g))]).toEqual([
+    "${{ secrets.CONTEXTGUARD_GATE_URL }}",
+    "${{ vars.CONTEXTGUARD_ASSESSMENT_ID }}",
+    "${{ vars.CONTEXTGUARD_ARTIFACT_NAME }}",
+    "${{ vars.CONTEXTGUARD_ARTIFACT_FILE }}",
+    "${{ secrets.CONTEXTGUARD_TOKEN }}",
+  ]);
+  expect(workflow).not.toContain("cg1_");
+  expect(workflow).toContain("artifacts: [{name: $name, resource: $artifact[0]}]");
+  expect(workflow).toContain("-X POST");
+  const askTheGate = (text: string): string => text.slice(text.indexOf("      - name: Ask ContextGuard"));
+  expect(askTheGate(workflow)).toBe(askTheGate(gate));
+});
+
 // What a pipeline gets back. The README states each answer that is not a failing
 // gate with its status and its body as the manifest has them, so that a pipeline can be written
 // from the README alone.
@@ -30,9 +51,9 @@ test("the README states every answer of the gate with its status and its body as
   }));
   const readme = textOf("README.md");
 
-  expect(answers).toHaveLength(14);
+  expect(answers).toHaveLength(18);
   const stated = answers.filter(({ body }) => !body.startsWith('{"gate":"fail"'));
-  expect(stated).toHaveLength(7);
+  expect(stated).toHaveLength(11);
   for (const { statusCode, body } of stated) {
     expect(readme).toContain(`| ${statusCode} | \`${body}\` |`);
   }

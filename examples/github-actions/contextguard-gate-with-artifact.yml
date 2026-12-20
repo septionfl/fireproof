@@ -1,0 +1,49 @@
+# ContextGuard release gate (stage B): the pipeline sends a new revision of one artifact of an
+# assessment, ContextGuard checks it on the server, and the pipeline then asks whether the
+# assessment passes. See "Use ContextGuard as a release gate in CI" in the README.
+#
+# The URL of the gate and the token are secrets: whoever has the URL can send tokens to it, and
+# every call with a token of the right form costs at least one read of the app storage of the Jira
+# site. The id of the assessment, the name of the artifact and the path of its file are no
+# secrets. ContextGuard shows a token once, in Settings; it is never written into this file.
+#
+# One artifact a request. For more artifacts, repeat the first step for each, then ask once.
+# The artifact must be synthetic and contain no patient data.
+#
+# Exit 0: the gate passes. Exit 1: the gate fails, and the answer names the verdicts that block it.
+# Exit 2: ContextGuard could not check the artifact or evaluate the gate.
+name: ContextGuard gate with an artifact
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Send the artifact to ContextGuard
+        env:
+          GATE_URL: ${{ secrets.CONTEXTGUARD_GATE_URL }}
+          ASSESSMENT_ID: ${{ vars.CONTEXTGUARD_ASSESSMENT_ID }}
+          ARTIFACT_NAME: ${{ vars.CONTEXTGUARD_ARTIFACT_NAME }}
+          ARTIFACT_FILE: ${{ vars.CONTEXTGUARD_ARTIFACT_FILE }}
+          GATE_TOKEN: ${{ secrets.CONTEXTGUARD_TOKEN }}
+        run: |
+          jq -n --arg id "$ASSESSMENT_ID" --arg name "$ARTIFACT_NAME" --slurpfile artifact "$ARTIFACT_FILE" '{assessmentId: $id, artifacts: [{name: $name, resource: $artifact[0]}]}' > body.json || exit 2
+          status=$(curl -sS -o answer.json -w '%{http_code}' -X POST -H "Authorization: Bearer $GATE_TOKEN" -H "Content-Type: application/json" --data-binary @body.json "$GATE_URL") || exit 2
+          cat answer.json
+          [ "$status" = "200" ] || { echo "ContextGuard could not check the artifact (HTTP $status)."; exit 2; }
+      - name: Ask ContextGuard
+        env:
+          GATE_URL: ${{ secrets.CONTEXTGUARD_GATE_URL }}
+          ASSESSMENT_ID: ${{ vars.CONTEXTGUARD_ASSESSMENT_ID }}
+          GATE_TOKEN: ${{ secrets.CONTEXTGUARD_TOKEN }}
+        run: |
+          status=$(curl -sS -o answer.json -w '%{http_code}' -H "Authorization: Bearer $GATE_TOKEN" "$GATE_URL?assessmentId=$ASSESSMENT_ID") || exit 2
+          cat answer.json
+          [ "$status" = "200" ] || { echo "ContextGuard could not evaluate the gate (HTTP $status)."; exit 2; }
+          gate=$(jq -r '.gate' answer.json) || exit 2
+          [ "$gate" = "pass" ] && exit 0
+          [ "$gate" = "fail" ] && exit 1
+          exit 2
