@@ -1,0 +1,90 @@
+import { readFileSync } from "node:fs";
+
+import { expect, test } from "vitest";
+
+import type { KvLike } from "../../src/adapters/kv-types";
+import { openKvsRepository } from "../../src/adapters/kvs-repo";
+import { importBundle } from "../../src/app/assessment";
+import { answerGate } from "../../src/ci/gate";
+import { createToken } from "../../src/ci/tokens";
+import { buildSampleBundle } from "../../src/sample/sample-bundle";
+import { fakeKv } from "../helpers/fake-kv";
+import { seqGen } from "../helpers/generation-ids";
+import { buildMaxBundle } from "../helpers/max-bundle";
+
+// The reads of app storage in one call of the CI gate, which the README states under the limits of
+// the gate. Forge counts the reads of an installation in requests of 10 KB, at most 4000 a minute,
+// shared with the screens and the connector, and rounds the size of a request up to the next
+// 10 KB (reference "KVS and Custom Entity Store limits", read 20 Dec 2026). The size of a read is
+// taken as the length of the JSON of its key and value, as tests/connector/reads-of-a-sync.test.ts
+// takes it; what Forge counts as the size of an answer is not shown. A key without a value is a
+// read too.
+
+const TOKEN = `cg1_${"R".repeat(43)}`;
+const NOW = "2026-12-20T13:00:00.000Z";
+const ACTOR = { accountId: "synthetic-account-1" };
+
+type ReadsOfACall = { output: string; gets: number; requestsOf10Kb: number; requestsOf10KiB: number };
+
+function requestsOf(sizes: number[], unit: number): number {
+  return sizes.reduce((sum, size) => sum + Math.max(1, Math.ceil(size / unit)), 0);
+}
+
+function sizedKv(inner: KvLike, sizes: number[]): KvLike {
+  return {
+    async get(key) {
+      const value = await inner.get(key);
+      sizes.push(value === undefined ? 0 : key.length + JSON.stringify(value).length);
+      return value;
+    },
+    set: (key, value, opts) => inner.set(key, value, opts),
+    delete: (key) => inner.delete(key),
+  };
+}
+
+async function readsOfAGateOn(bundle: unknown, origin: "BUNDLED" | "CUSTOM"): Promise<ReadsOfACall> {
+  const kv = fakeKv();
+  const repo = await openKvsRepository(kv, "10000", seqGen());
+  const { assessmentId } = await importBundle({ repo, now: () => NOW }, bundle, ACTOR, origin);
+  await createToken(kv, "10000", TOKEN, NOW);
+  const sizes: number[] = [];
+  const { outputKey } = await answerGate(
+    { kv: sizedKv(kv, sizes), now: () => NOW, log: () => undefined },
+    { method: "GET", body: "", path: "/", headers: { authorization: [`Bearer ${TOKEN}`] }, queryParameters: { assessmentId: [assessmentId] } },
+  );
+  return { output: outputKey, gets: sizes.length, requestsOf10Kb: requestsOf(sizes, 10_000), requestsOf10KiB: requestsOf(sizes, 10_240) };
+}
+
+test("a call of the gate for the sample reads 61 keys, in 65 requests of 10 KB", async () => {
+  expect(await readsOfAGateOn(buildSampleBundle(), "BUNDLED")).toEqual({ output: "gate-fail-cru", gets: 61, requestsOf10Kb: 65, requestsOf10KiB: 65 });
+});
+
+test("a call of the gate for the demo bundle reads 22 keys, in 22 requests of 10 KB", async () => {
+  const demo: unknown = JSON.parse(readFileSync(new URL("../../examples/pipeline-demo/bundle.json", import.meta.url), "utf8"));
+
+  expect(await readsOfAGateOn(demo, "CUSTOM")).toEqual({ output: "gate-fail-r", gets: 22, requestsOf10Kb: 22, requestsOf10KiB: 22 });
+});
+
+// The largest bundle that an import takes, 8 artifacts, 16 mappings and 32 seeds.
+test("a call of the gate for the largest bundle reads 136 keys, in 136 requests of 10 KB", async () => {
+  expect(await readsOfAGateOn(buildMaxBundle(), "CUSTOM")).toEqual({ output: "gate-fail-cu", gets: 136, requestsOf10Kb: 136, requestsOf10KiB: 136 });
+});
+
+// T1: a header without a token of the right form is refused before a read, and a token of the
+// right form that is not known costs one read.
+test("a call without a well-formed token reads nothing, and one with an unknown token reads one key", async () => {
+  const kv = fakeKv();
+  const sizes: number[] = [];
+  const ask = async (authorization: string): Promise<string> =>
+    (
+      await answerGate(
+        { kv: sizedKv(kv, sizes), now: () => NOW, log: () => undefined },
+        { method: "GET", body: "", path: "/", headers: { authorization: [authorization] }, queryParameters: { assessmentId: [`a_${"0".repeat(32)}`] } },
+      )
+    ).outputKey;
+
+  expect(await ask("Bearer not-a-token")).toBe("unauthorized");
+  expect(sizes).toHaveLength(0);
+  expect(await ask(`Bearer ${TOKEN}`)).toBe("unauthorized");
+  expect(sizes).toHaveLength(1);
+});
