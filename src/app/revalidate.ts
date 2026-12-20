@@ -181,6 +181,16 @@ function changedFindingsOf(
 // request had planned.
 // What was written and read is of the generation that this request began in, so the
 // check asks at its end whether the project was reset meanwhile.
+// The caller names the revision of the artifact that it read. When another writer
+// has replaced it, nothing is written: a revision would replace, and a check would judge, an
+// artifact that the caller did not read.
+function assertHoldsTheArtifactRead(assessment: Assessment | undefined, assessmentId: string, findingId: string, expectedArtifactHash: string): void {
+  if (assessment?.mappings.find((candidate) => candidate.findingId === findingId)?.artifactHash !== expectedArtifactHash) {
+    const key = KEYS.assessment(assessmentId);
+    throw new ConcurrencyError(key, `${key} holds another revision of the artifact than the one that the caller read`);
+  }
+}
+
 export async function runCheck(deps: AppDeps, findingId: string, actor: Actor, newRevision?: unknown, expectedArtifactHash?: string): Promise<FindingState> {
   const { repo } = deps;
   const copy = newRevision === undefined ? undefined : ownCopyOfRevision(newRevision);
@@ -191,11 +201,8 @@ export async function runCheck(deps: AppDeps, findingId: string, actor: Actor, n
     throw new NotFoundError(`Finding ${findingId} is not stored.`);
   }
   const { finding, assessment, mapping } = claim;
-  // The caller names the artifact that it read. When another writer has replaced it
-  // since, nothing is written: a revision would replace an artifact that the user did not see.
-  if (expectedArtifactHash !== undefined && mapping.artifactHash !== expectedArtifactHash) {
-    const key = KEYS.assessment(assessment.id);
-    throw new ConcurrencyError(key, `${key} holds another revision of ${mapping.artifactName} than the one that the caller read`);
+  if (expectedArtifactHash !== undefined) {
+    assertHoldsTheArtifactRead(assessment, assessment.id, findingId, expectedArtifactHash);
   }
   // A check would be recorded under rules that this assessment was not made with.
   if (!wasMadeUnderTheCurrentRules(assessment.versions)) {
@@ -267,6 +274,11 @@ export async function runCheck(deps: AppDeps, findingId: string, actor: Actor, n
     assertStorable(KEYS.finding(before.id), recorded, FindingSchema);
   }
 
+  // And again right before the first write, for a writer that came during the reads
+  // above.
+  if (expectedArtifactHash !== undefined) {
+    assertHoldsTheArtifactRead(await repo.getAssessment(assessment.id), assessment.id, findingId, expectedArtifactHash);
+  }
   if (newRevision !== undefined) {
     await repo.putArtifact(revision);
   }

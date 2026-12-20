@@ -10,6 +10,7 @@ import { CURRENT_VERSIONS } from "../../src/app/evaluate";
 import { runCheck } from "../../src/app/revalidate";
 import { answerGate, type GateDeps, type GateLogLine } from "../../src/ci/gate";
 import { createToken } from "../../src/ci/tokens";
+import { hashJson } from "../../src/engine/canonical";
 import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
 import { buildMaxBundle } from "../helpers/max-bundle";
@@ -320,6 +321,64 @@ test("a POST answers saved-at-the-same-time when the project was reset during th
   };
 
   expect(await site.post(bodyOf(site.assessmentId, "stable-order", STABLE_ORDER), { kv })).toBe("saved-at-the-same-time");
+});
+
+// Passes every call on, and right before the nth read of a key that isKey picks, lets another
+// writer write.
+function kvThatWritesBeforeARead(inner: KvLike, isKey: (key: string) => boolean, nth: number, between: () => Promise<void>): KvLike {
+  let reads = 0;
+  return {
+    async get(key) {
+      if (isKey(key)) {
+        reads += 1;
+        if (reads === nth) {
+          await between();
+        }
+      }
+      return inner.get(key);
+    },
+    set: (key, value, opts) => inner.set(key, value, opts),
+    delete: (key) => inner.delete(key),
+  };
+}
+
+// Each check of a POST names the revision of the artifact that the call read or
+// sent, and is refused, before it runs and before its first write, when another writer has
+// replaced that revision. Here the page stores the fix of release-order at one of three moments.
+// The free revision slot of the finding of release-order is read by each read of the finding:
+// the claim of the first check of a new revision reads it first, and for an artifact that did not
+// change the view reads it before the claim of the check does. The check runs of the finding are
+// read by the check alone.
+test.each<{ name: string; sent: unknown; key: (releaseOrder: string) => (key: string) => boolean; nth: number }>([
+  {
+    name: "between the first read of the assessment and the check of a new revision",
+    sent: fixedWith("twice daily"),
+    key: (releaseOrder) => (key) => key.endsWith(`:finding:${releaseOrder}:r:2`),
+    nth: 1,
+  },
+  {
+    name: "between the reading of the findings to check and the check of one",
+    sent: RELEASE_ORDER,
+    key: (releaseOrder) => (key) => key.endsWith(`:finding:${releaseOrder}:r:2`),
+    nth: 2,
+  },
+  {
+    name: "between the reads of a check and its first write",
+    sent: RELEASE_ORDER,
+    key: (releaseOrder) => (key) => key.includes(`:checkruns:${releaseOrder}`),
+    nth: 1,
+  },
+])("a POST during which the page stored the fix $name answers saved-at-the-same-time, and records no check of the pipeline", async ({ sent, key, nth }) => {
+  const site = await siteWith(DEMO);
+  const releaseOrder = await site.findingOf("release-order");
+  const kv = kvThatWritesBeforeARead(site.kv, key(releaseOrder), nth, async () => {
+    await runCheck({ repo: await repoOf(site), now: () => NOW }, releaseOrder, ADMIN, FIXED);
+  });
+
+  expect(await site.post(bodyOf(site.assessmentId, "release-order", sent), { kv })).toBe("saved-at-the-same-time");
+  const repo = await repoOf(site);
+  expect((await repo.listCheckRuns(releaseOrder)).map((run) => [run.actor, run.result])).toEqual([[ADMIN.accountId, "ENTAILS"]]);
+  expect((await repo.getAssessment(site.assessmentId))?.mappings.find((mapping) => mapping.findingId === releaseOrder)?.artifactHash).toBe(hashJson(FIXED));
 });
 
 const STABLE_ORDER_IN_CONFLICT = {

@@ -102,14 +102,18 @@ export async function verdictsAfterArtifact(deps: { kv: KvLike; now: () => strin
   const revision = revisionOfType(artifact.resource, first.elementId.split(".")[0]);
 
   const startedMs = Date.parse(startedAt);
-  const check = async (findingId: string, newRevision?: unknown): Promise<void> => {
+  // Each check names the revision of the artifact that it may judge: the one that
+  // the call read first, for the check of a new revision, and the one that the call sent, for the
+  // others. A check is refused, before it runs and before its first write, when another writer has
+  // replaced that revision; the call then answers saved-at-the-same-time.
+  const check = async (findingId: string, expectedArtifactHash: string, newRevision?: unknown): Promise<void> => {
     if (Date.parse(deps.now()) - startedMs >= CHECKS_START_WITHIN_MS) {
       throw new TimeForChecksIsOverError();
     }
-    await runCheck(app, findingId, CI_ACTOR, newRevision);
+    await runCheck(app, findingId, CI_ACTOR, newRevision, expectedArtifactHash);
   };
   if (revision.hash !== first.artifactHash) {
-    await check(first.findingId, revision.resource);
+    await check(first.findingId, first.artifactHash, revision.resource);
   }
   const viewOfOneMoment = (): Promise<AssessmentView> => {
     reads.begin();
@@ -119,7 +123,7 @@ export async function verdictsAfterArtifact(deps: { kv: KvLike; now: () => strin
   const ofArtifact = new Set(before.assessment.mappings.filter((mapping) => mapping.artifactName === artifact.name).map((mapping) => mapping.findingId));
   const toCheck = before.findings.filter(({ finding, live }) => ofArtifact.has(finding.id) && live.verdict === "REVALIDATE");
   for (const { finding } of toCheck) {
-    await check(finding.id);
+    await check(finding.id, revision.hash);
   }
   const after = toCheck.length === 0 ? before : await viewOfOneMoment();
 

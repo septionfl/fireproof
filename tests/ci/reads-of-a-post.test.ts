@@ -80,8 +80,8 @@ async function storageOfAPost(site: Imported, name: string, resource: unknown): 
   return { output: outputKey, gets: sizes.length, requestsOf10Kb: sizes.reduce((sum, size) => sum + Math.max(1, Math.ceil(size / 10_000)), 0), sets: sets.length };
 }
 
-test("a POST of the fixed artifact of the demo reads 43 keys and writes 10", async () => {
-  expect(await storageOfAPost(await imported(DEMO), "release-order", FIXED)).toEqual({ output: "gate-pass", gets: 43, requestsOf10Kb: 43, sets: 10 });
+test("a POST of the fixed artifact of the demo reads 44 keys and writes 10", async () => {
+  expect(await storageOfAPost(await imported(DEMO), "release-order", FIXED)).toEqual({ output: "gate-pass", gets: 44, requestsOf10Kb: 44, sets: 10 });
 });
 
 test("a POST of the stored artifact of a confirmed conflict in the demo reads 29 keys and writes nothing", async () => {
@@ -94,11 +94,11 @@ test("a POST of the stored artifact of a confirmed conflict in the demo reads 29
 // The largest bundle has the most records that a POST reads. An artifact of it has two
 // findings, and only the one on the dosage instruction is checked: the other is on a rule that the
 // engine does not evaluate.
-test("a POST of a changed artifact of the largest bundle reads 165 keys and writes 12", async () => {
+test("a POST of a changed artifact of the largest bundle reads 166 keys and writes 12", async () => {
   const site = await imported(buildMaxBundle());
   const repo = await openKvsRepository(site.kv, "10000", seqGen());
   const hash = (await repo.getAssessment(site.assessmentId))?.mappings.find((mapping) => mapping.artifactName === "max-01")?.artifactHash ?? "";
   const stored = (await repo.getArtifact(hash))?.resource ?? {};
 
-  expect(await storageOfAPost(site, "max-01", { ...stored, dosageInstruction: [{ text: "Synthetic: changed in CI" }] })).toEqual({ output: "gate-fail-cu", gets: 165, requestsOf10Kb: 165, sets: 12 });
+  expect(await storageOfAPost(site, "max-01", { ...stored, dosageInstruction: [{ text: "Synthetic: changed in CI" }] })).toEqual({ output: "gate-fail-cu", gets: 166, requestsOf10Kb: 166, sets: 12 });
 });
