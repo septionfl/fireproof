@@ -52,6 +52,22 @@ function stepsThatCallTheGate(workflow: string): string[][] {
     .map((step) => step.split(/\r?\n/).map((line) => line.trim()));
 }
 
+// --slurpfile reads every JSON value of the file into an array (jq manual). The body is built only
+// from a file of exactly one value: a build that wrote two would have the first sent and the second
+// never checked. jq -e exits with 4 when select gives no value, as for an empty file or one of
+// several values, and the step ends with exit 2 before the POST, with a text that holds nothing of
+// the file.
+test("the workflow of stage B builds the body only from an artifact file of exactly one JSON value, and ends with exit 2 before the POST otherwise", () => {
+  const [lines = []] = stepsThatCallTheGate(textOf("examples/github-actions/contextguard-gate-with-artifact.yml"));
+  const body = lines.findIndex((line) => line.endsWith("> body.json || { echo \"ContextGuard could not check the artifact.\"; exit 2; }"));
+  const post = lines.findIndex((line) => line.includes("curl ") && line.includes("-X POST"));
+
+  expect(lines[body]).toBe(
+    `jq -en --arg id "$ASSESSMENT_ID" --arg name "$ARTIFACT_NAME" --slurpfile artifact "$ARTIFACT_FILE" 'select(($artifact | length) == 1) | {assessmentId: $id, artifacts: [{name: $name, resource: $artifact[0]}]}' > body.json || { echo "ContextGuard could not check the artifact."; exit 2; }`,
+  );
+  expect(post).toBeGreaterThan(body);
+});
+
 // A step checks the status before anything reads or prints the answer: a status that is not 200
 // may come from Forge or a proxy before the handler, with a body that ContextGuard never wrote. It
 // prints an answer of 200 only after jq has found it to be one of the answers of the gate, and

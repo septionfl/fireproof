@@ -17,7 +17,8 @@
 # not for the artifact of this build.
 #
 # Exit 0: the gate passes. Exit 1: the gate fails, and the answer names the verdicts that block it.
-# Exit 2: ContextGuard could not check the artifact or evaluate the gate.
+# Exit 2: ContextGuard could not check the artifact or evaluate the gate. The file of the artifact
+# holds one JSON value: a file that is empty or holds more than one ends with exit 2 before the POST.
 #
 # The step checks the HTTP status before it prints anything, and prints an answer only when it is
 # one of the answers of the gate. Any other answer, such as one of the platform before the gate,
@@ -40,7 +41,7 @@ jobs:
           ARTIFACT_FILE: ${{ vars.CONTEXTGUARD_ARTIFACT_FILE }}
           GATE_TOKEN: ${{ secrets.CONTEXTGUARD_TOKEN }}
         run: |
-          jq -n --arg id "$ASSESSMENT_ID" --arg name "$ARTIFACT_NAME" --slurpfile artifact "$ARTIFACT_FILE" '{assessmentId: $id, artifacts: [{name: $name, resource: $artifact[0]}]}' > body.json || exit 2
+          jq -en --arg id "$ASSESSMENT_ID" --arg name "$ARTIFACT_NAME" --slurpfile artifact "$ARTIFACT_FILE" 'select(($artifact | length) == 1) | {assessmentId: $id, artifacts: [{name: $name, resource: $artifact[0]}]}' > body.json || { echo "ContextGuard could not check the artifact."; exit 2; }
           status=$(curl -s -o answer.json -w '%{http_code}' -X POST -H "Authorization: Bearer $GATE_TOKEN" -H "Content-Type: application/json" --data-binary @body.json "$GATE_URL") || { echo "ContextGuard could not check the artifact."; exit 2; }
           [ "$status" = "200" ] || { echo "ContextGuard could not check the artifact (HTTP $status)."; exit 2; }
           answer=$(jq -cs 'select(length == 1) | .[0] | select(. == {gate: "pass"} or (type == "object" and keys == ["blocking", "gate"] and .gate == "fail" and (.blocking | type == "array" and length > 0 and (. - ["Confirmed conflict", "Revalidation required", "Insufficient context"]) == [])))' answer.json 2>/dev/null) || answer=""
