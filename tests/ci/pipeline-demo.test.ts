@@ -177,6 +177,61 @@ test("a pipeline that sends the artifact before the fix and then the fix fails o
   ]);
 });
 
+const WORKFLOW_WITH_THE_ARTIFACT = readFileSync(new URL("../../examples/github-actions/contextguard-gate-with-artifact.yml", import.meta.url), "utf8");
+const MANIFEST = readFileSync(new URL("../../manifest.yml", import.meta.url), "utf8");
+
+// The body that the manifest gives to an answer of the gate.
+function bodyOf(outputKey: string): string {
+  const body = new RegExp(`- key: ${outputKey}\\r?\\n\\s+statusCode: 200\\r?\\n\\s+contentType: application/json\\r?\\n\\s+body: '([^']*)'`).exec(MANIFEST)?.[1];
+  if (body === undefined) {
+    throw new Error(`the manifest has no answer ${outputKey} of 200`);
+  }
+  return body;
+}
+
+// What a run of the example workflow ends with, when each of its calls of the gate gets the body
+// given for it. The steps run in order; a step ends the run with the first exit that it reaches,
+// and one whose lines end goes on to the next. Only the lines after the answer is printed are read:
+// those before it check the status and the answer, which a body of the manifest passes.
+function exitOfTheWorkflow(bodyFor: (method: "GET" | "POST") => string): number {
+  for (const step of WORKFLOW_WITH_THE_ARTIFACT.split("      - ").filter((text) => text.includes("curl "))) {
+    const body = bodyFor(step.includes("-X POST") ? "POST" : "GET");
+    const lines = step
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line !== "");
+    for (const line of lines.slice(lines.indexOf('echo "$answer"') + 1)) {
+      const exitWhenEqual = /^\[ "\$answer" = '(.*)' \] && exit (\d)$/.exec(line);
+      const exit = /^exit (\d)$/.exec(line);
+      if (exitWhenEqual !== null) {
+        if (body === exitWhenEqual[1]) {
+          return Number(exitWhenEqual[2]);
+        }
+      } else if (exit !== null) {
+        return Number(exit[1]);
+      } else {
+        throw new Error(`a line that this test does not read: ${line}`);
+      }
+    }
+  }
+  return 0;
+}
+
+// Two pipelines on one assessment, as two pushes close together on one branch make them: A sends
+// the artifact before the fix, and B sends the fix before A ends. The answer to the POST of A is
+// the result of A, whatever B, or a revalidation in the app, stores after it.
+test("of two pipelines on one assessment, the one whose artifact fails ends with exit 1 after the other has passed", async () => {
+  const demo = await importedDemo();
+
+  const answerOfA = await demo.post("release-order", JSON.parse(ARTIFACT_BEFORE_THE_FIX));
+  const answerOfB = await demo.post("release-order", JSON.parse(FIXED_ARTIFACT));
+  const answerNow = await demo.gate();
+
+  expect([answerOfA, answerOfB, answerNow]).toEqual(["gate-fail-c", "gate-pass", "gate-pass"]);
+  expect(exitOfTheWorkflow((method) => bodyOf(method === "POST" ? answerOfA : answerNow))).toBe(1);
+  expect(exitOfTheWorkflow((method) => bodyOf(method === "POST" ? answerOfB : answerNow))).toBe(0);
+});
+
 // Butir 8: what the demo holds is synthetic.
 test("every text of the demo that names a person or a drug says that it is synthetic", () => {
   for (const text of [BUNDLE, FIXED_ARTIFACT]) {

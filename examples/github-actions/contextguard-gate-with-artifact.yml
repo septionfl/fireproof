@@ -1,19 +1,25 @@
 # ContextGuard release gate (stage B): the pipeline sends a new revision of one artifact of an
-# assessment, ContextGuard checks it on the server, and the pipeline then asks whether the
-# assessment passes. See "Use ContextGuard as a release gate in CI" in the README.
+# assessment, and ContextGuard checks it on the server and answers with the gate of the assessment
+# after its checks. That answer is the result of the workflow. See "Use ContextGuard as a release
+# gate in CI" in the README.
 #
 # The URL of the gate and the token are secrets: whoever has the URL can send tokens to it, and
 # every call with a token of the right form costs at least one read of the app storage of the Jira
 # site. The id of the assessment, the name of the artifact and the path of its file are no
 # secrets. ContextGuard shows a token once, in Settings; it is never written into this file.
 #
-# One artifact a request. For more artifacts, repeat the first step for each, then ask once.
-# The artifact must be synthetic and contain no patient data.
+# One pipeline sends one artifact to one assessment. A gate over several artifacts of one build is
+# not supported; see "Limits of the gate" in the README. The artifact must be synthetic and contain
+# no patient data.
+#
+# The workflow does not ask the gate again after the POST: another pipeline, or a revalidation in
+# the app, can change the assessment right after it, and a later answer would be for that change and
+# not for the artifact of this build.
 #
 # Exit 0: the gate passes. Exit 1: the gate fails, and the answer names the verdicts that block it.
 # Exit 2: ContextGuard could not check the artifact or evaluate the gate.
 #
-# Each step checks the HTTP status before it prints anything, and prints an answer only when it is
+# The step checks the HTTP status before it prints anything, and prints an answer only when it is
 # one of the answers of the gate. Any other answer, such as one of the platform before the gate,
 # gets a text of its own and exit 2, so nothing else that came back is printed into the log.
 name: ContextGuard gate with an artifact
@@ -39,17 +45,6 @@ jobs:
           [ "$status" = "200" ] || { echo "ContextGuard could not check the artifact (HTTP $status)."; exit 2; }
           answer=$(jq -cs 'select(length == 1) | .[0] | select(. == {gate: "pass"} or (type == "object" and keys == ["blocking", "gate"] and .gate == "fail" and (.blocking | type == "array" and length > 0 and (. - ["Confirmed conflict", "Revalidation required", "Insufficient context"]) == [])))' answer.json 2>/dev/null) || answer=""
           [ -n "$answer" ] || { echo "ContextGuard could not check the artifact."; exit 2; }
-          echo "$answer"
-      - name: Ask ContextGuard
-        env:
-          GATE_URL: ${{ secrets.CONTEXTGUARD_GATE_URL }}
-          ASSESSMENT_ID: ${{ vars.CONTEXTGUARD_ASSESSMENT_ID }}
-          GATE_TOKEN: ${{ secrets.CONTEXTGUARD_TOKEN }}
-        run: |
-          status=$(curl -s -o answer.json -w '%{http_code}' -H "Authorization: Bearer $GATE_TOKEN" "$GATE_URL?assessmentId=$ASSESSMENT_ID") || { echo "ContextGuard could not evaluate the gate."; exit 2; }
-          [ "$status" = "200" ] || { echo "ContextGuard could not evaluate the gate (HTTP $status)."; exit 2; }
-          answer=$(jq -cs 'select(length == 1) | .[0] | select(. == {gate: "pass"} or (type == "object" and keys == ["blocking", "gate"] and .gate == "fail" and (.blocking | type == "array" and length > 0 and (. - ["Confirmed conflict", "Revalidation required", "Insufficient context"]) == [])))' answer.json 2>/dev/null) || answer=""
-          [ -n "$answer" ] || { echo "ContextGuard could not evaluate the gate."; exit 2; }
           echo "$answer"
           [ "$answer" = '{"gate":"pass"}' ] && exit 0
           exit 1

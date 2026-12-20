@@ -21,11 +21,13 @@ test("the example workflow takes the URL and the token from secrets, and the id 
 });
 
 // T1 for artifact submissions: the workflow that sends an artifact keeps the same secrets, and the name of the
-// artifact and the path of its file are no secrets. It sends one artifact (K8) with a POST, then
-// asks the gate, and its exits are those of the workflow for GET.
-test("the example workflow of stage B takes the URL and the token from secrets, posts one artifact, then asks the gate", () => {
+// artifact and the path of its file are no secrets. It sends one artifact (K8) with a POST, and
+// the answer to it is its result, with the exits of the workflow for GET: a GET after it would
+// answer for whatever another pipeline or a revalidation in the app stored in between.
+test("the example workflow of stage B takes the URL and the token from secrets, posts one artifact, and ends with the answer to it", () => {
   const workflow = textOf("examples/github-actions/contextguard-gate-with-artifact.yml");
   const gate = textOf("examples/github-actions/contextguard-gate.yml");
+  const lastLines = (text: string): string[] => text.trimEnd().split(/\r?\n/).slice(-2);
 
   expect([...new Set(workflow.match(/\$\{\{ *(?:secrets|vars)\.[A-Za-z_]+ *\}\}/g))]).toEqual([
     "${{ secrets.CONTEXTGUARD_GATE_URL }}",
@@ -37,8 +39,9 @@ test("the example workflow of stage B takes the URL and the token from secrets, 
   expect(workflow).not.toContain("cg1_");
   expect(workflow).toContain("artifacts: [{name: $name, resource: $artifact[0]}]");
   expect(workflow).toContain("-X POST");
-  const askTheGate = (text: string): string => text.slice(text.indexOf("      - name: Ask ContextGuard"));
-  expect(askTheGate(workflow)).toBe(askTheGate(gate));
+  expect(workflow).not.toContain("Ask ContextGuard");
+  expect(lastLines(workflow)).toEqual(lastLines(gate));
+  expect(lastLines(gate)).toEqual([`          [ "$answer" = '{"gate":"pass"}' ] && exit 0`, "          exit 1"]);
 });
 
 // The run of a step that calls the gate, line by line.
@@ -57,7 +60,7 @@ function stepsThatCallTheGate(workflow: string): string[][] {
 test.each(["contextguard-gate.yml", "contextguard-gate-with-artifact.yml"])("each step of %s that calls the gate checks the status before it reads or prints the answer, and prints only an answer that it has checked", (name) => {
   const steps = stepsThatCallTheGate(textOf(`examples/github-actions/${name}`));
 
-  expect(steps).toHaveLength(name === "contextguard-gate.yml" ? 1 : 2);
+  expect(steps).toHaveLength(1);
   for (const lines of steps) {
     const call = lines.findIndex((line) => line.includes("curl "));
     const statusCheck = lines.findIndex((line) => line.startsWith('[ "$status" = "200" ] ||'));
@@ -101,6 +104,20 @@ test("the README says that the table holds the answers of the handler only, and 
   expect(readme).toContain("The table holds the answers of the handler of the gate only.");
   expect(readme).toContain('the example workflows print only "ContextGuard could not evaluate the gate (HTTP <status>)."');
   expect(readme).not.toContain("Forge sends only the answers of this table");
+});
+
+// One pipeline sends one artifact to one assessment, and the answer to its POST is its result. A
+// gate over the artifacts of one build would need the answers bound to the revisions that the build
+// sent, which nothing does, so it is a limit and not a step to repeat.
+test("the README makes the answer to the POST the result of the build, and a gate over several artifacts of one build a limit", () => {
+  const readme = textOf("README.md");
+  const workflow = textOf("examples/github-actions/contextguard-gate-with-artifact.yml");
+
+  expect(readme).not.toContain("To send several artifacts, send one POST for each, then ask the gate.");
+  expect(workflow).not.toContain("For more artifacts, repeat");
+  expect(readme).toContain("- One pipeline sends one artifact to one assessment. A gate over several artifacts of one build is not supported:");
+  expect(readme).toContain("The workflow that sends an artifact ends with the answer to its POST, and does not ask the gate again:");
+  expect(readme).toContain("The workflow that only asks the gate answers for the assessment as it is stored when it asks, whoever wrote it last");
 });
 
 // The reads of a GET hold right after an import, and grow with each check (tests/ci/reads-of-a-gate.test.ts).
