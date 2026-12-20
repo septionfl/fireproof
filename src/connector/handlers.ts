@@ -10,13 +10,12 @@ import {
   isDeletedAmong,
   isDeletedSinceItsCreated,
   liveConnection,
-  storedRecord,
+  storedConnection,
   TaskNotKnown,
   UUID,
   writeTombstone,
   type Connection,
   type Created,
-  type StoredRecord,
 } from "./connection";
 import { knownNameOf } from "./error-name";
 import { connectionKey, digestOf, forEachKey, runSequenceKey, scanKey, sequenceShardKeysOfVersion5, taskKey } from "./keys";
@@ -179,9 +178,9 @@ function failureOf(error: unknown): Failure {
 }
 
 // Scheduling again under the same task id updates the schedule, so a stored connection keeps its
-// task id, also one of the unreleased form. The generation is always new.
-async function storeTheConnection({ kv, newTaskId, newGeneration }: ConnectorDeps, connectionId: string, stored: StoredRecord | undefined, created: Created): Promise<Connection> {
-  const taskId = stored?.kind === "connection" ? stored.connection.taskId : (stored?.taskId ?? newTaskId());
+// task id. The generation is always new.
+async function storeTheConnection({ kv, newTaskId, newGeneration }: ConnectorDeps, connectionId: string, stored: Connection | undefined, created: Created): Promise<Connection> {
+  const taskId = stored?.taskId ?? newTaskId();
   const connection: Connection = { connectionId, taskId, generation: newGeneration(), ...created };
   await kv.set(connectionKey(connectionId), connection);
   return connection;
@@ -251,9 +250,9 @@ async function underTheLease(deps: ConnectorDeps, connectionId: string, startedA
 // Scan markers are left: they hold the generation, and expire. Tombstones stay (I3, I4). The record
 // goes last, so a clearing that stops early leaves a dead record, by which the next CREATED or
 // DELETED clears the rest.
-async function clearTheState(kv: ConnectorKv, connectionId: string, stored: StoredRecord | undefined): Promise<void> {
+async function clearTheState(kv: ConnectorKv, connectionId: string, stored: Connection | undefined): Promise<void> {
   if (stored !== undefined) {
-    await kv.delete(taskKey(stored.kind === "connection" ? stored.connection.taskId : stored.taskId));
+    await kv.delete(taskKey(stored.taskId));
   }
   await forEachKey([runSequenceKey(connectionId), ...sequenceShardKeysOfVersion5(connectionId)], (key) => kv.delete(key));
   await kv.delete(connectionKey(connectionId));
@@ -283,13 +282,13 @@ async function connect(deps: ConnectorDeps, connectionId: string, createdAt: num
     if (tombstones.some((tombstone) => countsAgainst(tombstone, createdAt))) {
       throw new ConnectionGone();
     }
-    let stored = await storedRecord(deps.kv, connectionId);
-    if (stored !== undefined && (await isDeletedAmong(deps.kv, connectionId, stored, tombstones))) {
+    let stored = await storedConnection(deps.kv, connectionId);
+    if (stored !== undefined && isDeletedAmong(stored, tombstones)) {
       await clearTheState(deps.kv, connectionId, stored);
       stored = undefined;
     }
-    if (stored?.kind === "connection" && "createdAt" in stored.connection && stored.connection.createdAt > createdAt) {
-      await keepTheNewerConnection(deps, stored.connection);
+    if (stored !== undefined && stored.createdAt > createdAt) {
+      await keepTheNewerConnection(deps, stored);
       return;
     }
     const connection = await storeTheConnection(deps, connectionId, stored, { createdAt, tombstonesSeen: tombstones.length });
@@ -332,7 +331,7 @@ async function forgetConnection(deps: ConnectorDeps, connectionId: string, delet
     { id: deps.newTombstoneId(), deletedAt },
   );
   await underTheLease(deps, connectionId, deletedAt, async () => {
-    const stored = await storedRecord(deps.kv, connectionId);
+    const stored = await storedConnection(deps.kv, connectionId);
     if (stored !== undefined && !(await isDeletedSinceItsCreated(deps.kv, connectionId, stored))) {
       return;
     }

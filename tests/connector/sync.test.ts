@@ -181,7 +181,7 @@ test("a sync of a connection that is not stored sends nothing", async () => {
 // tombstone first, and a CREATED after it stores the connection with another generation.
 test("a sync of a connection that has a tombstone sends nothing", async () => {
   const { deps, graph, kv } = siteWith(findingsForGraph(3));
-  await kv.set(tombstoneKeyOf("connection-1"), { deletedAt: 1797552000000 });
+  await kv.set(tombstoneKeyOf("connection-1"), { id: "deleted-1", deletedAt: 1797552000000 });
 
   const { cause } = await failureOf(syncFindings(deps, CONNECTION_1));
 
@@ -416,7 +416,7 @@ test("a sync whose connection gets a tombstone while a batch is sent sends no fu
         graph: {
           async setObjects(request) {
             const answer = await site.graph.port.setObjects(request);
-            await site.kv.set(tombstoneKeyOf("connection-1"), { deletedAt: 1797552000000 });
+            await site.kv.set(tombstoneKeyOf("connection-1"), { id: "deleted-1", deletedAt: 1797552000000 });
             return answer;
           },
         },

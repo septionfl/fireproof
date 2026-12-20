@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { KeyExistsError, type KvLike } from "../adapters/kv-types";
-import { connectionKey, tombstoneKey, tombstoneKeyOfVersion4 } from "./keys";
+import { connectionKey, tombstoneKey } from "./keys";
 import type { Pause } from "./retried-reads";
 import { storedAs } from "./stored";
 
@@ -11,15 +11,15 @@ export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 // The raw connection id is stored in this record only; keys hold its digest. Every CREATED draws a
 // new generation, and a run keeps the generation it started with, so a connection that was deleted
 // and created again under the same id is not the connection of that run.
-const FIELDS_OF_EVERY_CONNECTION = { connectionId: z.string(), taskId: z.string().regex(UUID), generation: z.string() };
-
 // createdAt: when the CREATED of this record began, in ms by its own clock. tombstonesSeen: how
-// many tombstones it found, at places 0 to tombstonesSeen - 1. Development 4.0.0 to 5.2.0 stored
-// neither.
-const ConnectionSchema = z.union([
-  z.strictObject({ ...FIELDS_OF_EVERY_CONNECTION, createdAt: z.number().int(), tombstonesSeen: z.number().int().nonnegative() }),
-  z.strictObject(FIELDS_OF_EVERY_CONNECTION),
-]);
+// many tombstones it found, at places 0 to tombstonesSeen - 1.
+const ConnectionSchema = z.strictObject({
+  connectionId: z.string(),
+  taskId: z.string().regex(UUID),
+  generation: z.string(),
+  createdAt: z.number().int(),
+  tombstonesSeen: z.number().int().nonnegative(),
+});
 
 export type Connection = z.infer<typeof ConnectionSchema>;
 
@@ -37,8 +37,8 @@ export class ConnectionGone extends Error {
   }
 }
 
-// The task runner got a task that the connector did not schedule for this connection, UPDATED found
-// no TaskInfo for its task, or the record has the unreleased form without a generation.
+// The task runner got a task that the connector did not schedule for this connection, or UPDATED
+// found no TaskInfo for its task.
 export class TaskNotKnown extends Error {
   constructor() {
     super("no TaskInfo of this connection is stored for the task");
@@ -46,34 +46,19 @@ export class TaskNotKnown extends Error {
   }
 }
 
-// A build that was never released stored a connection without a generation. No later version
-// scheduled its task.
-const RecordOfE461949Schema = z.strictObject({ connectionId: z.string(), taskId: z.string().regex(UUID) });
-
-export type StoredRecord = { kind: "connection"; connection: Connection } | { kind: "e461949"; taskId: string };
-
 type Readable = Pick<KvLike, "get">;
 
-export async function storedRecord(kv: Readable, connectionId: string): Promise<StoredRecord | undefined> {
+export async function storedConnection(kv: Readable, connectionId: string): Promise<Connection | undefined> {
   const key = connectionKey(connectionId);
   const stored = await kv.get(key);
-  if (stored === undefined) {
-    return undefined;
-  }
-  const ofE461949 = RecordOfE461949Schema.safeParse(stored);
-  return ofE461949.success ? { kind: "e461949", taskId: ofE461949.data.taskId } : { kind: "connection", connection: storedAs(ConnectionSchema, key, stored) };
+  return stored === undefined ? undefined : storedAs(ConnectionSchema, key, stored);
 }
 
 // deletedAt: when the DELETED began, in ms by its own clock. id: lets a DELETED recognise its own
-// tombstone after a write whose answer was lost. An earlier development build wrote no id.
-const TombstoneSchema = z.strictObject({ id: z.string().optional(), deletedAt: z.number().int() });
+// tombstone after a write whose answer was lost.
+const TombstoneSchema = z.strictObject({ id: z.string(), deletedAt: z.number().int() });
 
 type Tombstone = z.infer<typeof TombstoneSchema>;
-
-export type TombstoneOfADeleted = { id: string; deletedAt: number };
-
-// What DELETED of development 4.0.0 to 5.2.0 wrote.
-const TombstoneOfVersion4Schema = z.literal(true);
 
 // The assumption of the lease (lease.ts): two functions that run at the same time have clocks less
 // than 30 seconds apart.
@@ -155,7 +140,7 @@ async function firstEmptyPlace(storage: TombstoneStorage, connectionId: string, 
 }
 
 // The read after a refusal checks the time too.
-async function holdsTheTombstone({ reads, checkTheTime }: TombstoneStorage, connectionId: string, place: number, { id }: TombstoneOfADeleted): Promise<boolean> {
+async function holdsTheTombstone({ reads, checkTheTime }: TombstoneStorage, connectionId: string, place: number, { id }: Tombstone): Promise<boolean> {
   checkTheTime();
   return (await tombstoneAt(reads, connectionId, place))?.id === id;
 }
@@ -165,7 +150,7 @@ async function holdsTheTombstone({ reads, checkTheTime }: TombstoneStorage, conn
 //  (spike results: one winner in each of six races). A failed write may have been stored with its
 // answer lost, so the same place is tried again; when storage then refuses it as filled and the
 // place holds this id, the write is done. Every other refusal moves on to the next empty place.
-export async function writeTombstone(storage: TombstoneStorage, connectionId: string, tombstone: TombstoneOfADeleted): Promise<void> {
+export async function writeTombstone(storage: TombstoneStorage, connectionId: string, tombstone: Tombstone): Promise<void> {
   let place = await firstEmptyPlace(storage, connectionId, 0);
   let failedAtThisPlace = false;
   for (let tried = 1; ; tried += 1) {
@@ -191,55 +176,30 @@ export async function writeTombstone(storage: TombstoneStorage, connectionId: st
   }
 }
 
-async function hasTombstoneOfVersion4(kv: Readable, connectionId: string): Promise<boolean> {
-  const key = tombstoneKeyOfVersion4(connectionId);
-  const stored = await kv.get(key);
-  if (stored === undefined) {
-    return false;
-  }
-  storedAs(TombstoneOfVersion4Schema, key, stored);
-  return true;
-}
-
 // Starts after the tombstones that the CREATED saw: none counted against it, or it would have
-// failed. A record of 4.0.0 to 5.2.0 or of the unreleased form holds no time, so every tombstone
-// counts.
-export async function isDeletedSinceItsCreated(kv: Readable, connectionId: string, stored: StoredRecord): Promise<boolean> {
-  if (stored.kind === "connection" && "createdAt" in stored.connection) {
-    const { createdAt, tombstonesSeen } = stored.connection;
-    for (let place = tombstonesSeen; ; place += 1) {
-      const tombstone = await tombstoneAt(kv, connectionId, place);
-      if (tombstone === undefined) {
-        return false;
-      }
-      if (countsAgainst(tombstone, createdAt)) {
-        return true;
-      }
+// failed.
+export async function isDeletedSinceItsCreated(kv: Readable, connectionId: string, { createdAt, tombstonesSeen }: Connection): Promise<boolean> {
+  for (let place = tombstonesSeen; ; place += 1) {
+    const tombstone = await tombstoneAt(kv, connectionId, place);
+    if (tombstone === undefined) {
+      return false;
+    }
+    if (countsAgainst(tombstone, createdAt)) {
+      return true;
     }
   }
-  return (await hasTombstoneOfVersion4(kv, connectionId)) || (await tombstoneAt(kv, connectionId, 0)) !== undefined;
 }
 
 // As above, from the tombstones that a CREATED already read under the lease, so it reads them once.
-export async function isDeletedAmong(kv: Readable, connectionId: string, stored: StoredRecord, tombstonesFromPlace0: Tombstone[]): Promise<boolean> {
-  if (stored.kind === "connection" && "createdAt" in stored.connection) {
-    const { createdAt, tombstonesSeen } = stored.connection;
-    return tombstonesFromPlace0.slice(tombstonesSeen).some((tombstone) => countsAgainst(tombstone, createdAt));
-  }
-  return (await hasTombstoneOfVersion4(kv, connectionId)) || tombstonesFromPlace0.length > 0;
+export function isDeletedAmong({ createdAt, tombstonesSeen }: Connection, tombstonesFromPlace0: Tombstone[]): boolean {
+  return tombstonesFromPlace0.slice(tombstonesSeen).some((tombstone) => countsAgainst(tombstone, createdAt));
 }
 
 // The record is read first. No tombstone is ever deleted, so one missing at its read was missing at
-// the read of the record too. The unreleased form is of a task that the connector does not know.
+// the read of the record too.
 export async function liveConnection(kv: Readable, connectionId: string): Promise<Connection | undefined> {
-  const stored = await storedRecord(kv, connectionId);
-  if (stored === undefined || (await isDeletedSinceItsCreated(kv, connectionId, stored))) {
-    return undefined;
-  }
-  if (stored.kind === "e461949") {
-    throw new TaskNotKnown();
-  }
-  return stored.connection;
+  const stored = await storedConnection(kv, connectionId);
+  return stored === undefined || (await isDeletedSinceItsCreated(kv, connectionId, stored)) ? undefined : stored;
 }
 
 // Only get is used: Forge storage answers it with what is stored at that moment (kvs.get

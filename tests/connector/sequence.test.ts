@@ -167,11 +167,11 @@ test("a shard of 5.0.0 that is not what that version wrote fails the run with it
 });
 
 test.each([
-  { what: "has a tombstone", change: (kv: ReturnType<typeof fakeKv>) => kv.set(tombstoneKeyOf("connection-1"), { deletedAt: 1797552000000 }) },
+  { what: "has a tombstone", change: (kv: ReturnType<typeof fakeKv>) => kv.set(tombstoneKeyOf("connection-1"), { id: "deleted-1", deletedAt: 1797552000000 }) },
   { what: "is not stored", change: (kv: ReturnType<typeof fakeKv>) => kv.delete(connectionKeyOf("connection-1")) },
   {
     what: "is stored with another generation",
-    change: (kv: ReturnType<typeof fakeKv>) => kv.set(connectionKeyOf("connection-1"), { connectionId: "connection-1", taskId: "00000000-0000-4000-8000-000000000001", generation: "00000000-0000-4000-9000-000000000002" }),
+    change: (kv: ReturnType<typeof fakeKv>) => kv.set(connectionKeyOf("connection-1"), { connectionId: "connection-1", taskId: "00000000-0000-4000-8000-000000000001", generation: "00000000-0000-4000-9000-000000000002", createdAt: 1797552000000, tombstonesSeen: 0 }),
   },
 ])("no number is stored for a connection that $what", async ({ change }) => {
   const stored = connectedStorage();
@@ -199,7 +199,7 @@ test.each([
 });
 
 test("the number of one connection is not that of another", async () => {
-  const stored = new Map([...connectedStorage(), [connectionKeyOf("connection-10"), { connectionId: "connection-10", taskId: "00000000-0000-4000-8000-000000000002", generation: GENERATION }]]);
+  const stored = new Map([...connectedStorage(), [connectionKeyOf("connection-10"), { connectionId: "connection-10", taskId: "00000000-0000-4000-8000-000000000002", generation: GENERATION, createdAt: 1797552000000, tombstonesSeen: 0 }]]);
   const kv = fakeKv(stored);
   await reserveSequenceOfTheRun(kv, CONNECTION, [content()], FIVE_PAST);
 

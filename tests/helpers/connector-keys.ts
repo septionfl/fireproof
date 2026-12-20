@@ -30,11 +30,6 @@ export function tombstoneKeyOf(connectionId: string, place = 0): string {
   return `v1:twg:tombstone:${sha256(connectionId)}:${String(place)}`;
 }
 
-// What DELETED of development 4.0.0 to 5.2.0 left of a connection, true.
-export function tombstoneKeyOfVersion4Of(connectionId: string): string {
-  return `v1:twg:tombstone:${sha256(connectionId)}`;
-}
-
 // The record of the number of the last run of a connection.
 export function runSequenceKeyOf(connectionId: string): string {
   return `v1:twg:runsequence:${sha256(connectionId)}`;

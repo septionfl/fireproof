@@ -14,11 +14,6 @@ export function connectionKey(connectionId: string): string {
   return `${CONNECTOR}connection:${digestOf(connectionId)}`;
 }
 
-// Written only by development 4.0.0 to 5.2.0, and read only beside a record of those versions.
-export function tombstoneKeyOfVersion4(connectionId: string): string {
-  return `${CONNECTOR}tombstone:${digestOf(connectionId)}`;
-}
-
 // One key for each DELETED, at places 0, 1, 2 and so on. Each is written once and never deleted
 // (connection.ts).
 export function tombstoneKey(connectionId: string, place: number): string {
