@@ -13,9 +13,9 @@ import { fakeJira } from "../helpers/fake-jira";
 import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
 
-// K5: the demo of the CI gate is a synthetic bundle that a project admin imports with "Import
-// assessment bundle", and the fixed artifact that "Update artifact and revalidate" takes. Stage B
-// sends the same artifact with a POST.
+// The demo of the CI gate is a synthetic bundle that a project admin imports with
+// "Import assessment bundle", and the fixed artifact that "Update artifact and revalidate" takes.
+// Stage B sends the same artifact with a POST.
 const BUNDLE = readFileSync(new URL("../../examples/pipeline-demo/bundle.json", import.meta.url), "utf8");
 const FIXED_ARTIFACT = readFileSync(new URL("../../examples/pipeline-demo/release-order.fixed.json", import.meta.url), "utf8");
 // The artifact of release-order before the fix, as a file that a repository of a pipeline can hold.
@@ -152,7 +152,7 @@ test("the fixed artifact, sent by the pipeline, passes its check as the CI pipel
   expect((await demo.checkRunsOf(demo.releaseOrder)).map((run) => [run.actor, run.result])).toEqual([["ci", "ENTAILS"]]);
 });
 
-// Plan 5.2: an artifact that did not change is not checked again for a finding whose check it
+// An artifact that did not change is not checked again for a finding whose check it
 // already failed, so a pipeline that runs on every push adds no run to a confirmed conflict.
 test("the stored artifact of a confirmed conflict, sent again by the pipeline, adds no check", async () => {
   const demo = await importedDemo();

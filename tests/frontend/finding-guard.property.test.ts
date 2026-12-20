@@ -445,7 +445,7 @@ type Known = {
   breaches: string[];
   reached: Set<Reach>;
   // Whether the store has a token, as it is after the last write of the token whose handler
-  // has run. A reset leaves the token (K6).
+  // has run. A reset leaves the token.
   tokenActive: boolean;
 };
 

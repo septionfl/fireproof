@@ -278,7 +278,8 @@ function evidenceRowOf(record: EvidenceRecord, targetHash: string) {
 }
 
 // The history is newest first, and an entry is added only at its end, so the time and the place
-// from the end name an entry. K7: the CI gate is no user, so its entries name it in words.
+// from the end name an entry. The CI gate is no user, so its entries name it
+// in words.
 function historyRowOf(entry: HistoryEntry, index: number, history: readonly HistoryEntry[]) {
   const label = VERDICT_LABELS[entry.verdict];
   return {

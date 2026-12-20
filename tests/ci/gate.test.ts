@@ -102,7 +102,7 @@ test("a method other than GET or POST is refused before anything is read", async
 });
 
 // The five cases of a token that is not accepted get one answer. A header that is
-// missing or has no token of the right form is refused without a read (T1).
+// missing or has no token of the right form is refused without a read.
 test("a missing, malformed, unknown, revoked or replaced token gets the same answer, and only a well-formed one is looked up", async () => {
   const site = siteWithStore();
   const assessmentId = await importedSample(site.kv);

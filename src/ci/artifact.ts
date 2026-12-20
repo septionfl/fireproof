@@ -5,6 +5,7 @@ import { openKvsRepository } from "../adapters/kvs-repo";
 import { MAX_REVISION_BYTES, NotFoundError, getAssessmentView, type Actor, type AppDeps } from "../app/assessment";
 import { CI_ACTOR_ID } from "../app/ci-actor";
 import { wasMadeUnderTheCurrentRules } from "../app/evaluate";
+import { RUN_CHECK_ENVELOPE_BYTES, utf8Bytes } from "../app/payload-bytes";
 import { ConcurrencyError, KEYS, RepositoryError } from "../app/repository";
 import { revisionOfType, runCheck } from "../app/revalidate";
 import type { AssessmentView } from "../app/types";
@@ -12,15 +13,11 @@ import type { Verdict } from "../engine/types";
 import { AssessmentIdSchema, parsedJsonOf } from "../resolvers/handlers";
 import { readsOfOneMoment } from "./reads-of-one-moment";
 
-// K8: one artifact a POST, so the request has the limits of "Update artifact and revalidate": the
-// envelope of the resolver runCheck (src/resolvers/handlers.ts) and the revision (MAX_REVISION_BYTES).
-const MAX_BODY_BYTES = 110_000;
-
-// K8: no check starts once this much time has gone by since the handler began.
+// No check starts once this much time has gone by since the handler began.
 const CHECKS_START_WITHIN_MS = 40_000;
 
-// K2 and plan 5.2: the pipeline sends the content of an artifact of an assessment that was
-// imported in the app, and nothing that could stand for a result.
+// The pipeline never imports. It sends the content of an artifact of an assessment
+// that was imported in the app, and nothing that could stand for a result.
 const ArtifactRequestSchema = z.strictObject({
   assessmentId: AssessmentIdSchema,
   artifacts: z.tuple([z.strictObject({ name: z.string(), resource: z.unknown() })]),
@@ -28,18 +25,19 @@ const ArtifactRequestSchema = z.strictObject({
 
 const CI_ACTOR: Actor = { accountId: CI_ACTOR_ID };
 
-export class TimeForChecksIsOverError extends Error {
+class TimeForChecksIsOverError extends Error {
   constructor() {
     super(`No check starts ${String(CHECKS_START_WITHIN_MS)} ms after the call began.`);
     this.name = "TimeForChecksIsOverError";
   }
 }
 
-// Only a reset draws a generation, and the gate never resets.
-class GateDoesNotReset extends RepositoryError {
+// Only a reset draws a generation, and the gate never resets. A GET writes
+// nothing at all (withoutWrites in gate.ts).
+export class GateDoesNotWrite extends RepositoryError {
   constructor(key: string) {
-    super(key, `The CI gate does not draw ${key}.`);
-    this.name = "GateDoesNotReset";
+    super(key, `The CI gate does not write ${key}.`);
+    this.name = "GateDoesNotWrite";
   }
 }
 
@@ -62,12 +60,8 @@ export function verdictsOfEveryMapping(view: AssessmentView): Verdict[] {
   return view.findings.map(({ live }) => live.verdict);
 }
 
-export type ArtifactRefusal = "input-invalid" | "rules-changed" | "not-found" | "too-large";
-export type AfterTheArtifact = { refused: ArtifactRefusal } | { verdicts: Verdict[] };
-
-function bytesOf(text: string): number {
-  return new TextEncoder().encode(text).length;
-}
+type ArtifactRefusal = "input-invalid" | "rules-changed" | "not-found" | "too-large";
+type AfterTheArtifact = { refused: ArtifactRefusal } | { verdicts: Verdict[] };
 
 async function viewOf(app: AppDeps, assessmentId: string): Promise<AssessmentView> {
   const view = await getAssessmentView(app, assessmentId);
@@ -78,15 +72,16 @@ async function viewOf(app: AppDeps, assessmentId: string): Promise<AssessmentVie
 }
 
 // The whole request is validated before the first write; the checks are those
-// of runCheck, on the server, as the page runs them. Plan 5.2: a new revision is
+// of runCheck, on the server, as the page runs them. A new revision is
 // checked with the first finding of its artifact and becomes the revision of every claim about
 // it; then every finding of the artifact that needs revalidation is checked, so an artifact that
 // did not change adds no run to a finding that was checked already. The checks run one after the
-// other, since each one moves the record of the assessment.
-// Plan 5.7 (G3): the answer judges the artifact that this call sent: what was
-// read is of the generation that the call began in.
+// other, since each one moves the record of the assessment. The answer judges the artifact that
+// this call sent (G3), and what was read is of the generation that the call began in.
 export async function verdictsAfterArtifact(deps: { kv: KvLike; now: () => string }, projectId: string, body: string, startedAt: string): Promise<AfterTheArtifact> {
-  if (bytesOf(body) > MAX_BODY_BYTES) {
+  // One artifact a POST, so the request has the limits of "Update artifact and
+  // revalidate": the envelope of runCheck and the revision (MAX_REVISION_BYTES).
+  if (utf8Bytes(body) > RUN_CHECK_ENVELOPE_BYTES) {
     return { refused: "too-large" };
   }
   const request = ArtifactRequestSchema.safeParse(parsedJsonOf(body));
@@ -97,12 +92,12 @@ export async function verdictsAfterArtifact(deps: { kv: KvLike; now: () => strin
     assessmentId,
     artifacts: [artifact],
   } = request.data;
-  if (bytesOf(JSON.stringify(artifact.resource)) > MAX_REVISION_BYTES) {
+  if (utf8Bytes(JSON.stringify(artifact.resource)) > MAX_REVISION_BYTES) {
     return { refused: "too-large" };
   }
   const reads = readsOfOneMoment(deps.kv);
   const repo = await openKvsRepository(reads.kv, projectId, () => {
-    throw new GateDoesNotReset(`v1:p:${projectId}:generation`);
+    throw new GateDoesNotWrite(`v1:p:${projectId}:generation`);
   });
   const app: AppDeps = { repo, now: deps.now };
   const assessment = await repo.getAssessment(assessmentId);

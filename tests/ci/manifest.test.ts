@@ -9,9 +9,10 @@ import * as entry from "../../src/ci/index";
 const manifest = readFileSync(new URL("../../manifest.yml", import.meta.url), "utf8");
 const lines = manifest.split("\n");
 
-// Static GET and POST outputs: the texts of
-// the app that the resolvers answer with (src/resolvers/handlers.ts and src/app/repository.ts), the
-// verdict labels of VERDICT_LABELS, the copy of K9, and the body of method-not-allowed for artifact submissions.
+// Static GET and POST outputs: the texts of the app
+// that the resolvers answer with (src/resolvers/handlers.ts and src/app/repository.ts), the verdict
+// labels of VERDICT_LABELS, the copy of the spec that the gate uses, and the body of
+// method-not-allowed for artifact submissions.
 const OUTPUTS: { key: string; statusCode: number; body: string }[] = [
   { key: "gate-pass", statusCode: 200, body: '{"gate":"pass"}' },
   { key: "gate-fail-c", statusCode: 200, body: '{"gate":"fail","blocking":["Confirmed conflict"]}' },
@@ -41,8 +42,8 @@ function linesOfTheModule(name: string): string[] {
   return start < 0 ? [] : lines.slice(start + 1, end).filter((line) => !line.trimStart().startsWith("#"));
 }
 
-// K1: static, so Forge sends only these outputs; urlFormat v2 as the reference advises for a new
-// web trigger.
+// Static, so Forge sends only these outputs; urlFormat v2 as the reference advises
+// for a new web trigger.
 test("the web trigger of the CI gate is static, with the outputs of D-57 and no other field", () => {
   expect(linesOfTheModule("webtrigger")).toEqual([
     "    - key: contextguard-ci-gate",

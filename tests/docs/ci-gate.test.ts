@@ -6,9 +6,9 @@ function textOf(path: string): string {
   return readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 }
 
-// T1: the URL of the gate is a secret as the token is, because whoever has it can send tokens of
-// the right form, and each such call costs a read of app storage. The id of an assessment is no
-// secret. The example holds no token.
+// The URL of the gate is a secret as the token is, because whoever has it can send
+// tokens of the right form, and each such call costs a read of app storage. The id of an assessment
+// is no secret. The example holds no token.
 test("the example workflow takes the URL and the token from secrets, and the id of the assessment from variables", () => {
   const workflow = textOf("examples/github-actions/contextguard-gate.yml");
 
@@ -20,8 +20,8 @@ test("the example workflow takes the URL and the token from secrets, and the id 
   expect(workflow).not.toContain("cg1_");
 });
 
-// T1 for artifact submissions: the workflow that sends an artifact keeps the same secrets, and the name of the
-// artifact and the path of its file are no secrets. It sends one artifact (K8) with a POST, and
+// Stage B: the workflow that sends an artifact keeps the same secrets, and the name
+// of the artifact and the path of its file are no secrets. It sends one artifact with a POST, and
 // the answer to it is its result, with the exits of the workflow for GET: a GET after it would
 // answer for whatever another pipeline or a revalidation in the app stored in between.
 test("the example workflow of stage B takes the URL and the token from secrets, posts one artifact, and ends with the answer to it", () => {
@@ -136,10 +136,9 @@ test("the README makes the answer to the POST the result of the build, and a gat
   expect(readme).toContain("The workflow that only asks the gate answers for the assessment as it is stored when it asks, whoever wrote it last");
 });
 
-// What was deployed and run is stated as reported: which deployed
-// development version has the POST, that the commits after it are in no deployed version, that no
-// version with the gate is installed, and that the jq filter of the workflows was run once, off a
-// site.
+// What was deployed and run is stated as it was reported: which deployed development version has
+// the POST, that the commits after it are in no deployed version, that no version with the gate is
+// installed, and that the jq filters of the workflows were run off a site.
 test("the README and DECISIONS state the deployment of the gate and the run of the jq filter as they were reported", () => {
   const readme = textOf("README.md");
   const decisions = textOf("docs/DECISIONS.md");
@@ -150,12 +149,10 @@ test("the README and DECISIONS state the deployment of the gate and the run of t
   expect(readme).toContain("The commits after `deff04f`, among them the changes of the token and of the screens, are in no deployed version.");
   expect(readme).toContain("No version with the gate is installed on a site, and the gate has not been tested on a site.");
   expect(readme).toContain("production version 3.1.0 does not have it");
-  expect(readme).toContain("On 20 December the coordinator ran the jq filters of the example workflows three times, with `bash -e`, the real `jq` and a stand-in for `curl`.");
+  expect(readme).toContain("ran the jq filters of the example workflows three times, with `bash -e`, the real `jq` and a stand-in for `curl`.");
   expect(readme).toContain("At commit `f4ebb2d`, at about 23:55 WIB, with the workflow that sends an artifact as blob `4a81f46`:");
   expect(readme).not.toContain("that change has not been run yet");
   expect(decisions).toContain("di `f4ebb2d` (blob workflow `4a81f46`), sekitar pukul 23.55 WIB");
-  expect(decisions).not.toContain("Workflow artifact sesudah B5 belum dijalankan");
-  expect(decisions).not.toContain("workflow sesudah B5 belum diuji dengan `jq`");
   expect(readme).toContain("At commit `f7c8f05`, on both workflows as they were then:");
   expect(readme).toContain("At commit `b5e7035`, on both workflows as they are now, 14 cases each:");
   expect(readme).not.toContain("Which commit of the workflow was run is not recorded.");

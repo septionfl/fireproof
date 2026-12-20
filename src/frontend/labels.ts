@@ -1,3 +1,4 @@
+import { RUN_CHECK_ENVELOPE_BYTES, utf8Bytes } from "../app/payload-bytes";
 import type { EvidenceRecord, SpecLabel } from "../app/types";
 import type { Card, Change, ChangeClass, Constraint, EvidenceOrigin, MaxCard, Verdict } from "../engine/types";
 import type { AssessmentListItem, FindingRow, Recovery, WorkItemView } from "../resolvers/views";
@@ -82,10 +83,6 @@ export function describeChange(change: Change): string {
   }
 }
 
-export function utf8Bytes(text: string): number {
-  return new TextEncoder().encode(text).length;
-}
-
 // The resolver measures the payload as it arrives, so the client measures the same envelope
 // and not the text alone, where JSON escapes add bytes.
 export function isTooLargeToImport(bundleJson: string): boolean {
@@ -95,7 +92,7 @@ export function isTooLargeToImport(bundleJson: string): boolean {
 // The same for a revision, whose envelope has the id of the finding too, and
 // the hash of the artifact that it replaces.
 export function isTooLargeToRevalidate(findingId: string, revisionJson: string, expectedArtifactHash: string): boolean {
-  return utf8Bytes(JSON.stringify({ findingId, revisionJson, expectedArtifactHash })) > 110_000;
+  return utf8Bytes(JSON.stringify({ findingId, revisionJson, expectedArtifactHash })) > RUN_CHECK_ENVELOPE_BYTES;
 }
 
 // An attestation that nobody approved is not called attested.

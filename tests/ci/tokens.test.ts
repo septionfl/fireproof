@@ -111,8 +111,9 @@ test("a stored token record or project record that this version does not write i
   expect(await tokenStateOf(kv, "10001")).toEqual({ state: "UNREADABLE" });
 });
 
-// A record that cannot be read is no state that a reset changes (K6). Settings
-// offers its revocation, and a create is refused until then.
+// A record that cannot be read is no state that a reset changes, since a reset
+// leaves the token. Settings offers its revocation, and a create is refused until
+// then.
 test("an unreadable record of a token is a state of its own, which a create refuses and a revocation clears", async () => {
   const store = new Map<string, unknown>([
     ["v1:ci:project:10000", { tokenHash: sha256Of(TOKEN_A), createdAt: CREATED_AT }],

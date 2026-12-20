@@ -46,8 +46,8 @@ export class TokenIncompleteError extends Error {
   }
 }
 
-// A record of the token that this version does not write. A reset leaves it
-// (K6), so the text names the revocation, which deletes it.
+// A record of the token that this version does not write. A reset leaves it,
+// so the text names the revocation, which deletes it.
 export class TokenUnreadableError extends Error {
   constructor() {
     super("The stored token could not be read. Revoke it before you create a new one.");
@@ -77,7 +77,9 @@ export function newCiToken(): string {
   return `${TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
 }
 
-// Nothing is read before the header has the form of a token (T1).
+// Nothing is read before the header has the form of a token, because whoever
+// has the URL can call the gate, and every read comes from the budget of app storage that the UI
+// and the connector use.
 export function tokenOfHeaders(headers: Record<string, string[]>): string {
   const values = Object.entries(headers)
     .filter(([name]) => name.toLowerCase() === "authorization")

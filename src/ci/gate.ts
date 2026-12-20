@@ -8,7 +8,7 @@ import { CheckInputError } from "../engine/check";
 import { SpecValidationError } from "../engine/snapshot";
 import type { Verdict } from "../engine/types";
 import { AssessmentIdSchema, JsonTextError } from "../resolvers/handlers";
-import { FindingNotStoredError, verdictsAfterArtifact, verdictsOfEveryMapping } from "./artifact";
+import { FindingNotStoredError, GateDoesNotWrite, verdictsAfterArtifact, verdictsOfEveryMapping } from "./artifact";
 import { readsOfOneMoment } from "./reads-of-one-moment";
 import { TokenNotAcceptedError, projectOfToken, tokenOfHeaders, type NotAcceptedReason, type UnreadableRecord } from "./tokens";
 
@@ -37,7 +37,7 @@ export const CI_GATE_OUTPUTS = [
   "could-not-complete",
 ] as const;
 
-export type CiGateOutput = (typeof CI_GATE_OUTPUTS)[number];
+type CiGateOutput = (typeof CI_GATE_OUTPUTS)[number];
 
 // What the platform sends back for a static web trigger is the output that the key names.
 export type StaticAnswer = { outputKey: CiGateOutput };
@@ -103,20 +103,13 @@ class UnexpectedRequestError extends Error {
   }
 }
 
-// "no write" is held by the storage of the gate, not by which methods it calls.
-class GateDoesNotWrite extends RepositoryError {
-  constructor(key: string) {
-    super(key, `The CI gate does not write ${key}.`);
-    this.name = "GateDoesNotWrite";
-  }
-}
-
-// The connector has the same storage (src/connector/read.ts), which is not exported, and its code
-// is frozen.
 // A GET whose reads another writer changed reads again, twice at most, and then
 // answers as a POST does.
 const MORE_READS_OF_A_CHANGED_ASSESSMENT = 2;
 
+// "no write" is held by the storage of the gate, not by which methods it calls. The
+// connector has the same storage (src/connector/read.ts), which is not exported, and its code is
+// frozen.
 function withoutWrites(kv: KvLike): KvLike {
   return {
     get: (key) => kv.get(key),
@@ -148,7 +141,6 @@ async function gateOf(deps: GateDeps, request: unknown, startedAt: string): Prom
   }
   const [assessmentId] = query.data.assessmentId;
   const reads = readsOfOneMoment(withoutWrites(deps.kv));
-  // Only a reset draws a generation, and the gate never resets.
   const repo = await openKvsRepository(reads.kv, projectId, () => {
     throw new GateDoesNotWrite(`v1:p:${projectId}:generation`);
   });
@@ -201,7 +193,7 @@ function outputOfError(error: unknown): CiGateOutput {
 // output, the name of its error, and the key of an error of the repository, which is under v1:p:,
 // or of a project record of a token that could not be read. Nothing of the token.
 export async function answerGate(deps: GateDeps, request: unknown): Promise<StaticAnswer> {
-  // K8: the time from which no new check starts after 40 seconds.
+  // The time from which no new check starts after 40 seconds.
   const startedAt = deps.now();
   let output: CiGateOutput;
   try {

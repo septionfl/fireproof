@@ -1275,7 +1275,7 @@ async function inspectsTheUnsupportedClaim(page: Page): Promise<void> {
   await shows(page, "MedicationRequest.intent in x");
 }
 
-// K7: what the CI gate records has no user, and the history says who made it.
+// What the CI gate records has no user, and the history says who made it.
 test("an entry of the history that the CI pipeline made says CI pipeline in place of a user", async () => {
   const page = openApp(ADMIN);
   await loadsTheSample(page);
@@ -2978,7 +2978,7 @@ test("Settings shows the supported claims, what is not evaluated, and the versio
     ]);
   });
   expect(buttonOf(page, "Reset demo data").props.appearance).toBe("danger");
-  // Settings reads the token of the CI gate and the assessments (T2), and nothing else.
+  // Settings reads the token of the CI gate and the assessments, and nothing else.
   expect([...page.invoked].sort()).toEqual(["getCiGate", "listAssessments", "listAssessments"]);
 });
 
@@ -4556,7 +4556,7 @@ async function idOfTheLoadedSample(page: Page): Promise<string> {
   return reading.at(0) ?? "";
 }
 
-// T2: the assessments of the active generation, each with the label of the Select of the
+// The assessments of the active generation, each with the label of the Select of the
 // assessments and its id, which a pipeline names in its query.
 test("an admin sees the URL of the gate, that there is no token, Create token, and every assessment with its id", async () => {
   const page = openApp(ADMIN);
@@ -4634,7 +4634,7 @@ test("Revoke token asks first, Cancel keeps the token, and a confirmed revocatio
   expect(buttonOf(page, "Create token").props.isDisabled).not.toBe(true);
 });
 
-// The URL of the gate is for those who may manage the token (T1).
+// The URL of the gate is for those who may manage the token.
 test("a user who cannot administer the project sees whether there is a token and the assessments, without the URL and without a button of the token", async () => {
   const permissions: Permission[] = [...ADMIN];
   const page = openApp(permissions);
@@ -4677,7 +4677,7 @@ test("a token whose create stopped after its first write is shown as not stored 
   expect(buttonOf(page, "Create token").props.isDisabled).not.toBe(true);
 });
 
-// A reset leaves the records of the token (K6), so an unreadable one is not
+// A reset leaves the records of the token, so an unreadable one is not
 // shown with the text that names the reset. An admin revokes it.
 test("an unreadable record of the token is shown as such, with Revoke token, and revoking it offers Create token", async () => {
   const page = openApp(ADMIN);

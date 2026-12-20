@@ -87,7 +87,7 @@ test("an admin sees the URL of the gate and that there is no token, and creating
   expect(await gateAnswerFor(at, FIRST_TOKEN)).toBe("not-found");
 });
 
-// The URL is treated as a secret (T1), so only those who may manage the token get it.
+// The URL is treated as a secret, so only those who may manage the token get it.
 test("a user who cannot administer the project sees whether there is a token, and not the URL", async () => {
   const at = site();
   await HANDLERS.createCiToken(at.as(ADMIN), request({}));
@@ -161,7 +161,7 @@ test("a create that stops after its first write leaves a token that is not activ
   expect(await HANDLERS.getCiGate(admin, request({}))).toMatchObject({ ok: true, data: { token: { state: "ACTIVE", createdAt: NOW } } });
 });
 
-// A reset leaves the records of the token (K6), so the text of an unreadable
+// A reset leaves the records of the token, so the text of an unreadable
 // record names the revocation, and not the reset.
 test("an unreadable project record of the token is answered as such, a create is refused, and a revocation clears it", async () => {
   const at = site();
@@ -198,7 +198,7 @@ test("creating a token with a project in the payload fails validation, and each 
   expect(await HANDLERS.createCiToken(admin, request({}))).toMatchObject({ ok: true, data: { token: SECOND_TOKEN } });
 });
 
-// K6: a reset of the demo data leaves the token.
+// A reset of the demo data leaves the token.
 test("a reset of the demo data does not revoke the token", async () => {
   const at = site();
   const admin = at.as(ADMIN);

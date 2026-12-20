@@ -46,9 +46,9 @@ type Props = {
   datasetWritesEnded: number;
 };
 
-// The section of the CI gate in Settings, with the copy of the spec (section 8).
-// T2: the assessments of the active generation with their ids, which
-// a pipeline names in its query.
+// The section of the CI gate in Settings, with the approved copy of the spec
+// (section 8), and the assessments of the active generation with their ids, which a pipeline names
+// in its query.
 export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesEnded }: Props) {
   const [reading, setReading] = useState<Reading<CiGateView>>({ afterWrites: tokenWritesEnded, read: { status: "loading" } });
   const [listReading, setListReading] = useState<Reading<AssessmentListItem[]>>({ afterWrites: datasetWritesEnded, read: { status: "loading" } });
@@ -260,7 +260,7 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesE
                     return;
                   }
                   // The state is read again when the write ends, whatever its answer,
-                  // because the handler may have revoked the token (gateOf).
+                  // because the handler may have revoked the token (the resolver revokeCiToken).
                   revoke.send<unknown>(
                     session,
                     "REVOKE_TOKEN",

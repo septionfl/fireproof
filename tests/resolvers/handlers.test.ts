@@ -208,7 +208,7 @@ test.each<{ name: string; context: RequestLike["context"] }>([
   expect(jira.calls).toEqual([]);
 });
 
-// K7: the history and the check runs name the CI pipeline by its actor, so no user
+// The history and the check runs name the CI pipeline by its actor, so no user
 // acts with that account id, and what a user writes is never shown as the pipeline.
 test("a Run check whose context has the account id of the actor of the CI pipeline is refused, and writes nothing", async () => {
   const at = site();

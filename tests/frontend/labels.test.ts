@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 
+import { utf8Bytes } from "../../src/app/payload-bytes";
 import type { EvidenceProvenance, EvidenceRecord, Remediation } from "../../src/app/types";
 import { describeConstraint } from "../../src/engine/explain";
 import type { Change, ConditionalRule, Constraint, MaxCard, Verdict } from "../../src/engine/types";
@@ -28,7 +29,6 @@ import {
   recoveryActions,
   ruleText,
   specHeading,
-  utf8Bytes,
   workItemText,
 } from "../../src/frontend/labels";
 import { recoveryOf, type AssessmentListItem, type FindingRow, type WorkItemView } from "../../src/resolvers/views";
@@ -142,11 +142,6 @@ test.each<{ name: string; workItem: WorkItemView; text: string }>([
   { name: "DUPLICATE", workItem: "DUPLICATE", text: "Multiple work items" },
 ])("the work item text of $name is $text", ({ workItem, text }) => {
   expect(workItemText(workItem)).toBe(text);
-});
-
-test("utf8Bytes counts bytes, not characters", () => {
-  expect(utf8Bytes("é")).toBe(2);
-  expect(utf8Bytes("order")).toBe(5);
 });
 
 // What is measured is the payload as it is sent, {"bundleJson": text}, which is what the

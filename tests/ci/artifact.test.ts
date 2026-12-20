@@ -108,8 +108,8 @@ async function repoOf(site: Site) {
   return openKvsRepository(site.kv, "10000", seqGen());
 }
 
-// K7: what the pipeline records is recorded as the CI pipeline: the check runs on the
-// server, so the evidence is a server check of this evaluator.
+// What the pipeline records is recorded as the CI pipeline: the check
+// runs on the server, so the evidence is a server check of this evaluator.
 test("a changed artifact is checked on the server as the CI pipeline, and the answer is the gate after the check", async () => {
   const site = await siteWith(DEMO);
   const releaseOrder = await site.findingOf("release-order");
@@ -140,8 +140,8 @@ async function changedMax01(site: Site): Promise<{ intent: string; dosage: strin
   return { intent, dosage, body: bodyOf(site.assessmentId, "max-01", { ...(stored?.resource ?? {}), dosageInstruction: [{ text: "Synthetic: changed in CI" }] }) };
 }
 
-// Plan 5.2: a new revision goes with the first finding of the artifact. When the rule of that one
-// is not evaluated, the revision still becomes the revision of the artifact (runCheck), which
+// A new revision goes with the first finding of the artifact. When the rule of that
+// one is not evaluated, the revision still becomes the revision of the artifact (runCheck), which
 // leaves the other finding to revalidate, and that finding is then checked with its own selected
 // check.
 test("a changed artifact whose first claim is not evaluated moves to the revision, and its finding to revalidate is then checked as the CI pipeline", async () => {
@@ -155,7 +155,7 @@ test("a changed artifact whose first claim is not evaluated moves to the revisio
   expect((await repo.listCheckRuns(dosage)).map((run) => [run.actor, run.result])).toEqual([[CI, "ENTAILS"]]);
 });
 
-// Plan 5.2 point 3: only a finding that needs revalidation is checked. With the dosage claim first,
+// Only a finding that needs revalidation is checked. With the dosage claim first,
 // its check is the one of the new revision, and the claim on the intent, which no check resolves,
 // gets none.
 test("a changed artifact whose first claim is evaluated gets that check only, as the CI pipeline", async () => {
@@ -169,8 +169,8 @@ test("a changed artifact whose first claim is evaluated gets that check only, as
   expect(await repo.listCheckRuns(intent)).toEqual([]);
 });
 
-// Plan 5.2, as the README states it: a claim whose rule the engine does not evaluate gets no check.
-// After a new revision it is still "Insufficient context" with its explanation, at the new
+// As the README states it: a claim whose rule the engine does not evaluate gets no
+// check. After a new revision it is still "Insufficient context" with its explanation, at the new
 // revision, its history names the CI pipeline, and it blocks the gate as every UNKNOWN does.
 test("after a new revision, a claim whose rule is not evaluated stays insufficient context at that revision and blocks the gate", async () => {
   const site = await siteWith(buildMaxBundle());
@@ -289,8 +289,9 @@ function kvWithAWriteAfter(inner: KvLike, isTrigger: (key: string) => boolean, b
   };
 }
 
-// Plan 5.7: the gate only ever judges the artifact that its call sent (G3). Here a check from the
-// page with another revision lands between the check of the pipeline and the reading of the gate.
+// The gate only ever judges the artifact that its call sent (G3). Here a check
+// from the page with another revision lands between the check of the pipeline and the reading of
+// the gate.
 test("a POST answers saved-at-the-same-time when the artifact moved to another revision during the call", async () => {
   const site = await siteWith(DEMO);
   const releaseOrder = await site.findingOf("release-order");
@@ -443,7 +444,7 @@ function kvThatWritesBetweenTheEvidenceReads(inner: KvLike, assessmentId: string
   };
 }
 
-// G3 and plan 5.7: the verdicts of an answer hold at one moment. In this order, stable-order has
+// G3: the verdicts of an answer hold at one moment. In this order, stable-order has
 // evidence that it is retained, and release-order the fixed artifact without evidence. The call
 // reads the assessment; another writer replaces stable-order with an artifact in conflict and a
 // check of release-order passes; the call then reads the evidence of release-order. The
@@ -623,7 +624,7 @@ function demoWithAnAttestationThatACheckContradicts(): unknown {
   };
 }
 
-// G3 and plan 5.7: a record that its log lists but that is not written yet is a key that another
+// G3: a record that its log lists but that is not written yet is a key that another
 // writer can still add, as a slot of a log is. Without it, stable-order is read before its check and
 // release-order after its check: a pass, or fail-cr, that the assessment never had.
 const TWO_CHECKS_HELD = [
@@ -821,7 +822,7 @@ test("a GET of a stored assessment without mappings answers gate-pass", async ()
   expect(await askTheGate(site, site.kv)).toBe("gate-pass");
 });
 
-// K8: after 40 seconds from the start of the handler no new check starts, the answer is
+// After 40 seconds from the start of the handler no new check starts, the answer is
 // could-not-complete, and what finished stays stored. The clock moves when the first step of the
 // call, the new revision with the claim on the intent, has moved the assessment.
 test.each<{ after: number; output: string; runsOfTheDosage: number }>([
@@ -878,8 +879,8 @@ test.each<{ name: string; resource: unknown; extra?: Record<string, unknown>; fa
   expect(JSON.stringify(site.logged)).not.toContain(MARKER);
 });
 
-// Plan 5.5: the web trigger is given storage, a clock and the log, and no port of Jira, so no call
-// of Jira compiles.
+// The web trigger is given storage, a clock and the log, and no port of Jira, so no
+// call of Jira compiles.
 test("the gate is given no port of Jira", () => {
   expectTypeOf<GateDeps>().toEqualTypeOf<{ kv: KvLike; now: () => string; log: (line: GateLogLine) => void }>();
 });

@@ -2,7 +2,7 @@ import type { KvLike } from "../adapters/kv-types";
 import { KEYS } from "../app/repository";
 import type { Assessment } from "../app/types";
 
-// G3 and plan 5.7: the verdicts of an answer hold at one moment. A verdict
+// G3: the verdicts of an answer hold at one moment. A verdict
 // is computed from the latest revision of the assessment, from the evidence logs of its artifacts
 // and the evidence records that they list, and from the specs that these name. Every one of these
 // is written once under a key of its own, and nothing but a reset, which draws another generation,
@@ -10,7 +10,7 @@ import type { Assessment } from "../app/types";
 // the end of a log, and a record that its log lists before it is written, where a key is missing.
 // When each such key is still missing after the last read, everything that was read held at one
 // moment.
-export type ReadsOfOneMoment = {
+type ReadsOfOneMoment = {
   kv: KvLike;
   // Forgets what was read before: a write of the call itself is no change of another writer.
   begin: () => void;

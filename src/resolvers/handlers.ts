@@ -4,6 +4,7 @@ import { JiraError, isNeedsAuthenticationError, type IssueStatus, type JiraClien
 import type { KvLike } from "../adapters/kv-types";
 import { StoredValueError } from "../adapters/kvs-repo";
 import { InputError, NotFoundError, getAssessmentView, importBundle, type AppDeps } from "../app/assessment";
+import { RUN_CHECK_ENVELOPE_BYTES } from "../app/payload-bytes";
 import { MultipleMatchesError, PENDING_TIMEOUT_MS, UncertainOutcomeError, createRemediation } from "../app/remediation";
 import { remediationLabel } from "../app/remediation-label";
 import { ConcurrencyError, ImmutableRecordError, LimitError, RepositoryError, type Repository } from "../app/repository";
@@ -426,7 +427,7 @@ export const HANDLERS: Record<HandlerName, Handler> = {
     "runCheck",
     {
       needs: ["ADMINISTER_PROJECTS"],
-      maxBytes: 110_000,
+      maxBytes: RUN_CHECK_ENVELOPE_BYTES,
       tooLarge: "Too large. The limit is 100 KB.",
       // A revision names the artifact that it replaces, the one of the view that
       // opened the modal.
@@ -479,8 +480,9 @@ export const HANDLERS: Record<HandlerName, Handler> = {
     return ok({ reset: true });
   }),
 
-  // The URL of the web trigger is treated as a secret (T1), so it is given only to
-  // those who may manage the token. Everyone who can browse the project sees whether there is one.
+  // The URL of the web trigger is treated as a secret, because whoever has it can call
+  // the gate, so it is given only to those who may manage the token. Everyone who can browse the
+  // project sees whether there is one.
   getCiGate: handlerOf("getCiGate", { needs: ["BROWSE_PROJECTS"], ...SMALL_ENVELOPE, payload: NoPayloadSchema }, async ({ deps, caller }) => {
     const token = await tokenStateOf(deps.ci.kv, caller.projectId);
     if (!caller.permissions.has("ADMINISTER_PROJECTS")) {
