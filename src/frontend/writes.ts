@@ -34,11 +34,22 @@ export type Writes = {
   tokenWritesEnded: number;
 };
 
-// One for a session of the app. underWay, unseenFailure and tokenWritesEnded are what App draws.
-export function useWrites(): { writes: Writes; underWay: Write | undefined; unseenFailure: FailedWrite | undefined; dismiss: (id: number) => void; tokenWritesEnded: number } {
+// One for a session of the app. underWay, unseenFailure and the two counts are what App draws.
+// datasetWritesEnded counts the samples, imports and resets that have ended, answered, refused or
+// lost: one that is lost may have changed the assessments, so a list of them is read again after
+// each.
+export function useWrites(): {
+  writes: Writes;
+  underWay: Write | undefined;
+  unseenFailure: FailedWrite | undefined;
+  dismiss: (id: number) => void;
+  tokenWritesEnded: number;
+  datasetWritesEnded: number;
+} {
   const [underWay, setUnderWay] = useState<Write | undefined>(undefined);
   const [unseenFailure, setUnseenFailure] = useState<FailedWrite | undefined>(undefined);
   const [tokenWritesEnded, setTokenWritesEnded] = useState(0);
+  const [datasetWritesEnded, setDatasetWritesEnded] = useState(0);
   const [writes] = useState((): Writes => {
     let failures = 0;
     const made: Writes = {
@@ -57,6 +68,9 @@ export function useWrites(): { writes: Writes; underWay: Write | undefined; unse
           made.tokenWritesEnded += 1;
           setTokenWritesEnded(made.tokenWritesEnded);
         }
+        if (made.underWay?.kind === "SAMPLE" || made.underWay?.kind === "IMPORT" || made.underWay?.kind === "RESET") {
+          setDatasetWritesEnded((count) => count + 1);
+        }
         made.underWay = undefined;
         setUnderWay(undefined);
         made.whenAnswered?.();
@@ -73,7 +87,7 @@ export function useWrites(): { writes: Writes; underWay: Write | undefined; unse
     setUnseenFailure((shown) => (shown?.id === id ? undefined : shown));
   }
 
-  return { writes, underWay, unseenFailure, dismiss, tokenWritesEnded };
+  return { writes, underWay, unseenFailure, dismiss, tokenWritesEnded, datasetWritesEnded };
 }
 
 // Whether the component is there. A layout effect sets it: its cleanup runs when the component is

@@ -41,12 +41,13 @@ type Props = {
   writeUnderWay: Write | undefined;
   // As App counts them (writes.ts).
   tokenWritesEnded: number;
+  datasetWritesEnded: number;
 };
 
 // The section of the CI gate in Settings, with the copy of the spec (section 8).
 // T2: the assessments of the active generation with their ids, which
 // a pipeline names in its query.
-export function CiGate({ writes, writeUnderWay, tokenWritesEnded }: Props) {
+export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesEnded }: Props) {
   const [reading, setReading] = useState<Reading>({ afterWrites: tokenWritesEnded, gate: { status: "loading" } });
   const [list, setList] = useState<Loaded<AssessmentListItem[]>>({ status: "loading" });
   const [failure, setFailure] = useState<string | undefined>(undefined);
@@ -78,6 +79,8 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded }: Props) {
     };
   }, [tokenWritesEnded]);
 
+  // Read again when a sample, an import or a reset has ended, also one whose answer
+  // was lost, so that no id is shown that a pipeline can no longer name.
   useEffect(() => {
     let isCurrent = true;
     load<AssessmentListItem[]>("listAssessments", undefined, (settled) => {
@@ -88,7 +91,7 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded }: Props) {
     return () => {
       isCurrent = false;
     };
-  }, []);
+  }, [datasetWritesEnded]);
 
   // For every write: a click that arrives late does what the section offers now,
   // or nothing.

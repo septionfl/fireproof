@@ -16,11 +16,12 @@ type Props = {
 type SettingsProps = Props & {
   // As App counts them (writes.ts).
   tokenWritesEnded: number;
+  datasetWritesEnded: number;
 };
 
 // The texts are the plan's, and the claims, the invariants and the versions are read from the
 // modules that the engine itself uses.
-export function Settings({ writes, writeUnderWay, onReset, tokenWritesEnded }: SettingsProps) {
+export function Settings({ writes, writeUnderWay, onReset, tokenWritesEnded, datasetWritesEnded }: SettingsProps) {
   return (
     <Stack space="space.200">
       <Heading size="medium">Settings</Heading>
@@ -40,7 +41,7 @@ export function Settings({ writes, writeUnderWay, onReset, tokenWritesEnded }: S
         Engine {ENGINE_VERSION} · Evaluator {EVALUATOR_VERSION} · Normalization {NORMALIZATION_VERSION} · Registry {REGISTRY_VERSION}
       </Text>
       {/* Below the versions and above Reset demo data. */}
-      <CiGate writes={writes} writeUnderWay={writeUnderWay} tokenWritesEnded={tokenWritesEnded} />
+      <CiGate writes={writes} writeUnderWay={writeUnderWay} tokenWritesEnded={tokenWritesEnded} datasetWritesEnded={datasetWritesEnded} />
       <Inline>
         <ResetDemoData writes={writes} writeUnderWay={writeUnderWay} onReset={onReset} />
       </Inline>

@@ -4722,6 +4722,37 @@ test.each(["Done", "Esc"])("%s of the modal of an earlier token leaves the modal
   expect(textsOf(page.doc(), "Code")).toContain(SECOND_CI_TOKEN);
 });
 
+// A reset whose answer is lost may have deleted the assessments, so the section reads
+// them again when the write ends, and shows no id that a pipeline can no longer name.
+test("the assessments of the CI gate are read again after a reset whose answer is lost", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  const sampleId = await idOfTheLoadedSample(page);
+  await showsSettings(page);
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc(), "Code")).toContain(sampleId);
+  });
+  press(page, "Reset demo data");
+  await shows(page, RESET_QUESTION);
+  const resetting = holdNextAndLoseItsAnswer("resetDemo");
+  pressIn(elementsOf(page.doc(), "ModalFooter")[0] ?? modalOf(page), "Reset demo data");
+  await vi.waitFor(() => {
+    expect(resetting.hasItsCall()).toBe(true);
+  });
+
+  await resetting.lose();
+
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual([COULD_NOT_COMPLETE]);
+  });
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc(), "Code")).not.toContain(sampleId);
+  });
+  expect(page.invoked.slice(page.invoked.lastIndexOf("resetDemo"))).toContain("listAssessments");
+  expect(logged).toHaveBeenCalledWith(expect.stringContaining("resetDemo"), expect.any(Error));
+});
+
 // A token write is the one write of the app while it is under way.
 test("while a token is being created the other writes of the app wait, and so does the button of the token", async () => {
   const page = openApp(ADMIN);
