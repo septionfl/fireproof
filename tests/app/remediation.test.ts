@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import { JiraError, type JiraClient } from "../../src/adapters/jira";
 import { openKvsRepository } from "../../src/adapters/kvs-repo";
 import { InputError, NotFoundError, importBundle, type Actor } from "../../src/app/assessment";
+import { CI_ACTOR_ID } from "../../src/app/ci-actor";
 import { CURRENT_VERSIONS } from "../../src/app/evaluate";
 import { MemoryRepository } from "../helpers/memory-repo";
 import { MultipleMatchesError, PENDING_TIMEOUT_MS, RETRY_NOT_BEFORE_MS, UncertainOutcomeError, createRemediation, type RemediationDeps } from "../../src/app/remediation";
@@ -20,6 +21,7 @@ import { observedKv } from "../helpers/observed-kv";
 import { failingOnce, observedRepo, repoWithWriteHook } from "../helpers/observed-repo";
 
 const ACTOR: Actor = { accountId: "synthetic-account-1" };
+const CI: Actor = { accountId: CI_ACTOR_ID };
 const PROJECT_ID = "10000";
 const MISSING_HASH = hashJson(CASE_T.artifactMissing);
 const FIXED_HASH = hashJson(CASE_T.artifactFixed);
@@ -761,6 +763,88 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
 
     expect(await remediationOf(scene)).toMatchObject({ state: "CREATED", issueKey: "MHI-1", forArtifactHash: MISSING_HASH });
     expect((await getFindingState(deps, findingId))?.state.live.artifactHash).toBe(FIXED_HASH);
+  });
+
+  // A check by the CI gate writes a new revision of the finding, with its
+  // verdict and history, and keeps the remediation that it found. The outcome of the try is then
+  // written onto that revision, while it still holds this try, and the check stays as it is.
+  test("a check by the CI pipeline between PENDING_CREATE and the create takes the try away on the revision of the check, and keeps its verdict and history", async () => {
+    let afterPending: () => Promise<void> = () => Promise.resolve();
+    const scene = await conflictOfCaseT(open, (repo) => ({
+      ...repoWithWriteHook(repo, () => Promise.resolve()),
+      async putFinding(finding, expectedRevision) {
+        const stored = await repo.putFinding(finding, expectedRevision);
+        if (finding.remediation?.state === "PENDING_CREATE") {
+          await afterPending();
+        }
+        return stored;
+      },
+    }));
+    const { repo, jira, deps, findingId } = scene;
+    const before = await repo.getFinding(findingId);
+    afterPending = async () => {
+      afterPending = () => Promise.resolve();
+      await runCheck(deps, findingId, CI, CASE_T.artifactFixed);
+    };
+
+    expect(concurrencyMessageOf(await rejectionOf(createRemediation(deps, PROJECT_ID, findingId, ACTOR)))).toBe(CHANGED_MEANWHILE);
+
+    expect(jira.created).toHaveLength(0);
+    const after = await repo.getFinding(findingId);
+    expect(after?.remediation).toBeUndefined();
+    // PENDING_CREATE, the check, and the revision that takes the try away.
+    expect(after?.revision).toBe((before?.revision ?? 0) + 3);
+    expect(after?.history.at(-1)).toMatchObject({ actor: CI.accountId, verdict: "VERIFIED", trigger: "CHECK" });
+    expect((await getFindingState(deps, findingId))?.state.live).toMatchObject({ verdict: "VERIFIED", artifactHash: FIXED_HASH });
+  });
+
+  test("a check by the CI pipeline while Jira creates the issue leaves CREATED for the earlier revision on the revision of the check", async () => {
+    const scene = await conflictOfCaseT(open);
+    const { repo, jira, deps, findingId } = scene;
+    const before = await repo.getFinding(findingId);
+    const checkingMeanwhile: JiraClient = {
+      ...jira.client,
+      async createIssue(input) {
+        await runCheck(deps, findingId, CI, CASE_T.artifactFixed);
+        return jira.client.createIssue(input);
+      },
+    };
+
+    expect(await createRemediation({ ...deps, jira: checkingMeanwhile }, PROJECT_ID, findingId, ACTOR)).toEqual({ id: "10000", key: "MHI-1" });
+
+    const after = await repo.getFinding(findingId);
+    expect(after?.remediation).toMatchObject({ state: "CREATED", issueKey: "MHI-1", forArtifactHash: MISSING_HASH });
+    expect(after?.revision).toBe((before?.revision ?? 0) + 3);
+    expect(after?.history.at(-1)).toMatchObject({ actor: CI.accountId, verdict: "VERIFIED", trigger: "CHECK" });
+  });
+
+  // The same for a create that Jira did not answer with an issue: the outcome is open, or (a
+  // definite rejection of a first try) there is no work item, on the revision of the check.
+  test.each<{ name: string; status: number; remediation: Partial<Remediation> | undefined }>([
+    { name: "a gateway timeout", status: 504, remediation: { state: "UNCERTAIN", correlationKey: "000000000001", forArtifactHash: MISSING_HASH } },
+    { name: "a definite rejection", status: 400, remediation: undefined },
+  ])("a check by the CI pipeline while Jira answers the create with $name leaves the outcome of the try on the revision of the check", async ({ status, remediation }) => {
+    const scene = await conflictOfCaseT(open);
+    const { repo, jira, deps, findingId } = scene;
+    const before = await repo.getFinding(findingId);
+    const checkingMeanwhile: JiraClient = {
+      ...jira.client,
+      async createIssue() {
+        await runCheck(deps, findingId, CI, CASE_T.artifactFixed);
+        throw new JiraError(status, `Jira answered with status ${String(status)}.`);
+      },
+    };
+
+    expect(await rejectionOf(createRemediation({ ...deps, jira: checkingMeanwhile }, PROJECT_ID, findingId, ACTOR))).toBeInstanceOf(status === 400 ? JiraError : UncertainOutcomeError);
+
+    const after = await repo.getFinding(findingId);
+    if (remediation === undefined) {
+      expect(after?.remediation).toBeUndefined();
+    } else {
+      expect(after?.remediation).toMatchObject(remediation);
+    }
+    expect(after?.revision).toBe((before?.revision ?? 0) + 3);
+    expect(after?.history.at(-1)).toMatchObject({ actor: CI.accountId, verdict: "VERIFIED", trigger: "CHECK" });
   });
 
   // a create writes the finding twice, as PENDING_CREATE and as CREATED. A finding
