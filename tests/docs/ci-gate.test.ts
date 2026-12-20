@@ -120,9 +120,10 @@ test("the README makes the answer to the POST the result of the build, and a gat
   expect(readme).toContain("The workflow that only asks the gate answers for the assessment as it is stored when it asks, whoever wrote it last");
 });
 
-// What was deployed and run is stated as reported: development
-// version 5.9.0 has the POST, the commits after it are in no deployed version, no version with the
-// gate is installed, and the jq filter of the workflows was run once, off a site.
+// What was deployed and run is stated as reported: which deployed
+// development version has the POST, that the commits after it are in no deployed version, that no
+// version with the gate is installed, and that the jq filter of the workflows was run once, off a
+// site.
 test("the README and DECISIONS state the deployment of the gate and the run of the jq filter as they were reported", () => {
   const readme = textOf("README.md");
   const decisions = textOf("docs/DECISIONS.md");
