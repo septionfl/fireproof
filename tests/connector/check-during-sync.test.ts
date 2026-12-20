@@ -75,6 +75,7 @@ async function connectedSiteWithTheSample(): Promise<Site> {
       owners += 1;
       return `owner-${String(owners)}`;
     },
+    newTombstoneId: () => "deleted-1",
     pause: () => Promise.resolve(),
     log: () => undefined,
   };

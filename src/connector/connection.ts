@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { KeyExistsError, type KvLike } from "../adapters/kv-types";
 import { connectionKey, tombstoneKey, tombstoneKeyOfVersion4 } from "./keys";
+import type { Pause } from "./retried-reads";
 import { storedAs } from "./stored";
 
 // The SDK takes a task id only as a UUID (out/utils/validators.js).
@@ -73,10 +74,15 @@ export async function storedRecord(kv: Readable, connectionId: string): Promise<
 }
 
 // The time of one DELETED in milliseconds, by the clock of that
-// DELETED.
-const TombstoneSchema = z.strictObject({ deletedAt: z.number().int() });
+// DELETED. And the id of that
+// DELETED, by which it knows its own tombstone after a write whose answer was lost. The code of
+// 22a-8 wrote no id.
+const TombstoneSchema = z.strictObject({ id: z.string().optional(), deletedAt: z.number().int() });
 
 type Tombstone = z.infer<typeof TombstoneSchema>;
+
+// What a DELETED writes.
+export type TombstoneOfADeleted = { id: string; deletedAt: number };
 
 // What DELETED of development 4.0.0 to 5.2.0 wrote.
 const TombstoneOfVersion4Schema = z.literal(true);
@@ -112,23 +118,86 @@ export async function tombstonesFrom(kv: Readable, connectionId: string, first: 
   }
 }
 
+// The writes of a tombstone that one DELETED tries, at all places
+// together, and the pause after one that failed, as after a read (src/connector/retried-reads.ts).
+const WRITES_OF_A_TOMBSTONE = 3;
+const PAUSE_AFTER_A_FAILED_WRITE_MS = 200;
+
+// What the write of a tombstone works with. checkTheTime throws once the time of the write is
+// over, and is called before every read of a place and every write.
+export type TombstoneStorage = { reads: Readable; writes: Pick<KvLike, "set">; pause: Pause; checkTheTime: () => void };
+
+async function isFilled({ reads, checkTheTime }: TombstoneStorage, connectionId: string, place: number): Promise<boolean> {
+  checkTheTime();
+  return (await reads.get(tombstoneKey(connectionId, place))) !== undefined;
+}
+
+// The places that are filled are 0 to n - 1, as a
+// DELETED writes a place only after it found the place before it filled, and nothing empties a
+// place. So the first empty place from a place on is found by places that double their distance
+// from it, and then by halves between the last filled place and the first empty one. The place
+// before from is filled, or from is 0.
+async function firstEmptyPlace(storage: TombstoneStorage, connectionId: string, from: number): Promise<number> {
+  let filled = from - 1;
+  let empty = from;
+  for (let distance = 1; await isFilled(storage, connectionId, empty); distance *= 2) {
+    filled = empty;
+    empty = filled + distance;
+  }
+  while (empty - filled > 1) {
+    const middle = Math.floor((filled + empty) / 2);
+    if (await isFilled(storage, connectionId, middle)) {
+      filled = middle;
+    } else {
+      empty = middle;
+    }
+  }
+  return empty;
+}
+
 // A DELETED writes its tombstone at the
 // first place that is empty, as a key that must be new: of two DELETED that write one place, the
 // storage takes one and refuses the other, which takes the next place (spike
 // results: one winner in each of six races on the dev tenant, 9 Dec). Nothing writes a tombstone
 // again or deletes it, so every tombstone stays as its DELETED wrote it, in whatever order the
-// writes come.
-export async function writeTombstone(kv: Pick<KvLike, "set">, connectionId: string, tombstone: Tombstone): Promise<void> {
-  for (let place = 0; ; place += 1) {
+// writes come. A write that fails may
+// have been stored with its answer lost, so the same place is tried again. When the storage then
+// refuses it as filled, the DELETED reads the place, and stops when the tombstone there holds its
+// id. Every other refusal moves it to the first empty place after that one.
+export async function writeTombstone(storage: TombstoneStorage, connectionId: string, tombstone: TombstoneOfADeleted): Promise<void> {
+  let place = await firstEmptyPlace(storage, connectionId, 0);
+  let failedAtThisPlace = false;
+  for (let tried = 1; ; tried += 1) {
+    storage.checkTheTime();
     try {
-      await kv.set(tombstoneKey(connectionId, place), tombstone, { failIfExists: true });
+      await storage.writes.set(tombstoneKey(connectionId, place), tombstone, { failIfExists: true });
       return;
     } catch (error) {
-      if (!(error instanceof KeyExistsError)) {
+      const refused = error instanceof KeyExistsError;
+      if (refused && failedAtThisPlace && (await tombstoneAt(storage.reads, connectionId, place))?.id === tombstone.id) {
+        return;
+      }
+      if (tried === WRITES_OF_A_TOMBSTONE) {
         throw error;
+      }
+      failedAtThisPlace = !refused;
+      if (refused) {
+        place = await firstEmptyPlace(storage, connectionId, place + 1);
+      } else {
+        await storage.pause(PAUSE_AFTER_A_FAILED_WRITE_MS);
       }
     }
   }
+}
+
+async function hasTombstoneOfVersion4(kv: Readable, connectionId: string): Promise<boolean> {
+  const key = tombstoneKeyOfVersion4(connectionId);
+  const stored = await kv.get(key);
+  if (stored === undefined) {
+    return false;
+  }
+  storedAs(TombstoneOfVersion4Schema, key, stored);
+  return true;
 }
 
 // Whether a DELETED came after the CREATED that stored the record. The tombstones
@@ -140,13 +209,17 @@ export async function isDeletedSinceItsCreated(kv: Readable, connectionId: strin
     const { createdAt, tombstonesSeen } = stored.connection;
     return (await tombstonesFrom(kv, connectionId, tombstonesSeen)).some((tombstone) => countsAgainst(tombstone, createdAt));
   }
-  const keyOfVersion4 = tombstoneKeyOfVersion4(connectionId);
-  const ofVersion4 = await kv.get(keyOfVersion4);
-  if (ofVersion4 !== undefined) {
-    storedAs(TombstoneOfVersion4Schema, keyOfVersion4, ofVersion4);
-    return true;
+  return (await hasTombstoneOfVersion4(kv, connectionId)) || (await tombstoneAt(kv, connectionId, 0)) !== undefined;
+}
+
+// The same, by the tombstones that a CREATED read
+// from place 0 under the lease, so that it reads them once.
+export async function isDeletedAmong(kv: Readable, connectionId: string, stored: StoredRecord, tombstonesFromPlace0: Tombstone[]): Promise<boolean> {
+  if (stored.kind === "connection" && "createdAt" in stored.connection) {
+    const { createdAt, tombstonesSeen } = stored.connection;
+    return tombstonesFromPlace0.slice(tombstonesSeen).some((tombstone) => countsAgainst(tombstone, createdAt));
   }
-  return (await tombstoneAt(kv, connectionId, 0)) !== undefined;
+  return (await hasTombstoneOfVersion4(kv, connectionId)) || tombstonesFromPlace0.length > 0;
 }
 
 // The connection as it is stored, unless a DELETED came after its CREATED. DELETED

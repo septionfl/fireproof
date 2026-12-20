@@ -49,6 +49,7 @@ const deps: ConnectorDeps = {
   newTaskId: randomUUID,
   newGeneration: randomUUID,
   newLeaseOwner: randomUUID,
+  newTombstoneId: randomUUID,
   pause: (ms) =>
     new Promise<void>((resolve) => {
       setTimeout(resolve, ms);

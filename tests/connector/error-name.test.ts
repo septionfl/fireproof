@@ -5,6 +5,7 @@ import { StorageError, StoredValueError } from "../../src/adapters/kvs-repo";
 import { ConnectionGone } from "../../src/connector/connection";
 import { SyncInProgress } from "../../src/connector/lease";
 import { knownNameOf } from "../../src/connector/error-name";
+import { OutOfTime } from "../../src/connector/handlers";
 import { TaskNotKnown } from "../../src/connector/connection";
 import { AppDataIsReadOnly } from "../../src/connector/read";
 import { SiteUrlUnavailable } from "../../src/connector/site-url";
@@ -23,6 +24,7 @@ test.each([
   { thrown: new GraphRefused("setObjects", 403), name: "GraphRefused" },
   { thrown: new ConnectionGone(), name: "ConnectionGone" },
   { thrown: new SyncInProgress(), name: "SyncInProgress" },
+  { thrown: new OutOfTime(), name: "OutOfTime" },
   { thrown: new EveryDocumentRejected(), name: "EveryDocumentRejected" },
   { thrown: new ConnectorStateUnreadable("v1:twg:task:synthetic"), name: "ConnectorStateUnreadable" },
   { thrown: new TaskNotKnown(), name: "TaskNotKnown" },
