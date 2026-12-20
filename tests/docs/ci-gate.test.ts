@@ -120,6 +120,24 @@ test("the README makes the answer to the POST the result of the build, and a gat
   expect(readme).toContain("The workflow that only asks the gate answers for the assessment as it is stored when it asks, whoever wrote it last");
 });
 
+// What was deployed and run is stated as reported: development
+// version 5.9.0 has the POST, the commits after it are in no deployed version, no version with the
+// gate is installed, and the jq filter of the workflows was run once, off a site.
+test("the README and DECISIONS state the deployment of the gate and the run of the jq filter as they were reported", () => {
+  const readme = textOf("README.md");
+  const decisions = textOf("docs/DECISIONS.md");
+
+  expect(readme).not.toContain("sending an artifact with a POST is in no deployed version");
+  expect(readme).not.toContain("The commits after `4ac8385` add the POST of an artifact, which no deployed version has.");
+  expect(readme).toContain("Development version 5.9.0, deployed from commit `deff04f`, has the gate with the POST of an artifact. Forge made it a minor version, asked for no approval, and reported it as eligible for the Runs on Atlassian program.");
+  expect(readme).toContain("The commits after `deff04f`, among them the changes of the token and of the screens, are in no deployed version.");
+  expect(readme).toContain("No version with the gate is installed on a site, and the gate has not been tested on a site.");
+  expect(readme).toContain("production version 3.1.0 does not have it");
+  expect(readme).toContain("On the evening of 20 December the coordinator ran the jq filter of the workflow with `bash -e`, the real `jq` and a stand-in for `curl`");
+  expect(decisions).not.toContain("Filter `jq` belum pernah dijalankan");
+  expect(decisions).not.toContain("filter `jq`-nya belum pernah dijalankan");
+});
+
 // The reads of a GET hold right after an import, and grow with each check (tests/ci/reads-of-a-gate.test.ts).
 // A call can read a key more than once, so the README counts get operations, as Forge counts them,
 // and not keys.
