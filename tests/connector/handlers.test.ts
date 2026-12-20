@@ -789,16 +789,24 @@ async function tombstonesOfEarlierDeleted(kv: FakePrefixKv, count: number, delet
   await Promise.all(Array.from({ length: count }, (_, place) => kv.set(tombstoneKeyOf("connection-1", place), { id: `deleted-${String(place + 1)}`, deletedAt })));
 }
 
-// A CREATED reads the tombstones once, and decides
-// with them whether the record that it finds is dead. The reviewer took 400 ms for every
-// operation. The lease of the window before is free 10 seconds after the start, so the CREATED
-// gets it at its fourth try, 10.8 seconds after its start, its last. With 20 tombstones and a dead
-// record that CREATED took 32.8 seconds in 2758a31, as it read the tombstones a second time.
-// It reads them 8 at a time; one by one, 22 of them took it
-// 25.2 seconds in acd4cca.
-test.each([22, 40, 62])(
-  "a CREATED that clears a dead record after %i tombstones, and gets the lease of the window before at its last try, ends within 25 seconds at 400 ms for every operation",
-  async (count) => {
+// A CREATED reads the tombstones once, and decides with them whether the record
+// that it finds is dead. The lease of the window before is free 10 seconds after the start, so the
+// CREATED gets it at its fourth try, its last. It reads the tombstones 8 at a time, so every 8 of
+// them add one read. The function of a change has 25 seconds (Forge, invocation limits), and 183
+// tombstones are the most after which such a CREATED ends within them. The README gives these
+// times under "Limits of the connector".
+const MOST_TOMBSTONES_WITHIN_25_SECONDS = 183;
+
+test.each([
+  { count: 1, elapsedMs: 16_000 },
+  { count: 22, elapsedMs: 16_800 },
+  { count: 40, elapsedMs: 18_000 },
+  { count: 62, elapsedMs: 18_800 },
+  { count: 183, elapsedMs: 24_800 },
+  { count: 184, elapsedMs: 25_200 },
+])(
+  "a CREATED that clears a dead record after $count tombstones, and gets the lease of the window before at its last try, ends $elapsedMs ms after its start at 400 ms for every operation",
+  async ({ count, elapsedMs }) => {
     const connector = connectorOf(findingsForGraph(1));
     const start = Date.parse(START_OF_THE_SLOW_CHANGE);
     await connector.kv.set(connectionKeyOf("connection-1"), { connectionId: "connection-1", taskId: TASK_2, generation: GENERATION_2, createdAt: start - 120 * 1000, tombstonesSeen: 0 });
@@ -818,7 +826,8 @@ test.each([22, 40, 62])(
     expect(await onConnectionChange(countsItsPauses, change("CREATED"))).toEqual({ success: true });
 
     expect(pauses).toEqual([2000, 2000, 2000]);
-    expect(slow.elapsed()).toBeLessThan(25 * 1000);
+    expect(slow.elapsed()).toBe(elapsedMs);
+    expect(slow.elapsed() < 25 * 1000).toBe(count <= MOST_TOMBSTONES_WITHIN_25_SECONDS);
     expect(connector.kv.entries().get(connectionKeyOf("connection-1"))).toEqual({ connectionId: "connection-1", taskId: TASK_1, generation: GENERATION_1, createdAt: start, tombstonesSeen: count });
     expect(keysOf(connector.kv)).not.toContain(`v1:twg:task:${TASK_2}`);
   },
@@ -886,11 +895,9 @@ test("a CREATED that reads a place empty and the place after it filled takes the
   await expectNoLiveConnection(connector);
 });
 
-// The places that are filled are 0 to n - 1, so a
-// DELETED finds the first empty place by places that double their distance, and then by halves.
-// In 2758a31 it tried every place; after 62 tombstones it began its first try of the lease 25.2
-// seconds after its start, and ended after 30 seconds.
-test("a DELETED after 62 tombstones ends within 25 seconds at 400 ms for every operation, and clears the state", async () => {
+// The places that are filled are 0 to n - 1, so a DELETED finds the first empty
+// place by places that double their distance, and then by halves, not by a read of every place.
+test("a DELETED after 62 tombstones ends 9200 ms after its start at 400 ms for every operation, and clears the state", async () => {
   const connector = connectorOf(findingsForGraph(1));
   const start = Date.parse(START_OF_THE_SLOW_CHANGE);
   await connector.kv.set(connectionKeyOf("connection-1"), { connectionId: "connection-1", taskId: TASK_1, generation: GENERATION_1, createdAt: start - 60 * 1000, tombstonesSeen: 62 });
@@ -900,17 +907,15 @@ test("a DELETED after 62 tombstones ends within 25 seconds at 400 ms for every o
 
   expect(await onConnectionChange(slow.deps, change("DELETED"))).toEqual({ success: true });
 
-  expect(slow.elapsed()).toBeLessThan(25 * 1000);
+  expect(slow.elapsed()).toBe(9_200);
   expect(connector.kv.entries().get(tombstoneKeyOf("connection-1", 62))).toEqual({ id: "deleted-1", deletedAt: start });
   expect(keysOf(connector.kv).filter((key) => !key.startsWith(TOMBSTONES_OF_CONNECTION_1))).toEqual([]);
 });
 
-// A record that earlier DELETED did not
-// clear has seen none of their tombstones. Whether a DELETED came after its CREATED is known at the
-// first tombstone that counts against it, so the reads stop there. In 0bb6f1f the DELETED read
-// every tombstone first: after 62 it took 34.8 seconds, as the reviewer took 400 ms for every
-// operation.
-test("a DELETED after 62 tombstones that the dead record has not seen ends within 25 seconds at 400 ms for every operation, and clears the state", async () => {
+// A record that earlier DELETED did not clear has seen none of their tombstones.
+// Whether a DELETED came after its CREATED is known at the first tombstone that counts against it,
+// so the reads stop there, and the DELETED takes as long as after tombstones that the record saw.
+test("a DELETED after 62 tombstones that the dead record has not seen ends 9200 ms after its start at 400 ms for every operation, and clears the state", async () => {
   const connector = connectorOf(findingsForGraph(1));
   const start = Date.parse(START_OF_THE_SLOW_CHANGE);
   await connector.kv.set(connectionKeyOf("connection-1"), { connectionId: "connection-1", taskId: TASK_1, generation: GENERATION_1, createdAt: start - 120 * 1000, tombstonesSeen: 0 });
@@ -920,15 +925,14 @@ test("a DELETED after 62 tombstones that the dead record has not seen ends withi
 
   expect(await onConnectionChange(slow.deps, change("DELETED"))).toEqual({ success: true });
 
-  expect(slow.elapsed()).toBeLessThan(25 * 1000);
+  expect(slow.elapsed()).toBe(9_200);
   expect(connector.kv.entries().get(tombstoneKeyOf("connection-1", 62))).toEqual({ id: "deleted-1", deletedAt: start });
   expect(keysOf(connector.kv).filter((key) => !key.startsWith(TOMBSTONES_OF_CONNECTION_1))).toEqual([]);
 });
 
-// The same after 22 tombstones, with the lease of
-// the window before free 10 seconds after the start. The DELETED writes its tombstone, and gets
-// the lease at its third try, its last. The reviewer had it end 25.2 seconds after its start.
-test("a DELETED after 22 tombstones that the dead record has not seen, which gets the lease of the window before at its last try, ends within 25 seconds at 400 ms for every operation", async () => {
+// The same after 22 tombstones, with the lease of the window before free 10 seconds
+// after the start. The DELETED writes its tombstone, and gets the lease at its third try, its last.
+test("a DELETED after 22 tombstones that the dead record has not seen, which gets the lease of the window before at its last try, ends 15600 ms after its start at 400 ms for every operation", async () => {
   const connector = connectorOf(findingsForGraph(1));
   const start = Date.parse(START_OF_THE_SLOW_CHANGE);
   await connector.kv.set(connectionKeyOf("connection-1"), { connectionId: "connection-1", taskId: TASK_1, generation: GENERATION_1, createdAt: start - 120 * 1000, tombstonesSeen: 0 });
@@ -948,7 +952,7 @@ test("a DELETED after 22 tombstones that the dead record has not seen, which get
   expect(await onConnectionChange(countsItsPauses, change("DELETED"))).toEqual({ success: true });
 
   expect(pauses).toEqual([2000, 2000]);
-  expect(slow.elapsed()).toBeLessThan(25 * 1000);
+  expect(slow.elapsed()).toBe(15_600);
   expect(keysOf(connector.kv).filter((key) => !key.startsWith(TOMBSTONES_OF_CONNECTION_1))).toEqual([leaseKeyOf("connection-1", WINDOW_OF_MIDNIGHT - 1)]);
 });
 
@@ -1158,15 +1162,21 @@ test("a second connection has a task of its own", async () => {
   ]);
 });
 
-// An answer of the orchestration has an error or has none.
-test("a schedule that Teamwork Graph refuses fails the change and is logged", async () => {
-  const { deps, graph, lines } = connectorOf(findingsForGraph(1));
+// An answer of the orchestration has an error or has none. The
+// connection and its TaskInfo are stored before the request, and nothing removes them when it
+// fails, so a run of the task, which Atlassian sends when it scheduled the task though its answer
+// was lost, syncs. The README states this under "Limits of the connector".
+test("a schedule that Teamwork Graph refuses fails the change and is logged, and keeps the connection and its task, whose run syncs", async () => {
+  const { deps, graph, kv, lines } = connectorOf(findingsForGraph(7));
   graph.failEvery("scheduleOrUpdateTask");
 
   expect(await onConnectionChange(deps, change("CREATED"))).toEqual(COULD_NOT_COMPLETE);
 
   expect(graph.requests.setObjects).toEqual([]);
   expect(lines).toEqual([{ handler: "onConnectionChange", error: "GraphRefused", operation: "scheduleOrUpdateTask", status: 403 }]);
+  expect(keysOf(kv)).toEqual([connectionKeyOf("connection-1"), `v1:twg:task:${TASK_1}`]);
+  expect(await taskRunner(deps, run("scan-1", "execution-1"))).toEqual({ success: true });
+  expect(graph.requests.setObjects.flatMap((request) => request.objects)).toHaveLength(7);
 });
 
 // Atlassian deletes the data of the graph. The
