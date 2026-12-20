@@ -150,7 +150,11 @@ test("the README and DECISIONS state the deployment of the gate and the run of t
   expect(readme).toContain("The commits after `deff04f`, among them the changes of the token and of the screens, are in no deployed version.");
   expect(readme).toContain("No version with the gate is installed on a site, and the gate has not been tested on a site.");
   expect(readme).toContain("production version 3.1.0 does not have it");
-  expect(readme).toContain("On the evening of 20 December the coordinator ran the jq filter of the workflow with `bash -e`, the real `jq` and a stand-in for `curl`");
+  expect(readme).toContain("On 20 December the coordinator ran the jq filters of the example workflows twice, with `bash -e`, the real `jq` and a stand-in for `curl`.");
+  expect(readme).toContain("At commit `f7c8f05`, on both workflows as they were then:");
+  expect(readme).toContain("At commit `b5e7035`, on both workflows as they are now, 14 cases each:");
+  expect(readme).not.toContain("Which commit of the workflow was run is not recorded.");
+  expect(decisions).toContain("di `b5e7035`, kedua workflow sekarang, 14 kasus masing-masing");
   expect(decisions).not.toContain("Filter `jq` belum pernah dijalankan");
   expect(decisions).not.toContain("filter `jq`-nya belum pernah dijalankan");
 });
