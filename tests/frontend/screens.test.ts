@@ -1078,8 +1078,9 @@ test("Run check on case-t is a confirmed conflict, and the fixed artifact passes
   expect(page.invoked.slice(4)).toEqual(["getFinding", "runCheck", "getFinding", "runCheck", "getFinding"]);
 });
 
-// The limit is on the envelope { findingId, revisionJson }, 110,000 bytes, and a revision
-// above it is not sent. The id of a finding has 34 characters, so the envelope adds 68 bytes.
+// The limit is on the envelope { findingId, revisionJson, expectedArtifactHash },
+// 110,000 bytes, and a revision above it is not sent. The id of a finding has 34 characters and
+// the hash of an artifact 64, so the envelope adds 158 bytes.
 test("Revalidate refuses a revision above the limit without a call, and shows what the resolver refuses", async () => {
   const page = openApp(ADMIN);
   await inspects(page, "case-t");
@@ -1087,12 +1088,12 @@ test("Revalidate refuses a revision above the limit without a call, and shows wh
   press(page, "Update artifact and revalidate");
   await shows(page, REVALIDATE_LABEL);
 
-  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: "x".repeat(109_933) } });
+  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: "x".repeat(109_843) } });
   press(page, "Revalidate");
   await shows(page, "Too large. The limit is 100 KB.");
   expect(page.invoked).not.toContain("runCheck");
 
-  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: "x".repeat(109_932) } });
+  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: "x".repeat(109_842) } });
   press(page, "Revalidate");
   await shows(page, "The input failed validation.");
   expect(textsOf(page.doc())).not.toContain("Too large. The limit is 100 KB.");
@@ -1194,13 +1195,16 @@ test("a revalidation that fails after its modal was closed shows what the resolv
 const REVALIDATE_OPENER = "Update artifact and revalidate";
 
 // The bridge sends more than the two, as for InvokeSchema; the payload is the app's alone.
-const RevalidationSchema = z.looseObject({ functionKey: z.literal("runCheck"), payload: z.strictObject({ findingId: z.string(), revisionJson: z.string() }) });
+const RevalidationSchema = z.looseObject({
+  functionKey: z.literal("runCheck"),
+  payload: z.strictObject({ findingId: z.string(), revisionJson: z.string(), expectedArtifactHash: z.string() }),
+});
 
 // The modal starts from the artifact that the screen has. Until the finding is read again
 // after a revalidation that is the artifact of before, and a second revalidation without a change
 // would send it and take the claim back to the old revision. So the button that opens the modal
 // waits for the check and for the reading after it, and what is sent without a change is what the
-// field shows.
+// field shows. A revalidation names the artifact of the view that opened its modal.
 test("the button that opens the revalidation modal is disabled until the finding is read again, and a revalidation without a change sends the artifact that is stored", async () => {
   const page = openApp(ADMIN);
   await inspects(page, "case-t");
@@ -1211,6 +1215,7 @@ test("the button that opens the revalidation modal is disabled until the finding
   // The hold that is set last takes its call first: the check, then the reading after it.
   const reading = holdNext("getFinding");
   const checking = holdNext("runCheck");
+  const sentFirst = sentFromNowOn();
   page.setNow("2026-12-12T03:01:00.000Z");
   press(page, "Revalidate");
   await vi.waitFor(() => {
@@ -1242,7 +1247,9 @@ test("the button that opens the revalidation modal is disabled until the finding
     expect(buttonOf(page, REVALIDATE_OPENER).props.isDisabled).not.toBe(true);
   });
 
+  expect(RevalidationSchema.parse(sentFirst.at(0)).payload.expectedArtifactHash).toBe(hashJson(CASE_T.artifactMissing));
   expect(RevalidationSchema.parse(sent.at(0)).payload.revisionJson).toBe(shown);
+  expect(RevalidationSchema.parse(sent.at(0)).payload.expectedArtifactHash).toBe(hashJson(CASE_T.artifactFixed));
   expect(elementsOf(page.doc(), "Modal")).toEqual([]);
   expect(textsOf(page.doc(), "Lozenge")).toEqual(["Selected check passed"]);
   expect(textsOf(page.doc())).toContain(`MedicationRequest.dosageInstruction on artifact revision ${FIXED_12}`);

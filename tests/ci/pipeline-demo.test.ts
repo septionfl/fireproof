@@ -39,6 +39,7 @@ const PageSchema = z.looseObject({
 });
 const ListSchema = z.looseObject({ ok: z.literal(true), data: z.array(z.looseObject({ id: z.string() })) });
 const TokenSchema = z.looseObject({ ok: z.literal(true), data: z.looseObject({ token: z.string() }) });
+const ArtifactShownSchema = z.looseObject({ ok: z.literal(true), data: z.looseObject({ artifact: z.looseObject({ hash: z.string(), resource: z.unknown() }) }) });
 
 type Demo = {
   deps: HandlerDeps;
@@ -49,6 +50,8 @@ type Demo = {
   // Stage B: what the pipeline sends, and what is stored of the checks of a finding.
   post: (artifactName: string, resource: unknown) => Promise<string>;
   checkRunsOf: (findingId: string) => Promise<CheckRun[]>;
+  // The hash of the artifact of release-order that the screen of its finding shows.
+  shownHash: () => Promise<string>;
 };
 
 function request(payload: unknown): RequestLike {
@@ -98,7 +101,8 @@ async function importedDemo(): Promise<Demo> {
       )
     ).outputKey;
   const checkRunsOf = async (findingId: string): Promise<CheckRun[]> => (await deps.repoFor("10000")).listCheckRuns(findingId);
-  return { deps, token, assessmentId: page.assessment.id, releaseOrder, gate, post, checkRunsOf };
+  const shownHash = async (): Promise<string> => ArtifactShownSchema.parse(await HANDLERS.getFinding(deps, request({ findingId: releaseOrder }))).data.artifact.hash;
+  return { deps, token, assessmentId: page.assessment.id, releaseOrder, gate, post, checkRunsOf, shownHash };
 }
 
 test("after the import the demo has one finding to revalidate, none that needs context, and the gate fails on it alone", async () => {
@@ -117,7 +121,7 @@ test("after the import the demo has one finding to revalidate, none that needs c
 test("the fixed artifact, through Update artifact and revalidate, passes its check and the gate", async () => {
   const demo = await importedDemo();
 
-  expect(await HANDLERS.runCheck(demo.deps, request({ findingId: demo.releaseOrder, revisionJson: FIXED_ARTIFACT }))).toEqual({
+  expect(await HANDLERS.runCheck(demo.deps, request({ findingId: demo.releaseOrder, revisionJson: FIXED_ARTIFACT, expectedArtifactHash: await demo.shownHash() }))).toEqual({
     ok: true,
     data: { verdict: "VERIFIED", reasonCode: "CURRENT_CHECK_PASSED" },
   });
@@ -131,7 +135,10 @@ test("Run check on the stored artifact confirms the conflict, and the fixed arti
 
   expect(await HANDLERS.runCheck(demo.deps, request({ findingId: demo.releaseOrder }))).toMatchObject({ ok: true, data: { verdict: "CONFLICT" } });
   expect(await demo.gate()).toBe("gate-fail-c");
-  expect(await HANDLERS.runCheck(demo.deps, request({ findingId: demo.releaseOrder, revisionJson: FIXED_ARTIFACT }))).toMatchObject({ ok: true, data: { verdict: "VERIFIED" } });
+  expect(await HANDLERS.runCheck(demo.deps, request({ findingId: demo.releaseOrder, revisionJson: FIXED_ARTIFACT, expectedArtifactHash: await demo.shownHash() }))).toMatchObject({
+    ok: true,
+    data: { verdict: "VERIFIED" },
+  });
   expect(await demo.gate()).toBe("gate-pass");
 });
 
@@ -230,6 +237,29 @@ test("of two pipelines on one assessment, the one whose artifact fails ends with
   expect([answerOfA, answerOfB, answerNow]).toEqual(["gate-fail-c", "gate-pass", "gate-pass"]);
   expect(exitOfTheWorkflow((method) => bodyOf(method === "POST" ? answerOfA : answerNow))).toBe(1);
   expect(exitOfTheWorkflow((method) => bodyOf(method === "POST" ? answerOfB : answerNow))).toBe(0);
+});
+
+// A revalidation replaces the artifact that its modal opened on, and no other. The
+// finding is opened, a pipeline then sends another revision, and Revalidate is pressed without a
+// change: what is sent is the artifact that the screen showed, with its hash. The resolver refuses
+// it before a write, and the gate keeps the revision of the pipeline.
+test.each<{ name: string; atOpening?: string; fromThePipeline: string; gate: string }>([
+  { name: "the fix, and the pipeline sends the artifact before it", atOpening: FIXED_ARTIFACT, fromThePipeline: ARTIFACT_BEFORE_THE_FIX, gate: "gate-fail-c" },
+  { name: "the artifact before the fix, and the pipeline sends the fix", fromThePipeline: FIXED_ARTIFACT, gate: "gate-pass" },
+])("a revalidation without a change from a screen that shows $name is refused, and the gate keeps the revision of the pipeline", async ({ atOpening, fromThePipeline, gate }) => {
+  const demo = await importedDemo();
+  if (atOpening !== undefined) {
+    expect(await demo.post("release-order", JSON.parse(atOpening))).toBe("gate-pass");
+  }
+  const shown = ArtifactShownSchema.parse(await HANDLERS.getFinding(demo.deps, request({ findingId: demo.releaseOrder }))).data.artifact;
+  expect(await demo.post("release-order", JSON.parse(fromThePipeline))).toBe(gate);
+  const runsBefore = await demo.checkRunsOf(demo.releaseOrder);
+
+  expect(
+    await HANDLERS.runCheck(demo.deps, request({ findingId: demo.releaseOrder, revisionJson: JSON.stringify(shown.resource, null, 2), expectedArtifactHash: shown.hash })),
+  ).toEqual({ ok: false, error: { code: "CONFLICT", message: "Another change was saved at the same time. Refresh and try again." } });
+  expect(await demo.gate()).toBe(gate);
+  expect(await demo.checkRunsOf(demo.releaseOrder)).toEqual(runsBefore);
 });
 
 // Butir 8: what the demo holds is synthetic.

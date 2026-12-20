@@ -29,9 +29,10 @@ import type { Write, Writes } from "../writes";
 // is read again after every answer to a write, whatever the answer says: a call that was refused,
 // or whose answer was lost on its way, may have written.
 
-// The modal that is open: the one of a revalidation, with the text that its field began with and
-// what the resolver refused of it, or the question of "Create anyway".
-export type Session = { kind: "REVALIDATION"; token: number; startText: string; failure: string | undefined } | { kind: "CREATE_ANYWAY"; token: number };
+// The modal that is open: the one of a revalidation, with the text that its field began with, the
+// artifact of the view that it opened on and what the resolver refused of it, or the
+// question of "Create anyway".
+export type Session = { kind: "REVALIDATION"; token: number; startText: string; startHash: string; failure: string | undefined } | { kind: "CREATE_ANYWAY"; token: number };
 
 export type GuardState = {
   view: Loaded<FindingView>;
@@ -228,7 +229,7 @@ export function useFindingGuard(findingId: string, operations: Writes): FindingG
     const token = now.current.turn + 1;
     const startText = JSON.stringify(view.artifact.resource, null, 2);
     revisionText.current = startText;
-    become({ ...now.current, turn: token, session: { kind: "REVALIDATION", token, startText, failure: undefined } });
+    become({ ...now.current, turn: token, session: { kind: "REVALIDATION", token, startText, startHash: view.artifact.hash, failure: undefined } });
   }
 
   function typeRevision(session: number, text: string): void {
@@ -246,12 +247,14 @@ export function useFindingGuard(findingId: string, operations: Writes): FindingG
     }
     const revisionJson = revisionText.current;
     // A revision above the limit is not sent.
-    if (isTooLargeToRevalidate(findingId, revisionJson)) {
+    if (isTooLargeToRevalidate(findingId, revisionJson, modal.startHash)) {
       become({ ...state, session: { ...modal, failure: "Too large. The limit is 100 KB." } });
       return;
     }
     begin("REVALIDATION", { session: { ...modal, failure: undefined }, checkFailure: undefined });
-    load<unknown>("runCheck", { findingId, revisionJson }, (settled) => {
+    // The resolver refuses the revision when another writer has replaced the artifact
+    // that the modal opened on, and the finding is then read again as after every answer.
+    load<unknown>("runCheck", { findingId, revisionJson, expectedArtifactHash: modal.startHash }, (settled) => {
       if (settled.status === "loaded") {
         // The modal closes, and then the check is over and the reading begins.
         end({ session: undefined });

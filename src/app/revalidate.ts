@@ -10,7 +10,7 @@ import { EVALUATOR_VERSION } from "../engine/versions";
 import { InputError, MAX_REVISION_BYTES, NotFoundError, ownCopyOf, type Actor, type AppDeps } from "./assessment";
 import { CURRENT_VERSIONS, evaluateFinding, isStale, wasMadeUnderTheCurrentRules, withVerdictRecorded } from "./evaluate";
 import { evidenceIdFor } from "./ids";
-import { KEYS, LIMITS, assertBelowLimit, assertHistoryFits, assertStorable, type Repository } from "./repository";
+import { ConcurrencyError, KEYS, LIMITS, assertBelowLimit, assertHistoryFits, assertStorable, type Repository } from "./repository";
 import { KNOWN_EVALUATOR } from "./trust";
 import {
   ArtifactRevisionSchema,
@@ -181,7 +181,7 @@ function changedFindingsOf(
 // request had planned.
 // What was written and read is of the generation that this request began in, so the
 // check asks at its end whether the project was reset meanwhile.
-export async function runCheck(deps: AppDeps, findingId: string, actor: Actor, newRevision?: unknown): Promise<FindingState> {
+export async function runCheck(deps: AppDeps, findingId: string, actor: Actor, newRevision?: unknown, expectedArtifactHash?: string): Promise<FindingState> {
   const { repo } = deps;
   const copy = newRevision === undefined ? undefined : ownCopyOfRevision(newRevision);
   const stamp = { actor, at: deps.now() };
@@ -191,6 +191,12 @@ export async function runCheck(deps: AppDeps, findingId: string, actor: Actor, n
     throw new NotFoundError(`Finding ${findingId} is not stored.`);
   }
   const { finding, assessment, mapping } = claim;
+  // The caller names the artifact that it read. When another writer has replaced it
+  // since, nothing is written: a revision would replace an artifact that the user did not see.
+  if (expectedArtifactHash !== undefined && mapping.artifactHash !== expectedArtifactHash) {
+    const key = KEYS.assessment(assessment.id);
+    throw new ConcurrencyError(key, `${key} holds another revision of ${mapping.artifactName} than the one that the caller read`);
+  }
   // A check would be recorded under rules that this assessment was not made with.
   if (!wasMadeUnderTheCurrentRules(assessment.versions)) {
     throw new InputError("Re-import this assessment to use the current rules.");

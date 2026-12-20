@@ -4,6 +4,7 @@ import { z } from "zod";
 import { JiraError, createJiraClient, type JiraClient, type Permission } from "../../src/adapters/jira";
 import type { KvLike } from "../../src/adapters/kv-types";
 import { openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-repo";
+import { hashJson } from "../../src/engine/canonical";
 import { REASON_CODES, VERDICTS } from "../../src/engine/types";
 import { HANDLERS, type HandlerDeps, type RequestLike } from "../../src/resolvers/handlers";
 import { getAssessmentStatusAction, type RovoDeps } from "../../src/rovo/actions";
@@ -346,6 +347,8 @@ const REVISED_WITHOUT_A_FIX = {
   "order-d": { ...orderD2, note: [{ text: "Synthetic note" }] },
   "case-t": { ...caseTMissing, note: [{ text: "Synthetic note" }] },
 };
+// The revisions that the sample stores, which the two revisions replace.
+const STORED = { "order-d": hashJson(orderD2), "case-t": hashJson(caseTMissing) };
 
 // Two work items are Done, and one of them was made for an earlier revision of its
 // artifact, which the page of the assessment does not count. The number alone does not say
@@ -364,7 +367,9 @@ test.each<{ revised: "order-d" | "case-t"; counted: string[] }>([
   expect(await HANDLERS.createRemediation(at.handlers, request({ findingId: findingIds["case-t"] }))).toMatchObject({ ok: true, data: { workItem: { key: "MHI-2" } } });
   at.jira.setStatus("10000", "done");
   at.jira.setStatus("10001", "done");
-  expect(await HANDLERS.runCheck(at.handlers, request({ findingId: findingIds[revised], revisionJson: JSON.stringify(REVISED_WITHOUT_A_FIX[revised]) }))).toStrictEqual(stillFailing);
+  expect(
+    await HANDLERS.runCheck(at.handlers, request({ findingId: findingIds[revised], revisionJson: JSON.stringify(REVISED_WITHOUT_A_FIX[revised]), expectedArtifactHash: STORED[revised] })),
+  ).toStrictEqual(stillFailing);
 
   const answer = await getAssessmentStatusAction(at.rovo, { projectKey: "MHI" });
   if (!answer.ok) {

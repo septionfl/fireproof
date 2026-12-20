@@ -248,7 +248,8 @@ test("the panel of a work item whose finding a check resolved says when, and tha
   const findingId = await withWorkItemOfCaseT(at);
   at.jira.setStatus("10000", "done");
   at.setNow("2026-12-12T03:40:00.000Z");
-  expect(await HANDLERS.runCheck(at.deps, { payload: { findingId, revisionJson: JSON.stringify(CASE_T.artifactFixed) }, context: PROJECT })).toMatchObject({
+  const expectedArtifactHash = hashJson(CASE_T.artifactMissing);
+  expect(await HANDLERS.runCheck(at.deps, { payload: { findingId, revisionJson: JSON.stringify(CASE_T.artifactFixed), expectedArtifactHash }, context: PROJECT })).toMatchObject({
     ok: true,
     data: { verdict: "VERIFIED" },
   });

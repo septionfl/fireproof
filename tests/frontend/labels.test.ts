@@ -302,17 +302,19 @@ test.each<{ name: string; provenance: EvidenceProvenance; label: string }>([
   expect(evidenceSourceLabel(evidenceFrom(provenance))).toBe(label);
 });
 
-// The limit is on the envelope that is sent, { findingId, revisionJson }, and not on the
-// text of the revision. The id of a finding has 34 characters, so the envelope adds 68 bytes to an ASCII text.
+// The limit is on the envelope that is sent, { findingId, revisionJson, expectedArtifactHash },
+// and not on the text of the revision. The id of a finding has 34 characters and the
+// hash of an artifact 64, so the envelope adds 158 bytes to an ASCII text.
 test.each([
-  { name: "an envelope of exactly 110,000 bytes", revisionJson: "x".repeat(109_932), isTooLarge: false },
-  { name: "an envelope of 110,001 bytes", revisionJson: "x".repeat(109_933), isTooLarge: true },
+  { name: "an envelope of exactly 110,000 bytes", revisionJson: "x".repeat(109_842), isTooLarge: false },
+  { name: "an envelope of 110,001 bytes", revisionJson: "x".repeat(109_843), isTooLarge: true },
   { name: "a text below the limit whose quotes are escaped in the envelope", revisionJson: '"'.repeat(60_000), isTooLarge: true },
   { name: "a text below the limit in characters and above it in bytes", revisionJson: "é".repeat(60_000), isTooLarge: true },
 ])("a revision in $name is too large to revalidate: $isTooLarge", ({ revisionJson, isTooLarge }) => {
   const findingId = `f_${"0".repeat(32)}`;
-  expect(utf8Bytes(JSON.stringify({ findingId, revisionJson })) > 110_000).toBe(isTooLarge);
-  expect(isTooLargeToRevalidate(findingId, revisionJson)).toBe(isTooLarge);
+  const expectedArtifactHash = "0".repeat(64);
+  expect(utf8Bytes(JSON.stringify({ findingId, revisionJson, expectedArtifactHash })) > 110_000).toBe(isTooLarge);
+  expect(isTooLargeToRevalidate(findingId, revisionJson, expectedArtifactHash)).toBe(isTooLarge);
 });
 
 // The UI pass from here on. Every text and every order below is the

@@ -224,6 +224,7 @@ const ConfirmedSchema = z.strictObject({ confirm: z.literal(true) });
 // The CI gate takes an assessment id of the same form.
 export const AssessmentIdSchema = z.string().regex(/^a_[0-9a-f]{32}$/);
 const FindingIdSchema = z.string().regex(/^f_[0-9a-f]{32}$/);
+const ArtifactHashSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
 // For an envelope that is too large. The two handlers that take a document keep the
 // text that the plan has for theirs.
@@ -427,11 +428,19 @@ export const HANDLERS: Record<HandlerName, Handler> = {
       needs: ["ADMINISTER_PROJECTS"],
       maxBytes: 110_000,
       tooLarge: "Too large. The limit is 100 KB.",
-      payload: z.strictObject({ findingId: FindingIdSchema, revisionJson: z.string().optional() }),
+      // A revision names the artifact that it replaces, the one of the view that
+      // opened the modal.
+      payload: z.union([
+        z.strictObject({ findingId: FindingIdSchema }),
+        z.strictObject({ findingId: FindingIdSchema, revisionJson: z.string(), expectedArtifactHash: ArtifactHashSchema }),
+      ]),
     },
     async ({ deps, caller, payload }) => {
-      const revision = payload.revisionJson === undefined ? undefined : parsedJsonOf(payload.revisionJson);
-      const state = await runCheck(await appOf(deps, caller), payload.findingId, caller.actor, revision);
+      const app = await appOf(deps, caller);
+      const state =
+        "revisionJson" in payload
+          ? await runCheck(app, payload.findingId, caller.actor, parsedJsonOf(payload.revisionJson), payload.expectedArtifactHash)
+          : await runCheck(app, payload.findingId, caller.actor);
       return ok({ verdict: state.live.verdict, reasonCode: state.live.reasonCode });
     },
   ),

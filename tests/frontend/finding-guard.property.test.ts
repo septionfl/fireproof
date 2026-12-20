@@ -6,6 +6,8 @@ import { z } from "zod";
 
 import { JiraError, type Permission } from "../../src/adapters/jira";
 import { openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-repo";
+import { CI_ACTOR_ID } from "../../src/app/ci-actor";
+import { runCheck } from "../../src/app/revalidate";
 import { tokenStateOf } from "../../src/ci/tokens";
 import { VERDICT_LABELS } from "../../src/engine/explain";
 import { VERDICTS } from "../../src/engine/types";
@@ -33,6 +35,9 @@ import { seqGen } from "../helpers/generation-ids";
 // enabled and none sends one. The modals of an import and of a reset are sessions as the ones of
 // a finding are (I1 for the text of an import, I3 for both confirmations). And the finding is
 // read again after every answer to a write, also one that is a refusal or that the bridge lost.
+// A revalidation also names the artifact of the view that its modal opened on (I1),
+// and no revalidation replaces another artifact than that one, also when a pipeline sent another
+// revision while the modal was open.
 // Creating and revoking the token of the CI gate in Settings are writes of the app too, and
 // the modal of a revocation is a session as the one of a reset is. A token write is sent only while
 // the store is as the section offers it: Create token while there is no token, a revocation while
@@ -301,7 +306,7 @@ function choiceOfTheSample(doc: ForgeDoc): (() => void) | undefined {
 const ViewSchema = z.looseObject({
   row: z.looseObject({ id: z.string(), verdict: z.enum(VERDICTS), workItem: z.unknown() }),
   live: z.looseObject({ artifactHash: z.string(), targetConstraint: z.looseObject({ kind: z.string() }) }),
-  artifact: z.looseObject({ resource: z.unknown() }),
+  artifact: z.looseObject({ hash: z.string(), resource: z.unknown() }),
   canEdit: z.boolean(),
   canCreateWorkItem: z.boolean(),
   recovery: z.looseObject({ retryNotBefore: z.string() }).optional(),
@@ -318,7 +323,7 @@ const HELD = ["getFinding", "runCheck", "createRemediation", "loadSample", "impo
 type Handler = (typeof HELD)[number];
 const InvokeSchema = z.looseObject({ functionKey: z.enum([...HELD, "listAssessments", "getAssessment", "getCiGate"]), payload: z.unknown() });
 
-const CheckPayloadSchema = z.strictObject({ findingId: z.string(), revisionJson: z.string().optional() });
+const CheckPayloadSchema = z.strictObject({ findingId: z.string(), revisionJson: z.string().optional(), expectedArtifactHash: z.string().optional() });
 const WorkItemPayloadSchema = z.strictObject({ findingId: z.string(), recoverOnly: z.literal(true).optional(), confirmCreateAnyway: z.literal(true).optional() });
 const ImportPayloadSchema = z.strictObject({ bundleJson: z.string() });
 const ResetPayloadSchema = z.strictObject({ confirm: z.literal(true) });
@@ -347,11 +352,14 @@ type Sent = {
   endsAWrite: boolean;
   // The modal whose confirmation sent this call.
   ofModal: { kind: ModalKind; ordinal: number } | undefined;
+  // For a revalidation, the artifact of the view that its modal opened on.
+  openedOn: string | undefined;
 };
 
 // A modal, from the document that has it first to the one that has it no more. startText is what
-// the field of a revalidation began with, and typed what was typed into the field since.
-type OpenModal = { ordinal: number; startText: string | undefined; typed: string | undefined };
+// the field of a revalidation began with, startHash the artifact of the view that it opened on, and
+// typed what was typed into the field since.
+type OpenModal = { ordinal: number; startText: string | undefined; startHash: string | undefined; typed: string | undefined };
 
 // Where a callback comes from: the mounting of the screen whose document offered it, the
 // turn of that document, and for a callback of a modal the session of that modal. A turn ends
@@ -507,6 +515,9 @@ type Step =
   | { do: "wait" }
   // Another tab runs the check of the stored artifact: the store changes, and the screen is not told.
   | { do: "checkInAnotherTab" }
+  // A pipeline sends another revision of case-t. The store changes as the first check
+  // of a POST changes it, and the screen is not told.
+  | { do: "sendFromAPipeline"; draft: "FIXED" | "MISSING" }
   // The user goes to another screen of the app, which takes the screen that is shown away.
   // thenAtOnce is a callback of the screen that is left, which the host hands over in the
   // same turn, before anything that the app has put off can run.
@@ -580,7 +591,12 @@ function noteDocument(known: Known, doc: ForgeDoc): void {
       if (kind === "QUESTION") {
         known.reached.add("the question of Create anyway was asked");
       }
-      known.open[kind] = { ordinal: noteOpening(known, kind), startText: kind === "REVALIDATION" ? String(shown) : undefined, typed: undefined };
+      known.open[kind] = {
+        ordinal: noteOpening(known, kind),
+        startText: kind === "REVALIDATION" ? String(shown) : undefined,
+        startHash: kind === "REVALIDATION" && known.view.status === "loaded" ? known.view.data.artifact.hash : undefined,
+        typed: undefined,
+      };
       if (kind === "REVALIDATION" && shown !== (known.view.status === "loaded" ? JSON.stringify(known.view.data.artifact.resource, null, 2) : undefined)) {
         breach(known, "I1: the modal of a revalidation opened with another text than the artifact of the newest view");
       }
@@ -728,8 +744,15 @@ function noteCall(known: Known, sent: Sent, findingId: string): void {
       }
       if (modal === undefined) {
         breach(known, "I1: a revalidation was sent while no modal of a revalidation is open");
-      } else if (CheckPayloadSchema.parse(sent.payload).revisionJson !== (modal.typed ?? modal.startText)) {
-        breach(known, "I1: a revalidation sent another text than the one that the open modal shows");
+      } else {
+        const payload = CheckPayloadSchema.parse(sent.payload);
+        if (payload.revisionJson !== (modal.typed ?? modal.startText)) {
+          breach(known, "I1: a revalidation sent another text than the one that the open modal shows");
+        }
+        if (payload.expectedArtifactHash !== modal.startHash) {
+          breach(known, "I1: a revalidation named another artifact than the one of the view that its modal opened on");
+        }
+        sent.openedOn = modal.startHash;
       }
       return;
     case "CHECK_AGAIN":
@@ -921,6 +944,10 @@ async function runOf({ beginning, steps }: Scenario): Promise<{ breaches: string
   if (findingId === undefined) {
     throw new Error("the sample has no finding of case-t");
   }
+  // What the first check of a POST of the CI gate writes for a revision of case-t.
+  const sendsFromAPipeline = async (draft: "FIXED" | "MISSING"): Promise<void> => {
+    await runCheck({ repo: await deps.repoFor("10000"), now: deps.now }, findingId, { accountId: CI_ACTOR_ID }, JSON.parse(DRAFTS[draft]));
+  };
   vi.setSystemTime(new Date(start + MINUTE));
   if (beginning !== "REVALIDATION_REQUIRED") {
     await HANDLERS.runCheck(deps, request({ findingId }));
@@ -994,7 +1021,7 @@ async function runOf({ beginning, steps }: Scenario): Promise<{ breaches: string
       });
     }
     return new Promise((resolve, reject) => {
-      const sent: Sent = { handler: functionKey, payload, answer: undefined, give: resolve, lose: reject, endsAWrite: false, ofModal: undefined };
+      const sent: Sent = { handler: functionKey, payload, answer: undefined, give: resolve, lose: reject, endsAWrite: false, ofModal: undefined, openedOn: undefined };
       noteCall(known, sent, findingId);
       known.inFlight.push(sent);
     });
@@ -1004,8 +1031,26 @@ async function runOf({ beginning, steps }: Scenario): Promise<{ breaches: string
     return [...permissions].sort().join(" ");
   }
 
+  // The artifact of case-t that the store has now.
+  async function storedArtifactOfCaseT(): Promise<string | undefined> {
+    const assessments = await (await deps.repoFor("10000")).listAssessments();
+    return assessments.flatMap(({ mappings }) => mappings).find((mapping) => mapping.findingId === findingId)?.artifactHash;
+  }
+
+  // A revalidation that its handler did is one of the artifact that its modal opened
+  // on, whatever another writer stored while the modal was open.
+  async function revalidates(sent: Sent, openedOn: string): Promise<unknown> {
+    const replaced = await storedArtifactOfCaseT();
+    const answer = await HANDLERS[sent.handler](deps, request(sent.payload ?? {}));
+    if (AnswerSchema.parse(answer).ok && replaced !== openedOn) {
+      breach(known, "I1: a revalidation replaced another artifact than the one of the view that its modal opened on");
+    }
+    return answer;
+  }
+
+  // The handler of a call runs once, when the host first lets it.
   function runs(sent: Sent): Promise<unknown> {
-    sent.answer ??= HANDLERS[sent.handler](deps, request(sent.payload ?? {})).then(async (answer) => {
+    sent.answer ??= (sent.openedOn === undefined ? HANDLERS[sent.handler](deps, request(sent.payload ?? {})) : revalidates(sent, sent.openedOn)).then(async (answer) => {
       if (sent.handler === "createCiToken" || sent.handler === "revokeCiToken") {
         known.tokenActive = (await tokenStateOf(deps.ci.kv, "10000")).state === "ACTIVE";
       }
@@ -1193,6 +1238,9 @@ async function runOf({ beginning, steps }: Scenario): Promise<{ breaches: string
         return;
       case "checkInAnotherTab":
         await HANDLERS.runCheck(deps, request({ findingId }));
+        return;
+      case "sendFromAPipeline":
+        await sendsFromAPipeline(step.draft);
         return;
       case "go": {
         const button = doc === undefined ? undefined : enabledButton(elementsOf(doc), PLACES[step.to]);
@@ -1540,7 +1588,7 @@ const scenario: fc.Arbitrary<Scenario> = fc.record({
 // button that is the document of now, and on a screen that no longer offers it, it is a click that
 // arrives late. The next eight cover reopening a screen. The next eleven cover concurrent writes, among them a modal that is
 // open when its screen is left, and the order in which a modal went while its session stayed. The
-// last six cover the CI gate.
+// next six cover the CI gate, and the last two cover concurrent artifact updates.
 const FIXED_ORDERS: { name: string; scenario: Scenario }[] = [
   {
     // The reading after Create work item fails while a revalidation and a Run check are under way,
@@ -1855,6 +1903,30 @@ const FIXED_ORDERS: { name: string; scenario: Scenario }[] = [
       steps: [ANSWER_ALL, ...REVOKE_MODAL.opens, act("REVOKE"), go("ASSESSMENTS"), go("SETTINGS"), { do: ending, handler: "revokeCiToken" as const, nth: 0 }, act("OPEN_REVOKE"), act("REVOKE"), ANSWER_ALL],
     },
   })),
+  // The modal of a revalidation opens, a pipeline then sends another revision, and
+  // Revalidate is pressed without a change. The resolver refuses the artifact that the modal shows,
+  // and the store keeps the revision of the pipeline.
+  {
+    name: "D-57: a revalidation without a change, after a pipeline sent the fix while its modal was open",
+    scenario: { beginning: "CONFLICT", steps: [ANSWER_ALL, act("OPEN_REVALIDATION"), { do: "sendFromAPipeline", draft: "FIXED" }, act("REVALIDATE"), ANSWER_ALL] },
+  },
+  {
+    name: "D-57: a revalidation of the fix without a change, after a pipeline sent the artifact before it while its modal was open",
+    scenario: {
+      beginning: "CONFLICT",
+      steps: [
+        ANSWER_ALL,
+        act("OPEN_REVALIDATION"),
+        types("FIXED"),
+        act("REVALIDATE"),
+        ANSWER_ALL,
+        act("OPEN_REVALIDATION"),
+        { do: "sendFromAPipeline", draft: "MISSING" },
+        act("REVALIDATE"),
+        ANSWER_ALL,
+      ],
+    },
+  },
 ];
 
 // The clock of the screen is an interval of a second. It runs when a step lets it, and the

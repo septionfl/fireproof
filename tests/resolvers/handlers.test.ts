@@ -39,6 +39,8 @@ const COULD_NOT_COMPLETE = "ContextGuard could not complete this request. Try ag
 // A zod message and the message of JSON.parse can quote the input (AUD-15).
 const INPUT_FAILED = "The input failed validation.";
 const NOT_FOUND = "This item could not be found.";
+// The artifact of case-t as the sample stores it.
+const STORED_CASE_T = hashJson(CASE_T.artifactMissing);
 
 // One Jira site in a test: one KVS for all its projects, and a clock that the test can move.
 type Site = { kv: KvLike; setNow: (now: string) => void; as: (permissions: Permission[], jira?: JiraClient) => HandlerDeps };
@@ -513,7 +515,7 @@ test("runCheck answers with the verdict that is stored afterwards, for the curre
     data: { row: { verdict: "CONFLICT", reasonCode: "CURRENT_CHECK_FAILED", basis: "SERVER_CHECK", stale: false } },
   });
 
-  expect(await HANDLERS.runCheck(at.as(ADMIN), request({ findingId, revisionJson: JSON.stringify(CASE_T.artifactFixed) }))).toEqual({
+  expect(await HANDLERS.runCheck(at.as(ADMIN), request({ findingId, revisionJson: JSON.stringify(CASE_T.artifactFixed), expectedArtifactHash: STORED_CASE_T }))).toEqual({
     ok: true,
     data: { verdict: "VERIFIED", reasonCode: "CURRENT_CHECK_PASSED" },
   });
@@ -535,8 +537,40 @@ test.each([
 ])("runCheck refuses a revision that is $name", async ({ revisionJson, message }) => {
   const at = site();
   const { findingOf } = await loadedSample(at);
-  expect(await HANDLERS.runCheck(at.as(ADMIN), request({ findingId: findingOf("case-t"), revisionJson }))).toEqual(failure("INPUT_INVALID", message));
+  expect(await HANDLERS.runCheck(at.as(ADMIN), request({ findingId: findingOf("case-t"), revisionJson, expectedArtifactHash: STORED_CASE_T }))).toEqual(
+    failure("INPUT_INVALID", message),
+  );
   expect(await (await repoOf(at.kv)).listCheckRuns(findingOf("case-t"))).toEqual([]);
+});
+
+// A revision names the artifact that it replaces, which is the one of the view that
+// opened the modal.
+test.each([
+  { name: "without the hash of the artifact that it replaces", payload: { revisionJson: JSON.stringify(CASE_T.artifactFixed) } },
+  { name: "with a hash that is not one", payload: { revisionJson: JSON.stringify(CASE_T.artifactFixed), expectedArtifactHash: "case-t" } },
+  { name: "with a hash and no revision", payload: { expectedArtifactHash: STORED_CASE_T } },
+])("runCheck refuses a call $name, and writes nothing", async ({ payload }) => {
+  const at = site();
+  const { findingOf } = await loadedSample(at);
+  expect(await HANDLERS.runCheck(at.as(ADMIN), request({ findingId: findingOf("case-t"), ...payload }))).toEqual(failure("INPUT_INVALID", INPUT_FAILED));
+  expect(await (await repoOf(at.kv)).listCheckRuns(findingOf("case-t"))).toEqual([]);
+});
+
+// The artifact of the view that opened the modal was replaced since, by a pipeline
+// or another tab. The revision is refused before the first write, with the stale revision message.
+test("runCheck answers CONFLICT for a revision of an artifact that is no longer the active one, and writes nothing", async () => {
+  const at = site();
+  const { findingOf } = await loadedSample(at);
+  const findingId = findingOf("case-t");
+  const sent = { ...z.record(z.string(), z.unknown()).parse(CASE_T.artifactMissing), note: [{ text: "Synthetic note" }] };
+
+  expect(await HANDLERS.runCheck(at.as(ADMIN), request({ findingId, revisionJson: JSON.stringify(sent), expectedArtifactHash: hashJson(CASE_T.artifactFixed) }))).toEqual(
+    failure("CONFLICT", SAVED_AT_THE_SAME_TIME),
+  );
+  const repo = await repoOf(at.kv);
+  expect(await repo.listCheckRuns(findingId)).toEqual([]);
+  expect(await repo.getArtifact(hashJson(sent))).toBeUndefined();
+  expect((await repo.getFinding(findingId))?.revision).toBe(1);
 });
 
 // The plan gives the form of both ids, and a payload is a strict object.
@@ -1051,7 +1085,10 @@ test("getAssessment counts Done not verified", async () => {
   expect(logged).toEqual([]);
 
   // G03, step 5 of the loop: the passing check resolves the finding, so nothing is left to count.
-  expect(await HANDLERS.runCheck(deps, request({ findingId, revisionJson: JSON.stringify(CASE_T.artifactFixed) }))).toMatchObject({ ok: true, data: { verdict: "VERIFIED" } });
+  expect(await HANDLERS.runCheck(deps, request({ findingId, revisionJson: JSON.stringify(CASE_T.artifactFixed), expectedArtifactHash: STORED_CASE_T }))).toMatchObject({
+    ok: true,
+    data: { verdict: "VERIFIED" },
+  });
   const verified = await HANDLERS.getAssessment(deps, request({ assessmentId }));
   expect(verified).toMatchObject({ ok: true, data: { jiraDoneNotVerified: 0, findings: rowsWithCaseT({ verdict: "VERIFIED", workItem: { key: "MHI-1", status: DONE, forCurrentRevision: false } }) } });
 });
@@ -1064,7 +1101,10 @@ test("a done work item for an earlier artifact revision is not counted", async (
   await HANDLERS.createRemediation(deps, request({ findingId }));
   jira.setStatus("10000", "done");
   const secondDraft = medicationRequest({ intent: "order", note: [{ text: "Synthetic: second draft" }] });
-  expect(await HANDLERS.runCheck(deps, request({ findingId, revisionJson: JSON.stringify(secondDraft) }))).toMatchObject({ ok: true, data: { verdict: "CONFLICT" } });
+  expect(await HANDLERS.runCheck(deps, request({ findingId, revisionJson: JSON.stringify(secondDraft), expectedArtifactHash: STORED_CASE_T }))).toMatchObject({
+    ok: true,
+    data: { verdict: "CONFLICT" },
+  });
 
   const page = await HANDLERS.getAssessment(deps, request({ assessmentId }));
 
@@ -1279,7 +1319,7 @@ test("getFinding says who checked last, and whether a check after the work item 
   });
 
   at.setNow("2026-12-11T03:40:00.000Z");
-  await HANDLERS.runCheck(at.as(ADMIN), request({ findingId, revisionJson: JSON.stringify(CASE_T.artifactFixed) }, "10000", "synthetic-account-2"));
+  await HANDLERS.runCheck(at.as(ADMIN), request({ findingId, revisionJson: JSON.stringify(CASE_T.artifactFixed), expectedArtifactHash: STORED_CASE_T }, "10000", "synthetic-account-2"));
 
   expect(await HANDLERS.getFinding(at.as(BROWSE_ONLY), request({ findingId }))).toMatchObject({
     ok: true,
@@ -1400,7 +1440,10 @@ test("every failure is logged once, without the payload, and a success is not lo
   await HANDLERS.importBundle(at.as(ADMIN), request({ bundleJson: '{"secret":"synthetic-secret-value"}' }));
   await HANDLERS.getFinding(at.as(BROWSE_ONLY), request({ findingId: findingOf("case-t"), secret: "synthetic-secret-value" }));
   await HANDLERS.getAssessment(at.as(BROWSE_ONLY), request({ assessmentId: `a_${"0".repeat(32)}` }));
-  await HANDLERS.runCheck(at.as(ADMIN), request({ findingId: findingOf("case-t"), revisionJson: '{"resourceType":"Patient","secret":"synthetic-secret-value"}' }));
+  await HANDLERS.runCheck(
+    at.as(ADMIN),
+    request({ findingId: findingOf("case-t"), revisionJson: '{"resourceType":"Patient","secret":"synthetic-secret-value"}', expectedArtifactHash: STORED_CASE_T }),
+  );
 
   expect(logged).toEqual([
     [JSON.stringify({ handler: "loadSample", code: "FORBIDDEN" })],
@@ -1472,7 +1515,7 @@ test("issueFinding gives the finding of the issue while its work item is open, w
   expect(await HANDLERS.getAssessment(admin, request({ assessmentId }))).toMatchObject({ ok: true, data: { jiraDoneNotVerified: 1 } });
 
   at.setNow("2026-12-11T03:40:00.000Z");
-  expect(await HANDLERS.runCheck(admin, request({ findingId, revisionJson: JSON.stringify(CASE_T.artifactFixed) }))).toMatchObject({ ok: true, data: { verdict: "VERIFIED" } });
+  expect(await HANDLERS.runCheck(admin, request({ findingId, revisionJson: JSON.stringify(CASE_T.artifactFixed), expectedArtifactHash: STORED_CASE_T }))).toMatchObject({ ok: true, data: { verdict: "VERIFIED" } });
   expect(await issueFinding(reader, issueRequest("10000"))).toEqual({
     ok: true,
     data: { ...OF_CASE_T, verdict: "VERIFIED", nextStep: "No action needed.", doneInJiraNotVerified: false, resolvedAt: "2026-12-11T03:40:00.000Z" },

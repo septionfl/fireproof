@@ -92,9 +92,10 @@ export function isTooLargeToImport(bundleJson: string): boolean {
   return utf8Bytes(JSON.stringify({ bundleJson })) > 400_000;
 }
 
-// The same for a revision, whose envelope has the id of the finding too.
-export function isTooLargeToRevalidate(findingId: string, revisionJson: string): boolean {
-  return utf8Bytes(JSON.stringify({ findingId, revisionJson })) > 110_000;
+// The same for a revision, whose envelope has the id of the finding too, and
+// the hash of the artifact that it replaces.
+export function isTooLargeToRevalidate(findingId: string, revisionJson: string, expectedArtifactHash: string): boolean {
+  return utf8Bytes(JSON.stringify({ findingId, revisionJson, expectedArtifactHash })) > 110_000;
 }
 
 // An attestation that nobody approved is not called attested.
