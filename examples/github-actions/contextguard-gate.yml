@@ -8,6 +8,10 @@
 #
 # Exit 0: the gate passes. Exit 1: the gate fails, and the answer names the verdicts that block it.
 # Exit 2: ContextGuard could not evaluate the gate.
+#
+# The step checks the HTTP status before it prints anything, and prints an answer only when it is
+# one of the answers of the gate. Any other answer, such as one of the platform before the gate,
+# gets a text of its own and exit 2, so nothing else that came back is printed into the log.
 name: ContextGuard gate
 on:
   push:
@@ -23,10 +27,10 @@ jobs:
           ASSESSMENT_ID: ${{ vars.CONTEXTGUARD_ASSESSMENT_ID }}
           GATE_TOKEN: ${{ secrets.CONTEXTGUARD_TOKEN }}
         run: |
-          status=$(curl -sS -o answer.json -w '%{http_code}' -H "Authorization: Bearer $GATE_TOKEN" "$GATE_URL?assessmentId=$ASSESSMENT_ID") || exit 2
-          cat answer.json
+          status=$(curl -s -o answer.json -w '%{http_code}' -H "Authorization: Bearer $GATE_TOKEN" "$GATE_URL?assessmentId=$ASSESSMENT_ID") || { echo "ContextGuard could not evaluate the gate."; exit 2; }
           [ "$status" = "200" ] || { echo "ContextGuard could not evaluate the gate (HTTP $status)."; exit 2; }
-          gate=$(jq -r '.gate' answer.json) || exit 2
-          [ "$gate" = "pass" ] && exit 0
-          [ "$gate" = "fail" ] && exit 1
-          exit 2
+          answer=$(jq -cs 'select(length == 1) | .[0] | select(. == {gate: "pass"} or (type == "object" and keys == ["blocking", "gate"] and .gate == "fail" and (.blocking | type == "array" and length > 0 and (. - ["Confirmed conflict", "Revalidation required", "Insufficient context"]) == [])))' answer.json 2>/dev/null) || answer=""
+          [ -n "$answer" ] || { echo "ContextGuard could not evaluate the gate."; exit 2; }
+          echo "$answer"
+          [ "$answer" = '{"gate":"pass"}' ] && exit 0
+          exit 1

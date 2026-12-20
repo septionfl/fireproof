@@ -294,7 +294,7 @@ The example workflows end with exit 0 when the gate passes, 1 when it fails, and
 - 422: the artifact, a finding or the assessment has no room for what a check would store, or a record would grow too large to store (see "Limits of the gate"). Nothing of that check is stored; the checks that finished before it in the same call stay.
 - 500, "ContextGuard could not complete this request. Try again.": also when the time for checks ran out (see "Limits of the gate").
 
-The answer names no artifact, finding or project. The gate is a static web trigger, so Forge sends only the answers of this table.
+The answer names no artifact, finding or project. The table holds the answers of the handler of the gate only. Forge, or a proxy on the way, can answer a request with another status and body before the handler does; the example workflows print only "ContextGuard could not evaluate the gate (HTTP <status>)." for a GET, or "ContextGuard could not check the artifact (HTTP <status>)." for a POST, and end with exit 2. They check the status before they print anything, and print an answer of 200 only when it is one of the two answers of the gate in the table.
 
 ### Demo
 

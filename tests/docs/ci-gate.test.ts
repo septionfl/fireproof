@@ -41,6 +41,41 @@ test("the example workflow of stage B takes the URL and the token from secrets, 
   expect(askTheGate(workflow)).toBe(askTheGate(gate));
 });
 
+// The run of a step that calls the gate, line by line.
+function stepsThatCallTheGate(workflow: string): string[][] {
+  return workflow
+    .split("      - ")
+    .filter((step) => step.includes("curl "))
+    .map((step) => step.split(/\r?\n/).map((line) => line.trim()));
+}
+
+// A step checks the status before anything reads or prints the answer: a status that is not 200
+// may come from Forge or a proxy before the handler, with a body that ContextGuard never wrote. It
+// prints an answer of 200 only after jq has found it to be one of the answers of the gate, and
+// otherwise a text of its own. curl -s, without -S: an error of curl can name the host of the URL,
+// which is a secret.
+test.each(["contextguard-gate.yml", "contextguard-gate-with-artifact.yml"])("each step of %s that calls the gate checks the status before it reads or prints the answer, and prints only an answer that it has checked", (name) => {
+  const steps = stepsThatCallTheGate(textOf(`examples/github-actions/${name}`));
+
+  expect(steps).toHaveLength(name === "contextguard-gate.yml" ? 1 : 2);
+  for (const lines of steps) {
+    const call = lines.findIndex((line) => line.includes("curl "));
+    const statusCheck = lines.findIndex((line) => line.startsWith('[ "$status" = "200" ] ||'));
+    expect(lines[call]).toMatch(/curl -s -o answer\.json /);
+    expect(statusCheck).toBe(call + 1);
+    const usesOfTheAnswer = lines.flatMap((line, index) => (line.includes("answer.json") && index !== call ? [index] : []));
+    expect(usesOfTheAnswer.length).toBeGreaterThan(0);
+    expect(usesOfTheAnswer.every((index) => index > statusCheck)).toBe(true);
+    expect(lines.filter((line) => /\bcat\b/.test(line))).toEqual([]);
+    const prints = lines.filter((line) => /\becho\b/.test(line));
+    expect(prints.filter((line) => !line.includes('echo "$answer"') && /echo "[^"]*\$(?!status\b)/.test(line))).toEqual([]);
+    const shown = lines.findIndex((line) => line === 'echo "$answer"');
+    expect(shown).toBeGreaterThan(statusCheck);
+    expect(lines[shown - 1]).toMatch(/^\[ -n "\$answer" \] \|\| \{ echo "ContextGuard could not [a-z ]+\."; exit 2; \}$/);
+    expect(lines.find((line) => line.startsWith("answer=$(jq -cs "))).toContain('select(. == {gate: "pass"} or ');
+  }
+});
+
 // What a pipeline gets back. The README states each answer that is not a failing
 // gate with its status and its body as the manifest has them, so that a pipeline can be written
 // from the README alone.
@@ -57,6 +92,15 @@ test("the README states every answer of the gate with its status and its body as
   for (const { statusCode, body } of stated) {
     expect(readme).toContain(`| ${statusCode} | \`${body}\` |`);
   }
+});
+
+// What the table does not hold: an answer that does not come from the handler of the gate.
+test("the README says that the table holds the answers of the handler only, and what the workflows do with another answer", () => {
+  const readme = textOf("README.md");
+
+  expect(readme).toContain("The table holds the answers of the handler of the gate only.");
+  expect(readme).toContain('the example workflows print only "ContextGuard could not evaluate the gate (HTTP <status>)."');
+  expect(readme).not.toContain("Forge sends only the answers of this table");
 });
 
 // The reads of a GET hold right after an import, and grow with each check (tests/ci/reads-of-a-gate.test.ts).
