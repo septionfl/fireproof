@@ -37,12 +37,12 @@ import { seqGen } from "../helpers/generation-ids";
 // the callbacks of documents that were replaced long ago and of screens that were taken away, goes
 // to the other screens of the app and back, fails a reading, and checks the three at every
 // document and at every call.
-// A rule about a callback is checked by where the callback
-// comes from, and not by what its call carries. Every mounting of a screen and every session of a
-// modal has a number here, and every callback that a document offers is kept with the numbers of
-// its document. A call counts as sent by the callback that the step handed over.
-// A modal closes by its own Cancel or Esc, by the answer to its own
-// call, or with its screen. The host checks that itself, and does not take it from the document.
+// A rule about a callback is checked by where the callback comes from, and not by what its
+// call carries. Every mounting of a screen and every session of a modal has a number here, and
+// every callback that a document offers is kept with the numbers of its document. A call counts
+// as sent by the callback that the step handed over.
+// A modal closes by its own Cancel or Esc, by the answer to its own call, or with its
+// screen. The host checks that itself, and does not take it from the document.
 // The root of @forge/react 12.6.1 is a legacy root, where StrictMode renders twice and runs an
 // effect once. So the screen reads the finding once when it is mounted.
 
@@ -445,8 +445,8 @@ type Step =
   | { do: "run"; handler: Handler; nth: number }
   // The answer of the nth call of this kind that was not answered is given; -1 is the newest one.
   | { do: "answer"; handler: Handler; nth: number }
-  // The handler of that call runs, so the store has what it
-  // wrote, and the bridge then rejects the call.
+  // The handler of that call runs, so the store has what it wrote, and the bridge then
+  // rejects the call.
   | { do: "lose"; handler: Handler; nth: number }
   // Every call is answered in the order in which it was sent, also the ones that the answers bring.
   | { do: "answerAll" }
@@ -544,9 +544,9 @@ function noteDocument(known: Known, doc: ForgeDoc): void {
   }
 }
 
-// I3 by where the callback comes from: a write is sent by the callback that
-// the step handed over, which is the one of its kind, of the screen that is shown, and of now: of
-// the modal that was open when the step began, or of a document of the page of this turn.
+// A write is sent by the callback that the step handed
+// over, which is the one of its kind, of the screen that is shown, and of now: of the modal that
+// was open when the step began, or of a document of the page of this turn.
 // The button of the sample has no turn; it belongs to the Onboarding that drew it.
 function noteOrigin(known: Known, sentBy: Act): void {
   const from = known.handed;
@@ -895,8 +895,8 @@ async function runOf({ beginning, steps }: Scenario): Promise<{ breaches: string
   };
 
   host.command = (name, data) => {
-    // The app asks once whether Rovo is enabled. That is no part of the rules, so
-    // it is answered at once, as on a site without Rovo, and is no progress of a run.
+    // The app asks once whether Rovo is enabled. That is no part of the rules, so it is answered at
+    // once, as on a site without Rovo, and is no progress of a run.
     if (name === "isRovoEnabled") {
       return false;
     }
@@ -995,10 +995,10 @@ async function runOf({ beginning, steps }: Scenario): Promise<{ breaches: string
 
   // The callback is the one of this step, and what the run comes to by it is counted. One that the
   // host held back counts as of the past where it is: by its mounting, its modal or its turn. One
-  // that does what the callback of the document of now does is not counted (review of the fix,
-  // part B: 226 runs were counted as late there, and in 78 of them the callback was another one).
-  // Cancel and Esc of the modal that is open may close it, and so may the confirmation of
-  // the question of "Create anyway", which closes when its call is sent.
+  // that does what the callback of the document of now does is not counted: it is no late callback,
+  // whatever its document.
+  // Cancel and Esc of the modal that is open may close it, and so may the confirmation of the
+  // question of "Create anyway", which closes when its call is sent.
   function hands(offer: Offer): void {
     known.handed = offer;
     const kind = modalOfAct(offer.act);
@@ -1319,8 +1319,8 @@ const phrase: fc.Arbitrary<Step[]> = fc.oneof(
   // A click on another screen than the one of a finding, of now or late.
   { weight: 2, arbitrary: fc.tuple(clickOfTheApp, fc.constantFrom<From>("NOW", "NOW", "LAST_OFFERED", "OF_ANOTHER_MOUNT")).map(([which, whence]) => [act(which, whence)]) },
   { weight: 2, arbitrary: fc.record({ do: fc.constant("answer" as const), handler: writeOfTheApp, nth: fc.constant(0) }).map((answer): Step[] => [answer]) },
-  // Cancel, Esc or the field of the modal that was cancelled, handed over
-  // while the modal that was opened after it is open, which then sends its own text.
+  // Cancel, Esc or the field of the modal that was cancelled, handed over while the modal
+  // that was opened after it is open, which then sends its own text.
   {
     weight: 3,
     arbitrary: fc
@@ -1333,8 +1333,8 @@ const phrase: fc.Arbitrary<Step[]> = fc.oneof(
       .constantFrom<Click>("CANCEL_QUESTION", "CLOSE_QUESTION")
       .map((ofTheFirst) => [act("ASK_CREATE_ANYWAY"), act("CANCEL_QUESTION"), act("ASK_CREATE_ANYWAY"), act(ofTheFirst, "STALE_HERE"), act("CONFIRM_CREATE_ANYWAY")]),
   },
-  // Finding 1: a write of a finding is under way when the user goes to reset, or to import. The
-  // handler of the write has run or not, and the sample of after the reset is asked for.
+  // A write of a finding is under way when the user goes to reset, or to import. The handler
+  // of the write has run or not, and the sample of after the reset is asked for.
   {
     weight: 5,
     arbitrary: fc
@@ -1350,8 +1350,8 @@ const phrase: fc.Arbitrary<Step[]> = fc.oneof(
         ...back,
       ]),
   },
-  // The other way round: an import or a reset is under way, Esc has closed its modal, and the
-  // finding is opened and clicked on.
+  // Conversely, an import or a reset is under way, Esc has closed its modal, and the finding is
+  // opened and clicked on.
   {
     weight: 4,
     arbitrary: fc.tuple(modalOfTheApp, click).map(([modal, next]) => [...modal.opens, act(modal.confirm), act(modal.close), go("ASSESSMENTS"), INSPECT, READS_FIRST, act(next)]),
@@ -1360,9 +1360,9 @@ const phrase: fc.Arbitrary<Step[]> = fc.oneof(
   { weight: 3, arbitrary: fc.tuple(modalOfTheApp, fc.boolean(), returns).map(([modal, answers, back]) => [...modal.opens, act(modal.confirm), ...(answers ? [ANSWER_ALL] : []), ...back]) },
   { weight: 3, arbitrary: fc.constant<Step[]>([...RESET_MODAL.opens, act("RESET"), ...BACK_TO_THE_FINDING]) },
   { weight: 5, arbitrary: fc.constant<Step[]>(BACK_TO_THE_FINDING) },
-  // Finding 3: the confirmation of a modal that was cancelled, handed over on its screen, on
-  // another one, or while a write of the finding is under way. On another screen the modal may
-  // also have been left open: then its screen was taken away, and its session was never closed.
+  // The confirmation of a modal that was cancelled, handed over on its screen, on another
+  // one, or while a write of the finding is under way. On another screen the modal may also have
+  // been left open: then its screen was taken away, and its session was never closed.
   {
     weight: 5,
     arbitrary: fc
@@ -1389,7 +1389,7 @@ const phrase: fc.Arbitrary<Step[]> = fc.oneof(
     arbitrary: fc.constant<Step[]>([go("ASSESSMENTS"), act("OPEN_IMPORT"), act("CANCEL_IMPORT"), act("OPEN_IMPORT"), typesBundle("TIGHTENING"), typesBundle("NO_JSON", "STALE_HERE"), act("OPEN_IMPORT", "LAST_OFFERED"), act("IMPORT"), ...BACK_TO_THE_FINDING]),
   },
   { weight: 2, arbitrary: fc.tuple(modalOfTheApp, returns).map(([modal, back]) => [...modal.opens, act(modal.confirm), act(modal.confirm, "LAST_OFFERED"), ...back]) },
-  // Finding 2: the answer to a write is lost after its handler has run, on the screen that sent
+  // The answer to a write is lost after its handler has run, on the screen that sent
   // it or on the one that was mounted meanwhile, and the finding is then clicked on.
   { weight: 3, arbitrary: fc.tuple(fc.constantFrom<Handler>("runCheck", "createRemediation", "getFinding", "importBundle", "resetDemo", "loadSample"), nth).map(([lost, which]): Step[] => [{ do: "lose", handler: lost, nth: which }]) },
   {
@@ -1419,22 +1419,18 @@ const scenario: fc.Arbitrary<Scenario> = fc.record({
   steps: fc.tuple(opening, fc.array(phrase, { minLength: 1, maxLength: 20, size: "max" })).map(([first, rest]) => [...first, ...rest.flat()]),
 });
 
-// The schedules of the reviews, as steps. The first four are of the review,
-// with the one of finding 7 again in an order that has one operation at a
-// time. A click that the reviewer made on a button that was enabled is LAST_OFFERED here: on the
-// screen of the review that is the document of now, and on a screen that no longer offers the
-// button it is a click that arrives late. The next eight are of the review of the fix,
-// with the mutation of that review that only a test of the screen
-// had caught. The last eleven cover concurrent writes. Eight are of the review:
-// findings 1 to 3, and the two orders of part B that its mutations e and f passed. Three are of
-// the fix itself: mutation k of that review, a modal that is open when its screen is
-// left, and the order in which this test found a modal that went while its session stayed.
-const REVIEWED: { name: string; scenario: Scenario }[] = [
+// Fixed orders, as steps, which the runs below are also given as examples.
+// The first four cover the original guard, with the confirmation of Create anyway again in an order that has one operation at a time.
+// A click on a button that was enabled is LAST_OFFERED here: on a screen that still offers the
+// button that is the document of now, and on a screen that no longer offers it, it is a click that
+// arrives late. The next eight cover reopening a screen. The last eleven cover concurrent writes, among them a modal that is
+// open when its screen is left, and the order in which a modal went while its session stayed.
+const FIXED_ORDERS: { name: string; scenario: Scenario }[] = [
   {
-    // Finding 5: the reading after Create work item fails while a revalidation and a Run check are
-    // under way, and the reading after it succeeds. The screen forgot the revalidation, let its
-    // modal open on the artifact of before, and a revalidation without a change sent that one.
-    name: "finding 5: a reading that fails while a revalidation is under way",
+    // The reading after Create work item fails while a revalidation and a Run check are under way,
+    // and the reading after it succeeds. A screen that forgot the revalidation would let its modal
+    // open on the artifact of before, and a revalidation without a change would send that one.
+    name: "D-51: a reading that fails while a revalidation is under way",
     scenario: {
       beginning: "CONFLICT",
       steps: [
@@ -1460,10 +1456,10 @@ const REVIEWED: { name: string; scenario: Scenario }[] = [
     },
   },
   {
-    // Finding 6: the button that opens the modal is pressed late, while the revalidation of a modal
-    // that was closed with Esc is under way, and Revalidate of that modal is pressed a second time
-    // after its answer.
-    name: "finding 6: the callbacks of a modal that was closed, handed over late",
+    // The button that opens the modal is pressed late, while the revalidation of a modal that was
+    // closed with Esc is under way, and Revalidate of that modal is pressed a second time after its
+    // answer.
+    name: "D-51: the callbacks of a modal that was closed, handed over late",
     scenario: {
       beginning: "CONFLICT",
       steps: [
@@ -1481,9 +1477,9 @@ const REVIEWED: { name: string; scenario: Scenario }[] = [
     },
   },
   {
-    // Finding 7: the question of "Create anyway" is asked while a revalidation is under way, the
-    // user loses the permission to create issues, and the confirmation is pressed late.
-    name: "finding 7: a confirmation of Create anyway that arrives after the permission is gone",
+    // The question of "Create anyway" is asked while a revalidation is under way, the user loses
+    // the permission to create issues, and the confirmation is pressed late.
+    name: "D-51: a confirmation of Create anyway that arrives after the permission is gone",
     scenario: {
       beginning: "OUTCOME_OPEN_WITHOUT_AN_ISSUE",
       steps: [
@@ -1504,18 +1500,18 @@ const REVIEWED: { name: string; scenario: Scenario }[] = [
     // The same confirmation in an order that needs no second operation: the question is asked and
     // cancelled, Check again is refused for the permission that is gone, and the confirmation of
     // the question that was cancelled is pressed late.
-    name: "finding 7, one operation at a time: the confirmation of a question that was cancelled",
+    name: "D-51, one operation at a time: the confirmation of a question that was cancelled",
     scenario: {
       beginning: "OUTCOME_OPEN_WITHOUT_AN_ISSUE",
       steps: [ANSWER_ALL, act("ASK_CREATE_ANYWAY"), act("CANCEL_QUESTION"), { do: "revoke", permission: "CREATE_ISSUES" }, act("CHECK_AGAIN"), ANSWER_ALL, act("CONFIRM_CREATE_ANYWAY", "FIRST_OFFERED"), ANSWER_ALL],
     },
   },
   {
-    // Finding A1: a revalidation is sent and held, Esc closes its modal, and the finding is left
-    // and opened again. On the screen that was mounted anew the reviewer opened the modal and
-    // pressed Revalidate without a change, which sent a second check beside the first. Then both
-    // are answered, and a revalidation without a change has to keep the newest artifact.
-    name: "finding A1: the finding is opened again while a revalidation is under way",
+    // A revalidation is sent and held, Esc closes its modal, and the finding is left and opened
+    // again. On the screen that was mounted anew the modal is opened and Revalidate is pressed
+    // without a change, which must send no second check beside the first. Then what was sent is
+    // answered, and a revalidation without a change has to keep the newest artifact.
+    name: "D-52: the finding is opened again while a revalidation is under way",
     scenario: {
       beginning: "CONFLICT",
       steps: [
@@ -1538,31 +1534,31 @@ const REVIEWED: { name: string; scenario: Scenario }[] = [
     },
   },
   {
-    // Finding A2, the main schedule: the click on "Create work item" is kept, the user opens
-    // Settings, and the click is handed over. It created MHI-1.
-    name: "finding A2: Create work item of a screen that was left for Settings",
+    // The click on "Create work item" is kept, the user opens Settings, and the click is handed
+    // over; it must not create MHI-1.
+    name: "D-52: Create work item of a screen that was left for Settings",
     scenario: { beginning: "CONFLICT", steps: [ANSWER_ALL, go("SETTINGS"), act("CREATE", "LAST_OFFERED"), ANSWER_ALL] },
   },
   {
-    name: "finding A2: Revalidate of a modal whose screen was taken away",
+    name: "D-52: Revalidate of a modal whose screen was taken away",
     scenario: { beginning: "CONFLICT", steps: [ANSWER_ALL, act("OPEN_REVALIDATION"), types("FIXED"), go("SETTINGS"), act("REVALIDATE", "LAST_OFFERED"), ANSWER_ALL] },
   },
   {
-    name: "finding A2: the confirmation of Create anyway after the user went to another screen",
+    name: "D-52: the confirmation of Create anyway after the user went to another screen",
     scenario: { beginning: "OUTCOME_OPEN_WITHOUT_AN_ISSUE", steps: [ANSWER_ALL, act("ASK_CREATE_ANYWAY"), go("ASSESSMENTS"), act("CONFIRM_CREATE_ANYWAY", "LAST_OFFERED"), ANSWER_ALL] },
   },
   {
     // The screen that is shown now is of a user who cannot create issues, and has no such button.
-    name: "finding A2: Create work item of the screen before, after the finding was opened again without CREATE_ISSUES",
+    name: "D-52: Create work item of the screen before, after the finding was opened again without CREATE_ISSUES",
     scenario: {
       beginning: "CONFLICT",
       steps: [ANSWER_ALL, go("ASSESSMENTS"), { do: "revoke", permission: "CREATE_ISSUES" }, INSPECT, ANSWER_ALL, act("CREATE", "OF_ANOTHER_MOUNT"), ANSWER_ALL],
     },
   },
   {
-    // Finding A3: question A is asked and cancelled, question B is asked, and the confirmation of
-    // A is handed over.
-    name: "finding A3: the confirmation of a question that was cancelled, while the next question is open",
+    // Question A is asked and cancelled, question B is asked, and the confirmation of A is handed
+    // over.
+    name: "D-52: the confirmation of a question that was cancelled, while the next question is open",
     scenario: {
       beginning: "OUTCOME_OPEN_WITHOUT_AN_ISSUE",
       steps: [ANSWER_ALL, act("ASK_CREATE_ANYWAY"), act("CANCEL_QUESTION"), act("ASK_CREATE_ANYWAY"), act("CONFIRM_CREATE_ANYWAY", "FIRST_OFFERED"), ANSWER_ALL],
@@ -1570,7 +1566,7 @@ const REVIEWED: { name: string; scenario: Scenario }[] = [
   },
   {
     // The same with two modals of a revalidation: B has another text when Revalidate of A arrives.
-    name: "finding A3: Revalidate of a modal that was cancelled, while the next modal is open with another text",
+    name: "D-52: Revalidate of a modal that was cancelled, while the next modal is open with another text",
     scenario: {
       beginning: "CONFLICT",
       steps: [ANSWER_ALL, act("OPEN_REVALIDATION"), act("CANCEL_REVALIDATION"), act("OPEN_REVALIDATION"), types("FIXED"), act("REVALIDATE", "FIRST_OFFERED"), ANSWER_ALL],
@@ -1583,10 +1579,9 @@ const REVIEWED: { name: string; scenario: Scenario }[] = [
     scenario: { beginning: "REVALIDATION_REQUIRED", steps: [ANSWER_ALL, act("RUN_CHECK"), ANSWER_ALL, act("RUN_CHECK", "FIRST_OFFERED"), ANSWER_ALL] },
   },
   {
-    // A revalidation is sent and held, Esc closes its modal,
-    // and the user resets the demo data, loads the sample again and opens its finding. Then the
-    // revalidation is answered, and wrote its revision into the dataset of after the reset.
-    name: "finding 1 of D-52: a reset and the sample after it, while a revalidation is under way",
+    // A revalidation is sent and held, Esc closes its modal, and the user goes to reset the demo
+    // data, load the sample again and open its finding. Then the revalidation is answered.
+    name: "D-53: a reset and the sample after it, while a revalidation is under way",
     scenario: {
       beginning: "CONFLICT",
       steps: [
@@ -1610,7 +1605,7 @@ const REVIEWED: { name: string; scenario: Scenario }[] = [
   {
     // The same with "Create work item", whose handler has begun: MHI-1 was linked to the finding of
     // the new dataset.
-    name: "finding 1 of D-52: a reset and the sample after it, while Create work item is under way",
+    name: "D-53: a reset and the sample after it, while Create work item is under way",
     scenario: {
       beginning: "CONFLICT",
       steps: [
@@ -1629,11 +1624,11 @@ const REVIEWED: { name: string; scenario: Scenario }[] = [
     },
   },
   {
-    // Second regression case: finding A1 up to the screen that is mounted anew. The
-    // handler of the revalidation stores the fixed artifact, and the bridge loses its answer. The
-    // screen let its buttons go without a reading, and a revalidation without a change sent the
+    // The order of the regression row above, up to the screen that is mounted anew. The handler of the
+    // revalidation stores the fixed artifact, and the bridge loses its answer. Without a reading
+    // the screen would let its buttons go, and a revalidation without a change would send the
     // artifact of before.
-    name: "finding 2 of D-52: the answer to a revalidation is lost after its handler stored the artifact",
+    name: "D-53: the answer to a revalidation is lost after its handler stored the artifact",
     scenario: {
       beginning: "CONFLICT",
       steps: [
@@ -1656,13 +1651,13 @@ const REVIEWED: { name: string; scenario: Scenario }[] = [
   },
   {
     // The same on the screen that sent the check, for a check that the resolver could not complete.
-    name: "finding 2 of D-52: a Run check that fails is followed by a reading",
+    name: "D-53: a Run check that fails is followed by a reading",
     scenario: { beginning: "CONFLICT", steps: [ANSWER_ALL, { do: "failNextPermissions" }, act("RUN_CHECK"), { do: "answer", handler: "runCheck", nth: 0 }, act("OPEN_REVALIDATION", "LAST_OFFERED"), ANSWER_ALL] },
   },
   {
-    // Third regression case: the confirmation of a reset that was cancelled is handed over
-    // while a check of the finding is under way. It reset the data under the check.
-    name: "finding 3 of D-52: the confirmation of a reset that was cancelled, while a check is under way",
+    // The confirmation of a reset that was cancelled is handed over while a check of the finding is
+    // under way; it must not reset the data under the check.
+    name: "D-53: the confirmation of a reset that was cancelled, while a check is under way",
     scenario: {
       beginning: "REVALIDATION_REQUIRED",
       steps: [ANSWER_ALL, ...RESET_MODAL.opens, act("CANCEL_RESET"), go("ASSESSMENTS"), INSPECT, READS_FIRST, act("RUN_CHECK"), act("RESET", "LAST_OFFERED"), ANSWER_ALL],
@@ -1671,34 +1666,34 @@ const REVIEWED: { name: string; scenario: Scenario }[] = [
   {
     // The same with the modal of an import, whose field has a bundle: the app went to the
     // assessment that was imported.
-    name: "finding 3 of D-52: Import of a modal that was cancelled, while a check is under way",
+    name: "D-53: Import of a modal that was cancelled, while a check is under way",
     scenario: {
       beginning: "REVALIDATION_REQUIRED",
       steps: [ANSWER_ALL, go("ASSESSMENTS"), act("OPEN_IMPORT"), typesBundle("TIGHTENING"), act("CANCEL_IMPORT"), INSPECT, READS_FIRST, act("RUN_CHECK"), act("IMPORT", "LAST_OFFERED"), ANSWER_ALL],
     },
   },
   {
-    // Modal regression, mutation e: modal A is opened and cancelled, modal B is opened
-    // and has the fixed artifact, and Cancel of A is handed over. B stays open and sends its text.
-    name: "part B of D-52: Cancel of a modal that was cancelled, while the next modal is open",
+    // Modal A is opened and cancelled, modal B is opened and has the fixed artifact, and Cancel of
+    // A is handed over. B stays open and sends its text.
+    name: "D-53: Cancel of a modal that was cancelled, while the next modal is open",
     scenario: {
       beginning: "CONFLICT",
       steps: [ANSWER_ALL, act("OPEN_REVALIDATION"), act("CANCEL_REVALIDATION"), act("OPEN_REVALIDATION"), types("FIXED"), act("CANCEL_REVALIDATION", "FIRST_OFFERED"), act("REVALIDATE"), ANSWER_ALL],
     },
   },
   {
-    // Mutation f: the field of A is typed into while B is open. What B sends is its own text.
-    name: "part B of D-52: the field of a modal that was cancelled, while the next modal is open",
+    // The field of A is typed into while B is open. What B sends is its own text.
+    name: "D-53: the field of a modal that was cancelled, while the next modal is open",
     scenario: {
       beginning: "CONFLICT",
       steps: [ANSWER_ALL, act("OPEN_REVALIDATION"), act("CANCEL_REVALIDATION"), act("OPEN_REVALIDATION"), types("FIXED"), types("NOTED", "FIRST_OFFERED"), act("REVALIDATE"), ANSWER_ALL],
     },
   },
   {
-    // Mutation k of that review: the click on "Create work item" is handed over in the turn in
-    // which Settings is opened. With the mounting told by an effect and not by a layout effect, the
-    // screen that was left still counted as there, and the click created MHI-1.
-    name: "part B of D-52: Create work item handed over in the turn in which Settings is opened",
+    // The click on "Create work item" is handed over in the turn in which Settings is opened. The
+    // mounting is told by a layout effect: told by an effect, it would leave the screen that was
+    // left counted as there, and the click would create MHI-1.
+    name: "D-53: Create work item handed over in the turn in which Settings is opened",
     scenario: { beginning: "CONFLICT", steps: [ANSWER_ALL, { do: "go", to: "SETTINGS", thenAtOnce: "CREATE" }, ANSWER_ALL] },
   },
   {
@@ -1711,10 +1706,10 @@ const REVIEWED: { name: string; scenario: Scenario }[] = [
     },
   },
   {
-    // What this test found on 17 Dec: the user loses ADMINISTER_PROJECTS, and the revalidation is
-    // refused. The reading after it has a view without the buttons of a check, the
-    // modal was drawn with them, and so it went while its session stayed: "Create work item" waited
-    // for a modal that nobody could close.
+    // The user loses ADMINISTER_PROJECTS, and the revalidation is refused. The reading after it
+    //  has a view without the buttons of a check, and a modal drawn with them would
+    // go while its session stayed: "Create work item" would wait for a modal that nobody could
+    // close.
     name: "D-53: a revalidation that is refused after the user lost ADMINISTER_PROJECTS",
     scenario: { beginning: "REVALIDATION_REQUIRED", steps: [ANSWER_ALL, { do: "revoke", permission: "ADMINISTER_PROJECTS" }, act("OPEN_REVALIDATION"), act("REVALIDATE"), ANSWER_ALL, act("CANCEL_REVALIDATION"), act("CREATE"), ANSWER_ALL] },
   },
@@ -1745,11 +1740,11 @@ function listensForOtherErrors(): () => unknown[][] {
     });
 }
 
-test.each(REVIEWED)("I1, I2 and I3 hold in $name", async ({ scenario: reviewed }) => {
+test.each(FIXED_ORDERS)("I1, I2 and I3 hold in $name", async ({ scenario: fixedOrder }) => {
   usesTheClockOfTheRun();
   const otherErrors = listensForOtherErrors();
 
-  expect((await runOf(reviewed)).breaches).toEqual([]);
+  expect((await runOf(fixedOrder)).breaches).toEqual([]);
   expect(otherErrors()).toEqual([]);
 });
 
@@ -1809,7 +1804,7 @@ test(
         }
         expect(breaches).toEqual([]);
       }),
-      { ...RUNS, examples: REVIEWED.map((reviewed): [Scenario] => [reviewed.scenario]) },
+      { ...RUNS, examples: FIXED_ORDERS.map((fixedOrder): [Scenario] => [fixedOrder.scenario]) },
     );
 
     expect(REACHES.filter((reach) => (runsThatReached.get(reach) ?? 0) < RUNS_THAT_REACH_AT_LEAST[reach])).toEqual([]);

@@ -48,7 +48,7 @@ test("a finding with a work item and a check is one document, with the values of
   expect(object).toEqual({
     schemaVersion: "1.0",
     id: "10000-f_1",
-    // Review of bb92b43: the key of the work item ends the title.
+    // The key of the work item ends the title.
     displayName: "ContextGuard: Who requested the medication — Confirmed conflict (CG-7)",
     url: "https://example.atlassian.net/browse/CG-7",
     createdAt: "2026-12-10T01:00:00.000Z",
@@ -146,9 +146,8 @@ test.each(["cg-7", "CG-07", "CG-7/../../x", "CG-7 and more", "-7", "C-7"])("a st
   expect(object.url).toBe(SITE);
 });
 
-// Review of bb92b43: the name of an artifact is not sent, so findings of one
-// claim with one verdict had one title. The key of the work item, which the text already has,
-// tells them apart.
+// The name of an artifact is not sent, so findings of one claim with one verdict
+// would have one title. The key of the work item, which the text already has, tells them apart.
 test("two findings of one claim with one verdict and a work item each have two titles", () => {
   const titles = ["CG-7", "CG-8"].map((issueKey) => documentOf(input({ finding: finding("f_1", { remediation: created(issueKey) }) })).displayName);
 
@@ -173,9 +172,9 @@ test("a finding without history is as old as its assessment", () => {
   expect(object.lastUpdatedAt).toBe("2026-12-10T01:00:00.000Z");
 });
 
-// What a document shows can change without a new stored
-// time. The number by which Teamwork Graph knows the newer document is therefore not a time of
-// the finding (src/connector/sequence.ts).
+// What a document shows can change without a new stored time. The number by which
+// Teamwork Graph knows the newer document is therefore not a time of the finding
+// (src/connector/sequence.ts).
 test("a verdict that changes without a new stored time changes the title, and the time of the last change stays", () => {
   const given = input({ checkRuns: [checkRun("2026-12-12T04:05:06.007Z")] });
 

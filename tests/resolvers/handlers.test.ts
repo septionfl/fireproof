@@ -383,8 +383,8 @@ test("resetDemo works when the stored generation cannot be read, and leaves anot
   expect(await HANDLERS.listAssessments(at.as(BROWSE_ONLY), request({}, "20000"))).toMatchObject({ ok: true, data: [{ name: "Meridian sample migration" }] });
 });
 
-// A reset that was not confirmed resets nothing. The
-// generation key of the project was never written, and it stays so.
+// A reset that was not confirmed resets nothing. The generation key of the project
+// was never written, and it stays so.
 test.each([
   { name: "false", payload: false },
   { name: "an empty object", payload: {} },
@@ -400,8 +400,8 @@ test.each([
   expect((await (await repoOf(at.kv)).listAssessments()).map((assessment) => assessment.id)).toEqual([assessmentId]);
 });
 
-// A text that the user is shown holds no value of the
-// input. The two canonicals are the reviewer's markers.
+// A text that the user is shown holds no value of the input. The two canonicals are
+// markers that must not appear in it.
 test("an import whose source and target are two profiles is refused with a text and a log line that quote neither canonical", async () => {
   const at = site();
   const source = "https://example.invalid/review-source";
@@ -430,10 +430,10 @@ test("an import whose source and target are two profiles is refused with a text 
 
 const RESET_BY_ANOTHER_ADMIN = request({ confirm: true }, "10000", "synthetic-account-2");
 
-// A write operation reads the generation key again
-// after its last write, and answers CONFLICT when the project was reset since the operation began.
-// This is one request of an admin: every write of it waits until the resetDemo of another admin,
-// which begins at its first write, has finished.
+// A write operation reads the generation key again after its last write, and answers
+// CONFLICT when the project was reset since the operation began. This is one request of an admin:
+// every write of it waits until the resetDemo of another admin, which begins at its first write,
+// has finished.
 function heldAtItsFirstWrite(at: Site): { deps: HandlerDeps; resets: Promise<Result<unknown>>[] } {
   const resets: Promise<Result<unknown>>[] = [];
   const held = kvWithSetHook(at.kv, async () => {
@@ -447,9 +447,9 @@ function heldAtItsFirstWrite(at: Site): { deps: HandlerDeps; resets: Promise<Res
 
 const GENERATION_CONFLICT = { code: "CONFLICT", error: "ConcurrencyError", key: "v1:p:10000:generation" };
 
-// The reviewer's schedule: the project is empty, request A is held before its first write, request
-// B resets the project and finishes, and A goes on. What A wrote is in a generation that is not
-// the project's any more, so A must not answer created: true.
+// The project is empty, request A is held before its first write, request B resets the project and
+// finishes, and A goes on. What A wrote is in a generation that is not the project's any more, so A
+// must not answer created: true.
 test("loadSample answers CONFLICT when the project was reset before its first write", async () => {
   const at = site();
   const held = heldAtItsFirstWrite(at);
@@ -740,10 +740,10 @@ test("createRemediation answers CONFLICT when the project was reset while Jira c
   expect(await HANDLERS.listAssessments(at.as(ADMIN), request({}))).toEqual({ ok: true, data: [] });
 });
 
-// A path that ends well and writes
-// nothing reads a work item too, and it may be one of a generation that no later request reads.
-// The request has opened its repository, and so is bound to its generation, when another request
-// resets the project and loads the sample again; the finding has the same id in both generations.
+// A path that ends well and writes nothing reads a work item too,
+// and it may be one of a generation that no later request reads. The request has opened its
+// repository, and so is bound to its generation, when another request resets the project and loads
+// the sample again; the finding has the same id in both generations.
 test.each<{ name: string; arrange: (conflict: Conflict) => Promise<void> }>([
   {
     name: "a work item that is stored",
@@ -822,9 +822,9 @@ test.each<{ name: string; arrange: (jira: FakeJira) => JiraClient }>([
 
 const PERMISSIONS_PATH = "/rest/api/3/mypermissions?projectId=10000&permissions=BROWSE_PROJECTS,ADMINISTER_PROJECTS,CREATE_ISSUES";
 
-// The client of the adapter over a transport that
-// answers the permissions of the caller, and whatever else bodyOf has a body for, with 200. For
-// any other request it rejects the promise, as fetch does when Jira cannot be reached.
+// The client of the adapter over a transport that answers the permissions of the
+// caller, and whatever else bodyOf has a body for, with 200. For any other request it rejects the
+// promise, as fetch does when Jira cannot be reached.
 function jiraThatAnswersOnly(
   permissions: Permission[],
   bodyOf: (path: string) => unknown = () => undefined,
@@ -899,8 +899,8 @@ function holdsUncertain(value: unknown): boolean {
   return JSON.stringify(value).includes('"state":"UNCERTAIN"');
 }
 
-// The error that asks for access wins over what the
-// storage does after it. The path claims no success, so it does not ask about the generation.
+// The error that asks for access wins over what the storage does after it. The path
+// claims no success, so it does not ask about the generation.
 test("createRemediation is rejected with the error of Forge when the generation cannot be read after UNCERTAIN was stored", async () => {
   const { at, findingId } = await conflictOfCaseT();
   const issueTypes = { total: 1, issueTypes: [{ id: "10005", name: "Task", subtask: false }] };
@@ -951,10 +951,10 @@ test("createRemediation is rejected with the error of Forge when UNCERTAIN canno
   expect(logged).toEqual([[JSON.stringify({ handler: "createRemediation", error: "StorageError", key: refused.at(0) })]]);
 });
 
-// The first try made
-// MHI-1 and was answered with 504, so the panel shows a recovery. Another tab then resets the
-// project and loads the sample, both to their end. "Check again" of the first tab asks with
-// recoverOnly for a finding that has the same id and no work item: nothing is created.
+// The first try made MHI-1 and was answered with 504, so the panel shows a recovery.
+// Another tab then resets the project and loads the sample, both to their end. "Check again" of the
+// first tab asks with recoverOnly for a finding that has the same id and no work item: nothing is
+// created.
 test("createRemediation with recoverOnly creates no issue for a finding whose work item a reset took away, and answers CONFLICT", async () => {
   const { at, jira, findingId } = await conflictOfCaseT();
   jira.failNextCreateAfterItStored(new JiraError(504, "synthetic gateway timeout"));
@@ -1070,10 +1070,9 @@ test("a done work item for an earlier artifact revision is not counted", async (
   expect(await HANDLERS.getFinding(deps, request({ findingId }))).toMatchObject({ ok: true, data: { row: { workItem: { key: "MHI-1", forCurrentRevision: false } } } });
 });
 
-// Check again sends what Create sends, so it is
-// offered only for a work item whose outcome is open, where the call looks for the issue first.
-// The screen offers it for a view that has a recovery, so the view has one for the two
-// open states and for no other.
+// Check again sends what Create sends, so it is offered only for a work item whose
+// outcome is open, where the call looks for the issue first. The screen offers it for a view that
+// has a recovery, so the view has one for the two open states and for no other.
 const ViewWithRecovery = z.looseObject({
   recovery: z.strictObject({ state: z.enum(["PENDING_CREATE", "UNCERTAIN"]), label: z.string(), retryNotBefore: z.string() }).optional(),
 });
@@ -1130,10 +1129,10 @@ async function issueBoundToCaseT(jira: FakeJira, findingId: string): Promise<voi
   });
 }
 
-// R11. Two issues are bound to a work item
-// whose outcome is open as they are to a created one, and the next Check again would end in "More
-// than one work item", so the page says so. A create that is still taken to be under way (
-// for 60 seconds) is not looked for. The page reads only: what is stored stays as it is.
+// R11. Two issues are bound to a work item whose outcome is open as they are
+// to a created one, and the next Check again would end in "More than one work item", so the page
+// says so. A create that is still taken to be under way (for 60 seconds) is not
+// looked for. The page reads only: what is stored stays as it is.
 test.each<{ name: string; arrange: (conflict: Conflict) => Promise<void>; state: string; workItem: string }>([
   {
     name: "a created work item",
@@ -1290,8 +1289,8 @@ test("getFinding says who checked last, and whether a check after the work item 
   });
 });
 
-// A check that passes on the artifact as it is
-// resolves the finding. It needs no new revision, and the work item keeps its status in Jira.
+// A check that passes on the artifact as it is resolves the finding. It
+// needs no new revision, and the work item keeps its status in Jira.
 test("a passing check without a new revision resolves the finding of order-e, and Jira keeps the status of its work item", async () => {
   const at = site();
   const jira = fakeJira({ permissions: ADMIN });
@@ -1432,8 +1431,8 @@ test("every handler asks Jira for the permissions of the project in the context,
   expect(jira.calls).toEqual(["myPermissions 10000", "myPermissions 10000", "myPermissions 20000"]);
 });
 
-// The panel of a Jira issue. Its one function, issueFinding, is no handler of the
-// resolver of the project page. The issue is the one of the Forge context.
+// The panel of a Jira issue. Its one function, issueFinding, is no handler of the resolver of
+// the project page. The issue is the one of the Forge context.
 function issueRequest(issueId: string, projectId = "10000", payload: unknown = {}): RequestLike {
   return { payload, context: { accountId: "synthetic-account-1", extension: { project: { id: projectId }, issue: { id: issueId } } } };
 }

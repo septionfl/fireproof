@@ -24,10 +24,9 @@ async function heldAfter(sent: GraphDocument[]): Promise<{ title: unknown; accep
   };
 }
 
-// Review of f1fc994: the fake replaced a document whatever its sequence number, so an update with
-// the same number or a smaller one seemed to work. The
-// fake keeps the document with the greatest number, and takes one with the same number or a
-// smaller one without an error and without a change.
+// The fake keeps the document with the greatest number, and takes one with the same
+// number or a smaller one without an error and without a change. A fake that replaced a document
+// whatever its number would make such an update seem to work.
 test("an object with a greater sequence number replaces the one that is held", async () => {
   const held = await heldAfter([documentAt("2026-12-18T00:00:00.000Z", "CONFLICT"), documentAt("2026-12-18T00:05:00.000Z", "UNKNOWN")]);
 

@@ -16,8 +16,8 @@ function errorNamed(name: string): Error {
   return Object.assign(new Error("synthetic"), { name });
 }
 
-// The name of an error is a text that whoever threw the
-// error chose, so a log line has it only when it is a name of the list.
+// The name of an error is a text that whoever threw the error chose, so a log line
+// has it only when it is a name of the list.
 test.each([
   { thrown: new TypeError("synthetic"), name: "TypeError" },
   { thrown: new Error("synthetic"), name: "Error" },
@@ -57,8 +57,8 @@ test.each([
   expect(knownNameOf(thrown)).toBe("UnexpectedError");
 });
 
-// Review of e461949, Nit 1: the name is read once. A name that is read a second time can be
-// another text than the one that was looked up.
+// The name is read once. A name that is read a second time can be another text than the one that
+// was looked up.
 test("the name of an error is read once", () => {
   let reads = 0;
   const thrown = new Error("synthetic");

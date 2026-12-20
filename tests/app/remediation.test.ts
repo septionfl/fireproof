@@ -389,9 +389,9 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
     expect(await remediationOf(scene)).toMatchObject({ state: "CREATED", correlationKey: "000000000002" });
   });
 
-  // A refusal says that the try that got it made no
-  // issue. It says nothing about an earlier try with the same key, so the work item stays one
-  // whose outcome is not known, with its key, and the issue of the earlier try is found by it.
+  // A refusal says that the try that got it made no issue. It says nothing about an
+  // earlier try with the same key, so the work item stays one whose outcome is not known, with its
+  // key, and the issue of the earlier try is found by it.
   test.each<{ name: string; firstTry: (scene: Scene) => Promise<string> }>([
     {
       name: "a create that Jira answered with 504 after it made the issue",
@@ -560,7 +560,7 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
     expect(jira.calls).toEqual(["findIssuesByLabel 10000 cg-0123456789ab"]);
   });
 
-  // Decided 12 Dec: the call does not say that a
+  // Decided 12 Dec : the call does not say that a
   // work item was created while the stored state says that the create is under way,
   // and it does not give the failure of the write as the outcome either. The outcome is open
   // until the label links the issue, from the time at which the create began and the timeout.
@@ -791,9 +791,9 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
     }
   });
 
-  // "Check again" asks with recoverOnly. Such a call
-  // never creates an issue, whatever else it says: a finding that has no work item is refused, as
-  // one that changed under the caller is.
+  // "Check again" asks with recoverOnly. Such a call never creates an issue, whatever
+  // else it says: a finding that has no work item is refused, as one that changed under the caller
+  // is.
   test.each([{ recoverOnly: true }, { recoverOnly: true, confirmCreateAnyway: true }])(
     "a call that only recovers refuses a finding without a work item, and asks Jira for nothing ($confirmCreateAnyway)",
     async (opts) => {
@@ -913,9 +913,9 @@ function createdWithTheLongestIssue(finding: Finding): Finding {
   return { ...finding, remediation: longest, revision: finding.revision + 2 };
 }
 
-// A history entry of the size that the review's scenario had: it names 18 evidence records, which
-// the earlier limits let one artifact have. The repository holds a finding to its schema and
-// to the size of a value, not to the limits of an import.
+// A history entry that names 18 evidence records, which the earlier limits let one artifact
+// have. The repository holds a finding to its schema and to the size of a value, not to the limits
+// of an import.
 function largeEntryOf(finding: Finding, index: number): HistoryEntry {
   const minute = String(Math.floor(index / 60)).padStart(2, "0");
   const second = String(index % 60).padStart(2, "0");
@@ -951,12 +951,12 @@ async function caseTGrownTo({ repo, findingId }: Scene, bytes: number, sizeOf: (
   return grown;
 }
 
-// What the create writes last is the
-// largest record of the three, and its size is known but for the id and the key of the issue. So
-// the record is measured with the longest of both before the first write and before Jira is
-// asked: an issue that the finding can never name is not created.
+// What the create writes last is the largest record of the three, and
+// its size is known but for the id and the key of the issue. So the record is measured with the
+// longest of both before the first write and before Jira is asked: an issue that the finding can
+// never name is not created.
 test.each<{ name: string; bytes: number; sizeOf: (finding: Finding) => number; outcome: "CREATED" | "refused" }>([
-  // The review's scenario: PENDING_CREATE fits, and CREATED does not with any id.
+  // PENDING_CREATE fits, and CREATED does not with any id.
   { name: "a finding of 229,791 bytes", bytes: 229_791, sizeOf: bytesOf, outcome: "refused" },
   {
     name: "a finding whose CREATED record with the longest id and key has 230,001 bytes",
@@ -1004,8 +1004,9 @@ function tickingClock(): () => string {
   };
 }
 
-// F49, with the work item that createRemediation makes. The work-item case has the same
-// run with a CREATED remediation that the test wrote through the repository.
+// F49, with the work item that createRemediation makes.
+// tests/app/revalidate.test.ts has the same run with a CREATED remediation that the test wrote
+// through the repository.
 describe.each(REPOSITORIES)("with $name", ({ open }) => {
   test("F49: fixed, missing, createRemediation, fixed again: the third run uses the evidence of the first, is a run of its own, and closes the work item", async () => {
     const scene = await sampleIn(await open());

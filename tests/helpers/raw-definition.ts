@@ -33,8 +33,8 @@ export function withAddedConstraint(definition: RawDefinition, elementId: string
   );
 }
 
-// One element gets the constraint that another element has, unchanged, and that
-// element keeps it. When the constraint is not there, nothing is added.
+// One element gets the constraint that another element has, unchanged, and that element keeps it.
+// When the constraint is not there, nothing is added.
 export function withConstraintCopied(definition: RawDefinition, key: string, fromElementId: string, toElementId: string): RawDefinition {
   const copied = definition.snapshot.element
     .filter((element) => element.id === fromElementId)

@@ -31,9 +31,8 @@ function content(lastUpdatedAt = IMPORTED, id = "10000-f_000"): GraphDocumentCon
   };
 }
 
-// The number of a run is the greatest of
-// the start of the run, the last change of every document of the run, and the number of the run
-// before plus one.
+// The number of a run is the greatest of the start of the run, the last change of
+// every document of the run, and the number of the run before plus one.
 test.each([
   { what: "the start of the run, when no run stored a number and every change is before it", at: MIDNIGHT, changes: [IMPORTED], last: undefined, number: 1797552000000 },
   { what: "the latest last change of a document, when it is ahead of the clock", at: MIDNIGHT, changes: [IMPORTED, "2026-12-18T00:00:05.000Z", "2026-12-18T00:00:02.000Z"], last: undefined, number: 1797552005000 },
@@ -84,8 +83,7 @@ test("the number of a run is stored in one record of its connection, and the nex
   expect(stored.get(runSequenceKeyOf("connection-1"))).toEqual({ lastRunSequence: 1797552000001 });
 });
 
-// The record is read with a get, and the connection is read again before the
-// write (review of e461949, M5).
+// The record is read with a get, and the connection is read again before the write.
 test("the record is read with a get, and the record of the connection and the place of its next tombstone are read before it is written", async () => {
   const observed = observedKv(fakeKv(connectedStorage()));
 

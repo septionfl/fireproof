@@ -77,8 +77,8 @@ test("synthetic dosageInstruction resolves in both versions", () => {
   expect(resolveConstraint(v2, DOSAGE)).toMatchObject({ kind: "ELEMENT", min: 1, max: "*" });
 });
 
-// The JSON form follows the base element, so a profile that limits
-// dosageInstruction to 0..1 still gets an array.
+// The JSON form follows the base element, so a profile that limits dosageInstruction to 0..1
+// still gets an array.
 test("dosageInstruction limited to 0..1 keeps representation ARRAY", () => {
   expect(resolveConstraint(withCardinality(syntheticV1, DOSAGE, 0, "1"), DOSAGE)).toMatchObject({ kind: "ELEMENT",
     min: 0, max: 1, representation: "ARRAY" });
@@ -184,8 +184,8 @@ function unfrozenPaths(value: unknown, path: string): string[] {
   return Object.isFrozen(value) ? unfrozenInside : [path, ...unfrozenInside];
 }
 
-// The process shares one registry and every constraint hash is made from it, so
-// no caller may be able to change an entry or an array inside one.
+// The process shares one registry and every constraint hash is made from it, so no caller may be
+// able to change an entry or an array inside one.
 test("the registry is frozen, with every entry and every array inside it", () => {
   expect([
     ...unfrozenPaths(SUPPORTED_INVARIANTS, "SUPPORTED_INVARIANTS"),
@@ -200,9 +200,9 @@ function sortInPlace(value: unknown): void {
   }
 }
 
-// Sorting validValues for display changed the hash of every later constraint,
-// so stored evidence stopped matching. The modules are loaded again for this test, so that a
-// registry that can be changed does not reach the other tests.
+// Sorting validValues for display would change the hash of every later constraint, so stored
+// evidence would stop matching. The modules are loaded again for this test, so that a registry that
+// can be changed does not reach the other tests.
 test("a caller that sorts the valid values of a recognized invariant cannot change the constraint hash", async () => {
   vi.resetModules();
   const isolatedRegistry = await import("../../src/engine/registry");

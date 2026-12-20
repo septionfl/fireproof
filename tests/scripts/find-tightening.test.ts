@@ -87,8 +87,8 @@ test("candidates are ordered by canonical, then by element id", () => {
   ]);
 });
 
-// The types of the two versions are compared as the registry compares
-// them, sorted first, so their order does not matter.
+// The types of the two versions are compared as the registry compares them,
+// sorted first, so their order does not matter.
 test("the same types in another order are still a candidate", () => {
   const pair = syntheticPair({ type: [{ code: "Dosage" }, { code: "Timing" }] }, { type: [{ code: "Timing" }, { code: "Dosage" }] });
   expect(findTighteningCandidates([pair])).toEqual([
@@ -96,8 +96,8 @@ test("the same types in another order are still a candidate", () => {
   ]);
 });
 
-// Base.max is read element by element, so one element that has no
-// readable base.max does not hide the value of the others.
+// base.max is read element by element, so one element that has no readable base.max does not hide
+// the value of the others.
 test("an element without a readable base.max leaves the other elements readable", () => {
   const definition = {
     snapshot: {

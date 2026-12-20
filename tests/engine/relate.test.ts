@@ -35,8 +35,8 @@ test.each(PLAN_CASES)("$name is $relation", ({ proven, constraint, relation }) =
 });
 
 // IMP-03: evidence that reaches a bound of the rule from outside holds one count that the rule
-// allows, so it overlaps. In the mutation run only the property test, which draws its
-// cases at random, failed when these two became DISJOINT.
+// allows, so it overlaps. Without these rows only the property test, which draws its cases at
+// random, would find the two made DISJOINT.
 test.each<{ name: string; proven: Proven; constraint: ElementConstraint }>([
   { name: "D2: INTERVAL 0..1", proven: { kind: "INTERVAL", min: 0, max: 1 }, constraint: D2 },
   { name: "R311: INTERVAL 1..2", proven: { kind: "INTERVAL", min: 1, max: 2 }, constraint: R311 },
@@ -44,9 +44,9 @@ test.each<{ name: string; proven: Proven; constraint: ElementConstraint }>([
   expect(relate(proven, constraint)).toBe("OVERLAPS");
 });
 
-// Relate reads the intent of interval evidence as it reads that of an exact count. No
-// test had interval evidence against a conditional rule, so none failed when a mutation left the
-// intent of an interval out.
+// Relate reads the intent of interval evidence as it reads that of an exact count.
+// Here interval evidence meets a conditional rule, so the intent of an interval cannot be left out
+// unseen.
 test.each<{ name: string; proven: Proven; relation: string }>([
   { name: "R610: INTERVAL 0..1, intent order", proven: { kind: "INTERVAL", min: 0, max: 1, intent: "order" },
     relation: "OVERLAPS" },
@@ -58,15 +58,15 @@ test.each<{ name: string; proven: Proven; relation: string }>([
 });
 
 // For an intent that the rule names, the lowest count allowed is max(min, 1), so a min
-// above 1 stays. No bundled rule has one, and no test failed when the mutation run put 1
-// in its place.
+// above 1 stays. No bundled rule has one, so this test is what holds it.
 test("a conditional rule keeps a min above 1 for an intent that it names", () => {
   const atLeastTwo: ElementConstraint = { ...R610, min: 2, max: 3 };
   expect(relate({ kind: "EXACT", count: 1, intent: "order" }, atLeastTwo)).toBe("DISJOINT");
   expect(relate({ kind: "EXACT", count: 2, intent: "order" }, atLeastTwo)).toBe("ENTAILS");
 });
 
-// "*" counts as infinite. The classification takes the bounds of evidence from here.
+// "*" counts as infinite. The classification of plan The classification takes the bounds of
+// evidence from here.
 test("the bounds of an exact count are that count twice", () => {
   expect(bounds({ kind: "EXACT", count: 2 })).toEqual([2, 2]);
 });

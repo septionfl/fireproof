@@ -147,9 +147,9 @@ const UNCERTAIN: Remediation = {
 const TWO_BOUND: JiraLookup = new Map([["cg-0123456789ab", [THE_ISSUE, { ...THE_ISSUE, id: "10008", key: "MHI-8" }]]]);
 const ONE_BOUND_AND_ONE_LABELLED: JiraLookup = new Map([["cg-0123456789ab", [THE_ISSUE, { id: "10008", key: "MHI-8", status: TO_DO, binding: undefined }]]]);
 
-// Two issues that are bound to a work item
-// whose outcome is open are shown as they are for a created one, and never with a key. A create
-// is taken to be under way for the timeout after it began, and is not looked for until then.
+// Two issues that are bound to a work item whose outcome is open are shown as
+// they are for a created one, and never with a key. A create is taken to be under way for the
+// timeout after it began, and is not looked for until then.
 test.each<{ name: string; remediation: Remediation; now: string; jira: JiraLookup; workItem: string }>([
   { name: "an uncertain work item with two bound issues", remediation: UNCERTAIN, now: "2026-12-11T03:00:30.000Z", jira: TWO_BOUND, workItem: "DUPLICATE" },
   { name: "an uncertain work item with one bound issue and one that has only the label", remediation: UNCERTAIN, now: NOW, jira: ONE_BOUND_AND_ONE_LABELLED, workItem: "UNCERTAIN" },

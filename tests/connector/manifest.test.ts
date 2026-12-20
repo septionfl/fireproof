@@ -53,10 +53,10 @@ test("the two functions of the connector are the two exports of its entry", () =
 });
 
 // Spec "Manifest": three scopes of Teamwork Graph. The previous manifest left out the scope to delete,
-// because the connector deletes no document. On a tenant Teamwork
-// Graph then refused scheduleOrUpdateTask with HTTP 401, and the manifest reference of Atlassian
-// lists the three scopes as required, so the scope to delete is asked for again. No egress. The
-// whole list of scopes is held by tests/resolvers/issue-panel.test.ts.
+// because the connector deletes no document. On a tenant Teamwork Graph then refused
+// scheduleOrUpdateTask with HTTP 401, and the manifest reference of Atlassian lists the three
+// scopes as required, so the scope to delete is asked for again. No egress. The whole list of
+// scopes is held by tests/resolvers/issue-panel.test.ts.
 test("the manifest has the three scopes of Teamwork Graph, and no egress", () => {
   expect(lines.filter((line) => line.startsWith("    - ") && line.includes(":object:"))).toEqual(["    - read:object:jira", "    - write:object:jira", "    - delete:object:jira"]);
   expect(lines.filter((line) => line.trim() === "external:")).toEqual([]);

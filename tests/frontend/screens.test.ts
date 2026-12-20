@@ -52,15 +52,15 @@ type Page = {
   setNow: (now: string) => void;
   // The next write to a key that isKey picks fails, as a crash between two steps of the repository does.
   failNextSet: (isKey: (key: string) => boolean) => void;
-  // The calls of the bridge that are neither a document nor an invoke, by their
-  // names, and what each openRovo was given.
+  // The calls of the bridge that are neither a document nor an invoke, by their names,
+  // and what each openRovo was given.
   asked: string[];
   rovoChats: unknown[];
 };
 
-// What the page of Jira answers to the calls of the bridge about Rovo and about
-// the Forge context. A value is what the call is answered with, and rejectingWith(reason) rejects
-// it. A test may change opens while its app is open.
+// What the page of Jira answers to the calls of the bridge about Rovo and about the
+// Forge context. A value is what the call is answered with, and rejectingWith(reason) rejects it. A
+// test may change opens while its app is open.
 type HostOfRovo = { isEnabled: unknown; context?: unknown; opens?: unknown };
 
 // A site without Rovo, which is what a test has that says nothing else.
@@ -274,8 +274,8 @@ async function shows(page: Page, text: string): Promise<void> {
 // Settings.
 const SETTINGS_HEADINGS = ["Settings", "Supported claims", "Not evaluated", "Versions"];
 
-// The UI pass: Onboarding has no heading with the
-// name of the app, which the page of Jira has above it.
+// The UI pass: Onboarding has no heading with the name of the
+// app, which the page of Jira has above it.
 const ONBOARDING_HEADING = "See which evidence still holds after a FHIR upgrade";
 const ONBOARDING_HEADINGS = [ONBOARDING_HEADING, "How it works"];
 
@@ -487,9 +487,9 @@ test("what the resolver refuses is shown as an error", async () => {
 const COULD_NOT_COMPLETE = "ContextGuard could not complete this request. Try again.";
 
 // A resolver that throws makes invoke reject, and the runtime can reject a call too.
-// What invoke rejects with is no text for a user. The page shows the
-// text for a request that could not be completed, and no screen of the app; the reason is
-// given to the console of the browser, with the name of the call.
+// What invoke rejects with is no text for a user. The page shows the text for a
+// request that could not be completed, and no screen of the app; the reason is given to the console
+// of the browser, with the name of the call.
 test.each([
   { kind: "an error", reason: new Error("synthetic-rejection-marker") },
   { kind: "an object that is no error", reason: { marker: "synthetic-rejection-marker" } },
@@ -540,8 +540,8 @@ async function opens(page: Page, name: string): Promise<void> {
   );
 }
 
-// The page of an assessment has the button and the modal of
-// Onboarding, so that a second assessment is made without a reset (AT07 after the sample).
+// The page of an assessment has the button and the modal of Onboarding, so that a second assessment
+// is made without a reset (AT07 after the sample).
 test("the page of an assessment imports another bundle, and opens it", async () => {
   const page = openApp(ADMIN);
   await shows(page, "Import assessment bundle");
@@ -589,8 +589,8 @@ test("the eleventh import is refused in the modal with the text of the limit", a
   expect(OptionsSchema.parse(selectOf(page, "assessment-shown").props.options)).toHaveLength(10);
 }, 60_000);
 
-// The modal closed on Esc only, which a mouse does not
-// have. "Cancel" stands beside "Import" and closes the modal without an import.
+// A modal that closes on Esc only cannot be closed with a mouse. "Cancel" stands beside "Import"
+// and closes the modal without an import.
 test("Cancel closes the import modal without an import", async () => {
   const page = openApp(ADMIN);
   await shows(page, "Import assessment bundle");
@@ -650,8 +650,8 @@ function holdNext(functionKey: string): { release: () => void; hasItsCall: () =>
 }
 
 // Lets the handler answer the next call at once, and keeps that answer from the app until release
-// is called: the store has what the call wrote, and only the way back of the answer is slow (the
-// schedules of the review). isAnswered says whether the handler has answered.
+// is called: the store has what the call wrote, and only the way back of the answer is slow.
+// isAnswered says whether the handler has answered.
 function holdNextAnswer(functionKey: string): { release: () => void; isAnswered: () => boolean } {
   const answer = host.command;
   let isAnswered = false;
@@ -705,9 +705,9 @@ test("Cancel is disabled while an import is under way", async () => {
   await opens(page, "Synthetic tightening");
 });
 
-// "integration-f" wrapped onto two lines, because the
-// table gave the room to the long reasons. The column of the artifact has a width of its own, as a
-// percentage of the table, and no column cuts its text.
+// A table that gives the room to the long reasons wraps "integration-f" onto two lines. The column
+// of the artifact has a width of its own, as a percentage of the table, and no column cuts its
+// text.
 test("the column of the artifact has a width of its own, and no column cuts its text", async () => {
   const page = openApp(ADMIN);
   await shows(page, "Import assessment bundle");
@@ -739,8 +739,8 @@ function errorsOf(page: Page): string[] {
   return errorsIn(page.doc());
 }
 
-// Two bundles with one name that were imported in one
-// minute had one label in the Select, so the reader could not tell which was which.
+// Two bundles with one name that are imported in one minute need labels that differ in
+// the Select, or the reader cannot tell which is which.
 test("two assessments with one name that were imported in one minute have labels that differ, and each opens its own", async () => {
   const page = openApp(ADMIN);
   await shows(page, "Import assessment bundle");
@@ -770,10 +770,10 @@ test("two assessments with one name that were imported in one minute have labels
   });
 });
 
-
-// The sample, an import whose answer is slow, Esc, Settings and back, and then the answer.
-// The page that is there then had read the list before the import was stored, and the page that
-// counted the import was gone: the Select was missing, and Home opened the sample.
+// The sample, an import whose answer is slow, Esc, Settings and back,
+// and then the answer. The page that is there then read the list before the import was stored, and
+// the page that counted the import is gone; the Select must still have the import, and Home must
+// open it.
 test("an import that is answered after the user went to Settings and back is in the Select, and Home opens it", async () => {
   const page = openApp(ADMIN);
   await loadsTheSample(page);
@@ -809,9 +809,9 @@ test("an import that is answered after the user went to Settings and back is in 
   await opens(page, "Synthetic tightening");
 });
 
-// Esc closes the modal while an import is under way.
-// When the resolver then refuses the import, the modal is no place for its text any more, so the
-// page shows it, until it is dismissed.
+// Esc closes the modal while an import is under way. When the resolver then refuses
+// the import, the modal is no place for its text any more, so the page shows it, until it is
+// dismissed.
 test("an import that fails after its modal was closed shows what the resolver refuses on the page, until it is dismissed", async () => {
   const page = openApp(ADMIN);
   await shows(page, "Import assessment bundle");
@@ -874,9 +874,9 @@ test("the text of an import that failed after its modal was closed goes when the
   await opens(page, "Synthetic tightening");
 });
 
-// The button that opens the modal waits for the import too. A
-// modal that was opened again took the answer to the first import for its own, and the text that
-// the handler puts on the page went into it.
+// The button that opens the modal waits for the import too. A modal that was opened again
+// would take the answer to the first import for its own, and the text that the handler puts on the
+// page would go into it.
 test("while an import is under way the button that opens its modal is disabled, and its failure stays out of a modal that is opened later", async () => {
   const page = openApp(ADMIN);
   await shows(page, "Import assessment bundle");
@@ -1188,11 +1188,11 @@ const REVALIDATE_OPENER = "Update artifact and revalidate";
 // The bridge sends more than the two, as for InvokeSchema; the payload is the app's alone.
 const RevalidationSchema = z.looseObject({ functionKey: z.literal("runCheck"), payload: z.strictObject({ findingId: z.string(), revisionJson: z.string() }) });
 
-// The modal starts from the artifact that the screen has.
-// Until the finding is read again after a revalidation that is the artifact of before, and a
-// second revalidation without a change sent it, which took the claim back to the old revision. So
-// the button that opens the modal waits for the check and for the reading after it, and what is
-// sent without a change is what the field shows.
+// The modal starts from the artifact that the screen has. Until the finding is read again
+// after a revalidation that is the artifact of before, and a second revalidation without a change
+// would send it and take the claim back to the old revision. So the button that opens the modal
+// waits for the check and for the reading after it, and what is sent without a change is what the
+// field shows.
 test("the button that opens the revalidation modal is disabled until the finding is read again, and a revalidation without a change sends the artifact that is stored", async () => {
   const page = openApp(ADMIN);
   await inspects(page, "case-t");
@@ -1260,8 +1260,7 @@ async function inspectsTheUnsupportedClaim(page: Page): Promise<void> {
   await shows(page, "MedicationRequest.intent in x");
 }
 
-// A finding without evidence says so, where the table
-// with its head and no row stood.
+// A finding without evidence says so, in place of a table with its head and no row.
 test("a finding without evidence says that none is recorded, in place of the table", async () => {
   const page = openApp(ADMIN);
   await inspectsTheUnsupportedClaim(page);
@@ -1499,8 +1498,8 @@ test("a finding that needs no action, and a user who cannot create issues, have 
   expect(screenButtonsOf(page)).toContain("Run check");
 });
 
-// The button waits for its call and
-// for the reading of the finding after it.
+// The button waits for its call and for the reading of the
+// finding after it.
 test("Create work item is disabled while its call is under way and until the finding is read again", async () => {
   const page = openApp(ADMIN);
   await confirmsTheConflictOfCaseT(page);
@@ -1603,9 +1602,9 @@ test("a finding that is valid again says that no check has run since its work it
   expect(workItemTextsOf(page)).toEqual(["MHI-1", "Jira: To Do", "Created for an earlier artifact revision.", "No check has run since this work item was created."]);
 });
 
-// The check that passes resolves the finding
-// on the artifact as it is, without a new revision. ContextGuard changes no status in Jira: the
-// work item is To Do before the check and after it.
+// The check that passes resolves the finding on the artifact as it is,
+// without a new revision. ContextGuard changes no status in Jira: the work item is To Do before the
+// check and after it.
 test("a passing check resolves the finding of order-e without a new revision, and its work item stays To Do in Jira", async () => {
   const page = openApp(ADMIN);
   setBothClocks(page, LOADED_AT);
@@ -1785,9 +1784,8 @@ test("Check again that finds two issues shows what the resolver answers as an er
 
 // The issue was created and the write that says so failed, so the work item is
 // stored as one that is being created, and the resolver answers with the text
-// chosen for it on 12 Dec. Its recovery has the text
-//  until a minute after the create began, and from then on "Check again" finds the issue
-// by its label.
+// for that case. Its recovery has the text until a minute after
+// the create began, and from then on "Check again" finds the issue by its label.
 test("a create whose issue could not be saved is shown as being created, and Check again links the issue when the time has come", async () => {
   const page = openApp(ADMIN);
   await confirmsTheConflictOfCaseT(page);
@@ -1881,14 +1879,13 @@ test("a call for a work item that fails after the finding was left shows what th
 
 
 
-// Every reading of the finding has a number, and
-// only the answer to the reading that began last is taken. Its two tests opened the modal of a
-// revalidation while a call for a work item was under way, to have two readings at once.
-// The button that opens the modal waits for every call of the screen,
-// which the test of every trigger below holds, and the screen of the app has one reading at a time.
-// The rule stays, and is held here where the screen is given another finding while the reading of
-// the first is under way. On the app it is held where a finding is opened again while a check
-// is under way, further down.
+// Every reading of the finding has a number, and only the answer to the reading that
+// began last is taken. The button
+// that opens the modal of a revalidation waits for every call of the screen, which the test of
+// every trigger below holds, so that modal cannot be opened while a call for a work item is under
+// way. The rule stays, and is held here where the screen is given another finding while the reading
+// of the first is under way. On the app it is held where a finding is opened again while a
+// check is under way, further down.
 function TwoFindings({ first, second }: { first: string; second: string }) {
   const [findingId, setFindingId] = useState(first);
   const { writes: operations } = useWrites();
@@ -1935,10 +1932,9 @@ test("an answer to an earlier reading of the finding that arrives last is droppe
   expect(textsOf(page.doc(), "Lozenge")).toEqual(["Confirmed conflict"]);
 });
 
-// The schedule of finding 3: a second click was made on the button while it was enabled, and the
-// host hands it over when the first call is answered and the reading after it is on its way. What
-// is given back: the calls that the app sent from the first click on, and that reading, whose
-// answer is held.
+// A second click was made on the button while it was enabled, and the host hands it
+// over when the first call is answered and the reading after it is on its way. What is given back:
+// the calls that the app sent from the first click on, and that reading, whose answer is held.
 async function aSecondClickArrivesWhileTheFindingIsReadAgain(page: Page): Promise<{ sent: unknown[]; reading: { release: () => void } }> {
   const click = propFunctionOf(screenButtonOf(page, CREATE), "onClick");
   const sent = sentFromNowOn();
@@ -1954,8 +1950,8 @@ async function aSecondClickArrivesWhileTheFindingIsReadAgain(page: Page): Promis
   return { sent, reading };
 }
 
-// A click is refused for as long as the button
-// waits, which is until the finding was read again, and not only until its call was answered.
+// A click is refused for as long as the button waits, which is until the finding was
+// read again, and not only until its call was answered.
 test("a second click on Create work item that arrives while the finding is read again sends no second call", async () => {
   const page = openApp(ADMIN);
   await confirmsTheConflictOfCaseT(page);
@@ -2012,11 +2008,11 @@ async function cancelsTheQuestionOfCreateAnyway(page: Page): Promise<Callback> {
   return lateConfirmation;
 }
 
-// A confirmation belongs to the question that drew it. It
-// was taken for as long as no call was under way, also after the question was closed and the
-// finding had changed, and sent confirmCreateAnyway. The earlier guard had the button of an open
-// question disabled for a view that no longer offers the create; now nothing is read while a
-// question is open, so the view of a question is the one that it was asked of.
+// A confirmation belongs to the question that drew it. Taken whenever no call is under
+// way, it would send confirmCreateAnyway also after the question was closed and the finding had
+// changed. The earlier guard has the button of an open question disabled for a view that no longer
+// offers the create; now nothing is read while a question is open, so the view of a question
+// is the one that it was asked of.
 test("a confirmation of Create anyway that arrives after its question was cancelled sends nothing, when the finding no longer needs action", async () => {
   const page = openApp(ADMIN);
   const lateConfirmation = await cancelsTheQuestionOfCreateAnyway(page);
@@ -2251,11 +2247,12 @@ test.each(TRIGGERS)("from the call of $trigger to the answer of the reading afte
   });
 });
 
-// The path that the earlier guards left to the symptom of finding 1. Between the answer to a
-// revalidation and the reading after it, one document had the modal closed and the button that
-// opens it enabled, on the artifact of before. A click on that document that the host hands over
-// while the finding is read again opened the modal on that artifact, and a revalidation without a
-// change then sent it (seen on 3ac3d47). Here every such click that a document offers is made.
+// A path that the earlier guards leave open to a revalidation that takes the claim back. Between
+// the answer to a revalidation and the reading after it, one document has the modal closed and the
+// button that opens it enabled, on the artifact of before. A click on that document that the host
+// hands over while the finding is read again must not open the modal on that artifact, as a
+// revalidation without a change would then send it. Here every such click that a document offers is
+// made.
 test("a click that a document offers after a revalidation was sent opens no modal while the finding is read again", async () => {
   const page = openApp(ADMIN);
   await opensTheRevalidationModalWithTheFixedArtifact(page);
@@ -2359,11 +2356,11 @@ test("two clicks on Revalidate before the modal is drawn again send one check", 
   expect(elementsOf(page.doc(), "Modal")).toEqual([]);
 });
 
-// Another path to the symptom of finding 1, which no document shows: a click on the button that
-// opens the revalidation modal that reaches its handler late, as the second click of finding 3
-// does. It was made on a document that had the button enabled, before the revalidation.
-// Handed over while the finding is read again, it opens no modal, because the
-// document of now has the button as disabled.
+// Another path to a revalidation that takes the claim back, which no document shows: a click on the
+// button that opens the revalidation modal that reaches its handler late, as the second click of
+// aSecondClickArrivesWhileTheFindingIsReadAgain does. It was made on a document that had the button
+// enabled, before the revalidation. Handed over while the finding
+// is read again, it opens no modal, because the document of now has the button as disabled.
 test("a click on the button that opens the revalidation modal that arrives while the finding is read again opens no modal", async () => {
   const page = openApp(ADMIN);
   await confirmsTheConflictOfCaseT(page);
@@ -2450,9 +2447,9 @@ test("a click on the button that opens the revalidation modal that arrives while
   expect(textsOf(page.doc(), "Lozenge")).toEqual(["Selected check passed"]);
 });
 
-// The screen of a finding has one guard
-// for its operations. tests/frontend/finding-guard.property.test.ts holds its three rules for
-// every order of clicks and answers; the tests here are the schedules of the review, on the app.
+// The screen of a finding has one guard for its operations.
+// tests/frontend/finding-guard.property.test.ts holds its three rules for every order of clicks and
+// answers; the tests here are single orders of clicks and answers, on the app.
 
 // Of the buttons with these texts, the ones that the document has as enabled outside a modal.
 function enabledOnThePage(page: Page, buttons: string[]): string[] {
@@ -2463,10 +2460,10 @@ function enabledOnThePage(page: Page, buttons: string[]): string[] {
     .map((button) => String(ownText(button)));
 }
 
-// I2 (finding 5, and the variation of finding 6 with "Run check"): Esc closes the modal of a
-// revalidation while its check is under way. The screen then had "Run check" and "Create work
-// item" enabled, and took a late click on the button that opens the modal, so two and three writes
-// were under way at once. The second and the third are what let the screen lose the first.
+// Esc closes the modal of a revalidation while its check is under way. With "Run check"
+// and "Create work item" enabled then, and a late click on the button that opens the modal taken,
+// two and three writes would be under way at once, and the second and the third would let the
+// screen lose the first.
 test("while a revalidation whose modal was closed is under way, no button begins a write, and a click that arrives late begins none", async () => {
   const page = openApp(ADMIN);
   await confirmsTheConflictOfCaseT(page);
@@ -2505,11 +2502,11 @@ test("while a revalidation whose modal was closed is under way, no button begins
   expect(textsOf(page.doc())).toContain(`MedicationRequest.dosageInstruction on artifact revision ${FIXED_12}`);
 });
 
-// I1 (finding 6): the schedule of the review. The button that opens the modal was pressed before
-// the modal was opened, and that click arrives while the revalidation of the modal, which Esc has
-// closed, is under way. It opened the modal again and gave it the artifact of before to send. The
-// click on Revalidate of the modal that was closed arrives after the answer, and sent that
-// artifact: the claim went back to the revision of before.
+// The button that opens the modal was pressed before the modal was opened, and that click
+// arrives while the revalidation of the modal, which Esc has closed, is under way; it must not open
+// the modal again with the artifact of before to send. The click on Revalidate of the modal that
+// was closed arrives after the answer; it must not send that artifact, which would take the claim
+// back to the revision of before.
 test("the callbacks of a revalidation modal that was closed begin nothing: the button that opens it during the check, and its Revalidate after the answer", async () => {
   const page = openApp(ADMIN);
   await confirmsTheConflictOfCaseT(page);
@@ -2577,10 +2574,9 @@ test("while the modal of a revalidation or the question of Create anyway is open
   expect(page.invoked.filter((handler) => handler === "createRemediation")).toHaveLength(1);
 });
 
-// The previous guard
-// held its rules for one mounting of the screen, and the app mounts the screen anew every time the
-// user comes back to a finding. The write that is under way is kept by App now, and a callback of
-// a screen that was taken away begins nothing.
+// The previous guard holds its rules for one mounting of the screen, and the app
+// mounts the screen anew every time the user comes back to a finding. So the write that is under
+// way is kept by App, and a callback of a screen that was taken away begins nothing.
 
 async function goesBackToTheAssessment(page: Page): Promise<void> {
   press(page, "Assessments");
@@ -2608,10 +2604,10 @@ async function leavesCaseTWhileARevalidationIsUnderWay(page: Page): Promise<{ re
   return revalidating;
 }
 
-// Finding A1, the schedule of the review. The screen that was mounted anew knew nothing of the
-// check that the screen before it had sent: its buttons were enabled, a second revalidation was
-// sent beside the first, and the one without a change took the claim back to the artifact of
-// before (seen on 1dcb8e1: 474e96eeb9da, then 2227ca22933c, then 474e96eeb9da again).
+// A screen that is mounted anew must know of the check that the screen before it sent. With
+// its buttons enabled, a second revalidation would be sent beside the first, and the one without a
+// change would take the claim back to the artifact of before (474e96eeb9da, then 2227ca22933c, then
+// 474e96eeb9da again).
 test("a finding that is opened again while a revalidation is under way begins no write until the check and the reading after it are answered", async () => {
   const page = openApp(ADMIN);
   const revalidating = await leavesCaseTWhileARevalidationIsUnderWay(page);
@@ -2770,11 +2766,11 @@ const AFTER_THE_FINDING: { was: string; leave: (page: Page, permissions: Permiss
   },
 ];
 
-// Finding A2: a callback of a screen that was taken away was refused when its answer came, and not
-// when it was handed over. The guard of that screen still had its finding, so "Create work item"
-// created MHI-1 while the user was in Settings, Revalidate sent its text, the confirmation sent
-// confirmCreateAnyway, and a user who had lost CREATE_ISSUES since sent a create that the resolver
-// then refused.
+// A callback of a screen that was taken away is refused when it is handed over, and not only
+// when its answer comes. The guard of that screen still has its finding, so otherwise "Create work
+// item" would create MHI-1 while the user is in Settings, Revalidate would send its text, the
+// confirmation would send confirmCreateAnyway, and a user who had lost CREATE_ISSUES since would
+// send a create that the resolver then refuses.
 test.each(KEPT_CALLBACKS.flatMap((kept) => AFTER_THE_FINDING.map((after) => ({ ...kept, ...after }))))(
   "the callbacks of $of begin nothing after the finding was $was",
   async ({ keep, leave }) => {
@@ -3023,9 +3019,8 @@ async function closesTheModalOfAResetThatIsUnderWay(page: Page): Promise<{ relea
   return held;
 }
 
-// For the modal of the reset: Esc closes it while the reset is under way.
-// The user has left Settings when the answer comes, and the text has the
-// button that takes it away.
+// For the modal of the reset: Esc closes it while the reset is under way. The user
+// has left Settings when the answer comes, and the text has the button that takes it away.
 test("a reset that fails after its modal was closed shows what the resolver refuses on the page, until it is dismissed", async () => {
   const page = openApp(["BROWSE_PROJECTS"]);
   const held = await closesTheModalOfAResetThatIsUnderWay(page);
@@ -3063,11 +3058,10 @@ test("while a reset is under way the button that opens its modal is disabled, an
   expect(page.invoked.filter((handler) => handler === "resetDemo")).toHaveLength(1);
 });
 
-// The app has one write at a time. The
-// writes of a finding, the sample, an import and a reset are kept by App, and while one of them
-// is under way no screen begins another. The modals of an import and of a reset have a session
-// each time they open, as the ones of a finding have, and a callback of a screen that was taken
-// away begins nothing. Two tabs remain a limitation.
+// The app has one write at a time. The writes of a finding, the sample, an import and a reset
+// are kept by App, and while one of them is under way no screen begins another. The modals of an
+// import and of a reset have a session each time they open, as the ones of a finding have, and a
+// callback of a screen that was taken away begins nothing. Two tabs remain a limitation.
 
 function buttonIn(element: ForgeDoc, text: string): ForgeDoc {
   const button = elementsOf(element, "Button").find((candidate) => ownText(candidate) === text);
@@ -3097,7 +3091,7 @@ async function loadsTheSample(page: Page): Promise<void> {
 }
 
 // Keeps the next answer of Jira about the permissions of the user. A handler asks for them before
-// it opens the repository, so its call has begun and has written nothing (finding 1).
+// it opens the repository, so its call has begun and has written nothing.
 function holdNextPermissions(page: Page): { release: () => void; isAsked: () => boolean } {
   let isAsked = false;
   const held = {
@@ -3134,10 +3128,10 @@ const WRITES_OF_A_FINDING: { write: string; send: (page: Page) => Promise<void> 
   },
 ];
 
-// Finding 1: a write of a finding was under way, its handler waiting for Jira, when the user
-// reset the demo data and loaded the sample again. The handler then opened the repository of the
-// new dataset, where the sample has the same finding, and wrote there: the revision of the old
-// revalidation (474e96eeb9da became 2227ca22933c), or the work item of the old create. Now the
+// A write of a finding is under way, its handler waiting for Jira, when the user goes to
+// reset the demo data and load the sample again. A handler that then opened the repository of the
+// new dataset, where the sample has the same finding, would write there: the revision of the old
+// revalidation (474e96eeb9da would become 2227ca22933c), or the work item of the old create. So the
 // reset and the import wait for the write, as the buttons of the finding do.
 test.each(WRITES_OF_A_FINDING)("while $write is under way, Settings begins no reset and the page of the assessment no import", async ({ send }) => {
   const page = openApp(ADMIN);
@@ -3171,9 +3165,9 @@ test.each(WRITES_OF_A_FINDING)("while $write is under way, Settings begins no re
   expect(page.invoked).not.toContain("importBundle");
 });
 
-// The other way round: the write of another screen is under way when a finding is opened. Esc
-// has closed the modal of the import, whose text the resolver refuses. The finding waits for that
-// answer and reads again, as it does for a write of its own screen.
+// Conversely, the write of another screen is under way when a finding is opened. Esc has closed the
+// modal of the import, whose text the resolver refuses. The finding waits for that answer and reads
+// again, as it does for a write of its own screen.
 test("a finding that is opened while an import is under way begins no write until the import is answered and the finding is read again", async () => {
   const page = openApp(ADMIN);
   await loadsTheSample(page);
@@ -3335,10 +3329,10 @@ const AFTER_THE_CANCEL: { when: string; go: (page: Page) => Promise<{ goesOn: ()
   },
 ];
 
-// Finding 3: the confirmation of a modal that was cancelled sent its call all the same: resetDemo
-// and listAssessments, or importBundle, listAssessments and getAssessment. Handed over while a
-// check of a finding was under way, the reset took the finding of that check away, and the import
-// took the user to another assessment.
+// The confirmation of a modal that was cancelled sends no call: neither resetDemo and
+// listAssessments, nor importBundle, listAssessments and getAssessment. Handed over while a check
+// of a finding is under way, the reset would take the finding of that check away, and the import
+// would take the user to another assessment.
 test.each(CANCELLED_CONFIRMATIONS.flatMap((kept) => AFTER_THE_CANCEL.map((after) => ({ ...kept, ...after }))))(
   "the confirmation of $modal that was cancelled sends nothing $when",
   async ({ keep, go }) => {
@@ -3493,7 +3487,7 @@ test("a sample that is refused after Onboarding was left shows what the resolver
 });
 
 // Keeps the next call of the handler. lose lets the handler answer, so that the store has what the
-// call wrote, and then rejects the call, as a bridge does that loses the answer (finding 2).
+// call wrote, and then rejects the call, as a bridge does that loses the answer.
 function holdNextAndLoseItsAnswer(functionKey: string): { lose: () => Promise<void>; hasItsCall: () => boolean } {
   const answer = host.command;
   let isSent = false;
@@ -3517,12 +3511,12 @@ function holdNextAndLoseItsAnswer(functionKey: string): { lose: () => Promise<vo
   return held;
 }
 
-// Finding 2, the schedule of the review: finding A1 up to the screen that is mounted anew while
-// the revalidation is under way. The handler then stores the fixed artifact, and the bridge
-// rejects the call. The screen let its buttons go on the artifact of before, and a revalidation
-// without a change took the claim back to it (2227ca22933c became 474e96eeb9da again).
-// An answer that says nothing certain of what was written is followed by a reading, as
-// an answer that says it was done is.
+// As in the test of a finding that is opened again while a revalidation is under way, up to the
+// screen that is mounted anew. The handler then stores the fixed artifact, and the bridge rejects
+// the call. If the screen let its buttons go on the artifact of before, a revalidation without a
+// change would take the claim back to it (2227ca22933c would become 474e96eeb9da again).
+// An answer that says nothing certain of what was written is followed by a reading, as an answer
+// that says it was done is.
 test("a revalidation whose answer is lost after the handler stored it is followed by a reading, on the screen that was opened meanwhile", async () => {
   const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
   const page = openApp(ADMIN);
@@ -3567,10 +3561,10 @@ test("a revalidation whose answer is lost after the handler stored it is followe
   expect(textsOf(page.doc(), "Lozenge")).toEqual(["Selected check passed"]);
 });
 
-// The second schedule of finding 2: the write of the finding fails after the assessment has the
-// new revision (R03), and the resolver answers that the request could not be completed. The modal
-// is still open and shows that. The finding is read again all the same, and the modal that is
-// opened next starts from the artifact that is stored.
+// The write of the finding fails after the assessment has the new
+// revision (R03), and the resolver answers that the request could not be completed. The modal is
+// still open and shows that. The finding is read again all the same, and the modal that is opened
+// next starts from the artifact that is stored.
 test("a revalidation that fails after the assessment has its revision is followed by a reading, and the next modal starts from the artifact that is stored", async () => {
   const page = openApp(ADMIN);
   await opensTheRevalidationModalWithTheFixedArtifact(page);
@@ -3651,8 +3645,8 @@ test.each(REFUSED_WRITES)("from the call of $write to the answer of the reading 
   await isOver(page);
 });
 
-// Finding 4: every Dismiss took away whatever message was shown. The first check fails after the
-// user left the finding, and its message is taken away when the second check is sent. That one
+// A Dismiss takes away its own message, not whatever message is shown. The first check fails after
+// the user left the finding, and its message is taken away when the second check is sent. That one
 // fails too, with the same text, and the Dismiss of the first message is handed over.
 test("Dismiss of a message that is gone leaves the message that came after it, which has the same text", async () => {
   const page = openApp(ADMIN);
@@ -3698,9 +3692,9 @@ test("Dismiss of a message that is gone leaves the message that came after it, w
 // The page reads the finding again after a revalidation that was refused, while its modal is
 // open. The view of that reading may no longer offer a revalidation: here the user has lost
 // ADMINISTER_PROJECTS. The modal stays, with what the resolver refused, and its Revalidate waits,
-// as The earlier guard has it for the confirmation of "Create anyway". The property test found this
-// on 17 Dec: the modal was drawn by a part of the page that such a view does not have, so it went
-// while its session stayed, and "Create work item" waited for a modal that nobody could close.
+// as The earlier guard has it for the confirmation of "Create anyway". A modal drawn by a part of the
+// page that such a view does not have would go while its session stayed, and "Create work item"
+// would wait for a modal that nobody could close.
 test("a revalidation that is refused because the user can no longer edit keeps its modal, and Cancel gives the page back", async () => {
   const permissions = [...ADMIN];
   const page = openApp(permissions);
@@ -3764,8 +3758,8 @@ const MODALS_LEFT_OPEN: { modal: string; open: (page: Page) => Promise<Kept[]>; 
 
 // The tests above cancel the modal first, so its token
 // alone refuses the confirmation. Here the modal is open when its screen is taken away, as for the
-// modals of a finding in the earlier case. The mutation check found that nothing held this: of
-// 1000 runs of the property test, one saw the check of the mounting taken out.
+// modals of a finding. Of 1000 runs of the property test, only one comes to this order, so
+// it is held here.
 test.each(MODALS_LEFT_OPEN)("the callbacks of $modal begin nothing after its screen was left with the modal open", async ({ open, leave }) => {
   const page = openApp(ADMIN);
   await loadsTheSample(page);
@@ -3785,8 +3779,8 @@ test.each(MODALS_LEFT_OPEN)("the callbacks of $modal begin nothing after its scr
   expect(elementsOf(page.doc(), "Modal")).toEqual([]);
 });
 
-// The UI pass from here on. The texts, the orders and the
-// one primary button are the ones of that spec. The UI accounts for what @forge/react 12.6.1 does not offer.
+// The UI pass from here on. The texts, the orders and the one
+// primary button are the ones of that spec. The UI accounts for what @forge/react 12.6.1 does not offer.
 
 // The elements of these types, in the order in which the document has them.
 function typesIn(element: ForgeDoc, types: string[]): string[] {
@@ -4121,7 +4115,7 @@ test("the rule of a US Core claim says what its cardinality means, before its co
 });
 
 // §4.3: the modal of a revalidation says what its field takes, below the field. And
-// where the fixed artifact of the sample is, in the original words.
+// where the fixed artifact of the sample is, in the original wording.
 test("the modal of a revalidation says below its field that the whole artifact is pasted, and where the one of the sample is", async () => {
   const page = openApp(ADMIN);
   await inspects(page, "case-t");
@@ -4134,8 +4128,8 @@ test("the modal of a revalidation says below its field that the whole artifact i
   expect(typesIn(modalOf(page), ["SectionMessage", "Label", "TextArea", "HelperMessage"])).toEqual(["SectionMessage", "Label", "TextArea", "HelperMessage"]);
 });
 
-// The page of an assessment opens Rovo Chat with the
-// agent of this app. The bridge of @forge/bridge runs as it is, and the host answers its calls.
+// The page of an assessment opens Rovo Chat with the agent of this app.
+// The bridge of @forge/bridge runs as it is, and the host answers its calls.
 
 const ASK_THE_AGENT = "Ask the Assurance Agent";
 const ROVO_DID_NOT_OPEN = "Rovo Chat could not open from this page. Open Rovo Chat from the top bar and choose ContextGuard Assurance Agent.";
@@ -4176,8 +4170,8 @@ test("where Rovo is not enabled the page of an assessment has no button for the 
   expect(logged).not.toHaveBeenCalled();
 });
 
-// The button is there only where the answer is true
-// itself. A text counts as no answer, also the text "false", which is truthy.
+// The button is there only where the answer is true itself. A text counts as no
+// answer, also the text "false", which is truthy.
 test("when the host answers whether Rovo is enabled with the text \"false\", the page has no button for the agent and the Forge context is not asked for", async () => {
   const logged = vi.spyOn(console, "error");
   const page = openApp(ADMIN, undefined, { isEnabled: "false", context: CONTEXT_OF_DEMO, opens: true });
@@ -4348,9 +4342,9 @@ test.each([
   expect(page.rovoChats).toHaveLength(2);
 });
 
-// A press that arrives while the host has not answered the
-// rovo.open before it is ignored, so two quick presses open one chat. When the host has answered,
-// whatever it answered, the button opens the chat again.
+// A press that arrives while the host has not answered the rovo.open before it is
+// ignored, so two quick presses open one chat. When the host has answered, whatever it answered,
+// the button opens the chat again.
 test.each([
   { answer: "that the chat opened", answerOfHost: true, showsThatItFailed: false },
   { answer: "that the chat did not open", answerOfHost: false, showsThatItFailed: true },

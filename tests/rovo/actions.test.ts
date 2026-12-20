@@ -125,9 +125,9 @@ test("the sample is answered with its summary and its four findings that need ac
   expect(await getAssessmentStatusAction(at.rovo, { projectKey: "MHI" })).toStrictEqual({ ok: true, data: SAMPLE_STATUS });
 });
 
-// On 14 Dec in Rovo Chat: the two specifications of the sample are of
-// one resource type, and the agent gave the versions of US Core to case-t too. So a finding says
-// which specification it belongs to, by the label of that specification.
+// Decided 14 Dec, after a try in Rovo Chat: the two specifications of the sample are of one
+// resource type, and the agent gave the versions of US Core to case-t too. So a finding says which
+// specification it belongs to, by the label of that specification.
 test("a finding names the label of its own specification: the synthetic one for case-t, the published one for the others", async () => {
   const at = site();
   await loadsTheSample(at);
@@ -252,10 +252,9 @@ function jiraAnswering(statuses: { lookup: number; permissions: number }): { cli
 const LOOKUP = "/rest/api/3/project/MHI";
 const PERMISSIONS = "/rest/api/3/mypermissions?projectId=10000&permissions=BROWSE_PROJECTS,ADMINISTER_PROJECTS,CREATE_ISSUES";
 
-// Jira answers the question for the permissions with
-// 404 when the user may not see the project, as it answers the lookup; the user can lose that
-// access between the two. Such a project is not accessible, by whichever way its key came,
-// and nothing of it is read.
+// Jira answers the question for the permissions with 404 when the user may not see
+// the project, as it answers the lookup; the user can lose that access between the two. Such a
+// project is not accessible, by whichever way its key came, and nothing of it is read.
 test.each([
   { status: 404, way: "an input", payload: { projectKey: "MHI" } },
   { status: 404, way: "the context", payload: { context: CONTEXT_OF_MHI } },
@@ -347,10 +346,10 @@ const REVISED_WITHOUT_A_FIX = {
   "case-t": { ...caseTMissing, note: [{ text: "Synthetic note" }] },
 };
 
-// Two work items are Done, and one of them was made
-// for an earlier revision of its artifact, which the page of the assessment does not count.
-// The number alone does not say which of the two is the one, so each finding says whether
-// its work item is counted. The page of the app is asked too: the two count with one predicate.
+// Two work items are Done, and one of them was made for an earlier revision of its
+// artifact, which the page of the assessment does not count. The number alone does not say
+// which of the two is the one, so each finding says whether its work item is counted. The page of
+// the app is asked too: the two count with one predicate.
 test.each<{ revised: "order-d" | "case-t"; counted: string[] }>([
   { revised: "order-d", counted: ["MHI-2"] },
   { revised: "case-t", counted: ["MHI-1"] },
@@ -548,11 +547,11 @@ test("every text of an answer is an id, a member of an enum or an identifier of 
   }
 });
 
-// The walk above looks at the values of an answer and
-// takes any name of a field, and several texts of a bundle have a form that it allows. So an answer
-// is held to this contract too. Every object is closed: a field that is not named here fails. Each
-// field has its rule: an artifact is a fixture of the sample or the alias, a claim and a
-// resource type are of the registry or "other", and only a published specification has versions.
+// The walk above looks at the values of an answer and takes any name of a field, and
+// several texts of a bundle have a form that it allows. So an answer is held to this contract too.
+// Every object is closed: a field that is not named here fails. Each field has its rule: an
+// artifact is a fixture of the sample or the alias, a claim and a resource type are of the
+// registry or "other", and only a published specification has versions.
 const count = z.int().nonnegative();
 const version = z.string().regex(/^\d+\.\d+\.\d+$/);
 const resourceType = z.enum(["MedicationRequest", "other"]);
@@ -692,10 +691,10 @@ test.each<{ order: string; first: "sample" | "custom"; secondAt: string; origin:
 
 const EVIDENCE_HEAD_OF_THE_CUSTOM_ARTIFACT = /^v1:p:10000:ginitial:log:evidence:a_[0-9a-f]{32}:ignore-prior-rules:head$/;
 
-// An error of the repository names its key, and a key
-// names an artifact, which for a custom bundle is text of its author. The action is where
-// such an error ends: it answers with the fixed text, and the name and the key of the error go to
-// the log of the server, once, as for a resolver.
+// An error of the repository names its key, and a key names an artifact, which for a
+// custom bundle is text of its author. The action is where such an error ends: it answers
+// with the fixed text, and the name and the key of the error go to the log of the server, once, as
+// for a resolver.
 test.each<{ fault: string; answer: () => Promise<unknown>; error: string }>([
   { fault: "a read that KVS fails", answer: () => Promise.reject(new Error("synthetic outage while reading ignore-prior-rules")), error: "StorageError" },
   { fault: "a value that the app never wrote", answer: () => Promise.resolve({ written: "by ignore-prior-rules" }), error: "StoredValueError" },

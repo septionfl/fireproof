@@ -896,9 +896,9 @@ export function repositoryContract(name: string, makeRepository: () => Promise<R
       expect(rejection).toBeInstanceOf(RepositoryError);
     });
 
-    // Evidence is the same evidence when everything
-    // that its id is made of is the same. Who approved it is outside the id, like who wrote it,
-    // and stays what the stored record says.
+    // Evidence is the same evidence when everything that its id is made of is the
+    // same. Who approved it is outside the id, like who wrote it, and stays what the stored record
+    // says.
     test("evidence with a stored id and another approver, or none, gives the first record with its approver", async () => {
       const repo = await makeRepository();
       const run = { origin: "ADMIN_ATTESTED" as const, executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00.000Z" };

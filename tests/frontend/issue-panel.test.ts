@@ -16,9 +16,9 @@ import { seqGen } from "../helpers/generation-ids";
 
 // The panel of a Jira issue runs as the screens of the project page do
 // (tests/frontend/screens.test.ts): on the reconciler of @forge/react, over globalThis.__bridge.
-// The host of this file keeps the document, and answers invoke with the one function of the
-// panel's resolver over a KVS in memory and the fake Jira. It has no answer to any other call, so
-// a panel that asked the host for more than its document and issueFinding would fail its test.
+// The host of this file keeps the document, and answers invoke with the one function of the panel's
+// resolver over a KVS in memory and the fake Jira. It has no answer to any other call, so a panel
+// that asked the host for more than its document and issueFinding would fail its test.
 const host = vi.hoisted(() => {
   const answering: { command: (name: string, data: unknown) => unknown } = { command: () => undefined };
   Object.assign(globalThis, { self: globalThis, __bridge: { callBridge: (name: string, data: unknown) => answering.command(name, data) } });

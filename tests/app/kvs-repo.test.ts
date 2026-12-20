@@ -307,9 +307,9 @@ test("R07: an import that crashes after its log entry, five times, leaves the id
   expect(await (await openRequest(store)).listAssessments()).toHaveLength(1);
 });
 
-// One id may be in two slots of a log. Since the earlier fix a writer
-// that finds its id in the slot it reached for takes no other slot, so the two slots are written
-// here, as an earlier version or a crash could have left them.
+// One id may be in two slots of a log. A writer that finds its id in the slot it
+// reached for takes no other slot, so the two slots are written here, as an earlier version or a
+// crash could have left them.
 test("R07b: an id that is in two slots of a log is listed once and counted once", async () => {
   const kv = fakeKv();
   await kv.set(`${INITIAL}log:assessments:1`, "a_1");
@@ -570,9 +570,9 @@ test("a generation key that holds no string is refused when the repository is op
   await expect(openRequest(kv)).rejects.toBeInstanceOf(StoredValueError);
 });
 
-// Two creates of one id for two lists both log the id before either
-// writes the record. The create that loses leaves its log entry behind, and the record that the
-// entry then points at belongs to the other list.
+// Two creates of one id for two lists both log the id before either writes the record. The create
+// that loses leaves its log entry behind, and the record that the entry then points at belongs to
+// the other list.
 test("evidence that two requests put under one id for two artifacts at the same time is listed for the artifact of the record only", async () => {
   const kv = fakeKv();
   const [first, second] = await Promise.all([openRequest(kv), openRequest(kv)]);
@@ -635,8 +635,8 @@ test("a log entry whose finding belongs to another assessment uses no capacity",
   await expectLimitError(repo.putFinding(finding("f_17", { assessmentId: "a_2" }), null), LIMIT_REACHED);
 });
 
-// An operation works in the generation that was active when it
-// began, also when the same repository is reset before the operation has written everything.
+// An operation works in the generation that was active when it began, also when the same repository
+// is reset before the operation has written everything.
 test("a reset that comes between a new revision and its head leaves both in the old generation", async () => {
   const store = fakeKv();
   const created = await (await openRequest(store)).putFinding(finding("f_1"), null);
@@ -684,9 +684,9 @@ test("a reset that comes while a finding is being created leaves its log entry, 
   ]);
 });
 
-// Two requests that put the same evidence both reach for the same
-// slot. The one that comes second finds its own id there, so the id is logged and it needs no
-// other slot, also when no other slot is left.
+// Two requests that put the same evidence both reach for the same slot. The one that comes second
+// finds its own id there, so the id is logged and it needs no other slot, also when no other slot
+// is left.
 test("two requests that put the same evidence when one slot is left both get the record", async () => {
   const kv = fakeKv();
   for (let slot = 1; slot <= 19; slot += 1) {
@@ -716,8 +716,8 @@ test("two requests that create one assessment at the same time log its id in one
   expect((await (await openRequest(kv)).listAssessments()).map((stored) => stored.id)).toEqual(["a_1"]);
 });
 
-// What a put stores is the JSON form of the record,
-// and a record whose JSON form could not be read back is refused before anything is written.
+// What a put stores is the JSON form of the record, and a record whose JSON form
+// could not be read back is refused before anything is written.
 const EVIDENCE_WITH_A_FIELD_TOO_MANY = { ...evidenceRecord("e_1"), trusted: true };
 
 const NOT_STORABLE: { name: string; put: (repo: Repository) => Promise<unknown> }[] = [
@@ -776,9 +776,9 @@ test("an optional property that is undefined is in no copy of the record: not in
   expect(await later.getArtifact("artifact-1")).toStrictEqual({ hash: "artifact-1", resource: { resourceType: "MedicationRequest", status: "active" } });
 });
 
-// A value that is read under a key has to be the record of that key.
-// The schedule: revision 1 of a finding says that it is revision 27, so an update that trusts the
-// record would write revision 28 and leave a gap that no reader crosses.
+// A value that is read under a key has to be the record of that key. Here revision 1 of a finding
+// says that it is revision 27, so an update that trusts the record would write revision 28 and
+// leave a gap that no reader crosses.
 test("a finding that is stored as revision 1 and says it is revision 27 is refused, and an update writes nothing", async () => {
   const store = fakeKv();
   await store.set(`${INITIAL}finding:f_1:r:1`, { ...finding("f_1"), revision: 27 });
@@ -830,8 +830,8 @@ test.each<{ name: string; key: string; value: unknown; read: (repo: Repository) 
   await expect(read(await openRequest(kv))).rejects.toBeInstanceOf(StoredValueError);
 });
 
-// A generation is "initial" or the 32 hexadecimal digits that
-// a reset writes, in lower case as randomBytes(16).toString("hex") gives them.
+// A generation is "initial" or the 32 hexadecimal digits that a reset writes, in lower case
+// as randomBytes(16).toString("hex") gives them.
 test.each(["g1", "Initial", "0000000000000000000000000000001", "000000000000000000000000000000001", "0000000000000000000000000000000g", "0000000000000000000000000000000A"])(
   "a generation key that holds %j is refused when the repository is opened",
   async (generation) => {
@@ -862,8 +862,8 @@ test("a stored spec with an element whose min is greater than its max is refused
   await expect((await openRequest(kv)).getSpec("spec-1")).rejects.toBeInstanceOf(StoredValueError);
 });
 
-// Reads of one key that are under way at the same time share one
-// read of KVS, and the end of a log is searched for ten slots at a time, as readLog reads.
+// Reads of one key that are under way at the same time share one read of KVS, and the end of a log
+// is searched for ten slots at a time, as readLog reads.
 test("two reads of one record that are under way at the same time cost one read of KVS", async () => {
   const store = fakeKv();
   await (await openRequest(store)).putSpec(specSnapshot("spec-1"));
@@ -1087,9 +1087,8 @@ test.each(KVS_ERRORS_WITH_THEIR_KEY)("the error for $name has the key $key", asy
   expect(rejection).toBeInstanceOf(RepositoryError);
 });
 
-// Review, finding 6. An error of KVS itself says nothing about the key
-// it was for. The repository wraps it in an error of its own that has the key, and keeps the
-// first error as the cause.
+// An error of KVS itself says nothing about the key it was for. The repository wraps
+// it in an error of its own that has the key, and keeps the first error as the cause.
 const OUTAGE = new Error("synthetic outage");
 
 function kvThatFails(inner: KvLike, call: "get" | "set", failingKey: string): KvLike {
@@ -1136,9 +1135,9 @@ test.each<{ name: string; call: "get" | "set"; key: string; attempt: (kv: KvLike
   expect(rejection).toBeInstanceOf(RepositoryError);
 });
 
-// The storage model gives a log two slots for each record that it may
-// list, and a write that failed keeps its slot. Whether a create fits is therefore a question of
-// the slots too, and it is asked without a write.
+// The storage model gives a log two slots for each record that it may list, and a write that failed
+// keeps its slot. Whether a create fits is therefore a question of the slots too, and it is asked
+// without a write.
 async function storeWithEvidenceSlotsTaken(slots: number): Promise<KvLike> {
   const kv = fakeKv();
   for (let slot = 1; slot <= slots; slot += 1) {

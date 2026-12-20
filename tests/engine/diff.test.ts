@@ -50,8 +50,8 @@ test("US Core 3.1.1 → 6.1.0 relaxes requester and adds supported us-core-21", 
   expect(changes).toContainEqual({ type: "CONDITION_CHANGED", elementId: REQ, from: [], to: ["us-core-21"] });
 });
 
-// "*" counts as infinite. The first two rows are the plan's. In the
-// last two rows both upper bounds are numbers above 1.
+// "*" counts as infinite. The first two rows are the plan's. In the last two rows both
+// upper bounds are numbers above 1.
 const DIRECTION_CASES: { name: string; from: Card; to: Card; direction: string }[] = [
   { name: "1..1 → 0..*", from: { min: 1, max: 1 }, to: { min: 0, max: "*" }, direction: "RELAXED" },
   { name: "0..1 → 1..*", from: { min: 0, max: 1 }, to: { min: 1, max: "*" }, direction: "MIXED" },
@@ -111,8 +111,8 @@ test("an invariant whose human text alone differs is not reported", () => {
   expect(diffSnapshots(s610, withInvariantField(raw610, "us-core-21", "human", "reworded"))).toEqual([]);
 });
 
-// Us-core-21 on a second element is no longer the registered invariant, so
-// resolveConstraint stops evaluating requester, while expression and severity stay the same.
+// us-core-21 on a second element is no longer the registered invariant, so resolveConstraint stops
+// evaluating requester, while expression and severity stay the same.
 const usCore21AlsoOnIntent = normalizeSnapshot(withConstraintCopied(raw610, "us-core-21", ROOT, INTENT));
 
 test("an invariant that is no longer supported is reported as changed", () => {

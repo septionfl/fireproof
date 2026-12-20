@@ -14,10 +14,9 @@ import { gate } from "../helpers/gate";
 import { seqGen } from "../helpers/generation-ids";
 import { kvWithSetHook } from "../helpers/observed-kv";
 
-// Review of e461949, M1: the two cases that the reviewer reproduced with the import, the check,
-// the repository, the reader, the mapper and the fake of Teamwork Graph of this repository. A
-// check writes its run before its evidence, and a sync that reads between the two reads
-// the verdict of before the check with the time of the check.
+// Two cases, with the import, the check, the repository, the reader, the mapper and the fake of
+// Teamwork Graph of this repository. A check writes its run before its evidence, and a sync
+// that reads between the two reads the verdict of before the check with the time of the check.
 
 const SITE = "https://example.atlassian.net";
 const PROJECT = "10000";
@@ -112,9 +111,9 @@ async function connectedSiteWithTheSample(): Promise<Site> {
   };
 }
 
-// A run waits for a lease that another run holds until
-// a minute after its start. This run has a clock of its own, which goes on with its pauses, so its
-// wait ends and the clock of the site stays where the test set it.
+// A run waits for a lease that another run holds until a minute after its start.
+// This run has a clock of its own, which goes on with its pauses, so its wait ends and the clock of
+// the site stays where the test set it.
 function withAClockOfItsOwn(deps: ConnectorDeps, startsAt: string): ConnectorDeps {
   let time = Date.parse(startsAt);
   return {
@@ -131,10 +130,10 @@ function statusesOf(graph: FakeGraph): unknown[] {
   return graph.requests.updateTaskStatus.map((request) => [request.scanId, request.taskExecutionId, request.status, request.failureReason]);
 }
 
-// The first case of the review. Run A starts at 01:00:00 and run B at 01:00:01, both before the
-// check of 01:00:02. A reads case-t after the run of the check is stored and before its evidence
-// is; B reads after the check. In e461949 both sent the time of the check as the sequence number,
-// REVALIDATE first, and Teamwork Graph kept REVALIDATE.
+// The first case. Run A starts at 01:00:00 and run B at 01:00:01, both before the check of
+// 01:00:02. A reads case-t after the run of the check is stored and before its evidence is; B reads
+// after the check. If both sent the time of the check as the sequence number, REVALIDATE first,
+// Teamwork Graph would keep REVALIDATE.
 test("a run that read between the run and the evidence of a check does not leave the verdict of before the check", async () => {
   const site = await connectedSiteWithTheSample();
   const readOfA = gate();
@@ -170,10 +169,10 @@ test("a run that read between the run and the evidence of a check does not leave
   expect(site.sequenceOfCaseT()).toBe(1797555602001);
 });
 
-// The second case of the review. The check of 01:00:00 has written its run. Run A starts at
-// 01:00:01 and is held before it reads. Run B starts at 01:00:02 and reads before the evidence is
-// stored. A reads after the check and sends first. In e461949 B then sent REVALIDATE with the
-// greater number, and Teamwork Graph took it for the newer document.
+// The second case. The check of 01:00:00 has written its run. Run A starts at 01:00:01 and is held
+// before it reads. Run B starts at 01:00:02 and reads before the evidence is stored. A reads after
+// the check and sends first. If B then sent REVALIDATE with the greater number, Teamwork Graph
+// would take it for the newer document.
 test("a run that started later and read before the evidence of a check does not replace the verdict of after the check", async () => {
   const site = await connectedSiteWithTheSample();
   const readOfA = gate();

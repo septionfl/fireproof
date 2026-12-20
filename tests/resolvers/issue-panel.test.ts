@@ -73,10 +73,10 @@ test("the module of the project page is as it was before the panel", () => {
   expect(manifest).toContain("  - key: main\n    path: src/frontend/index.tsx\n");
 });
 
-// The panel needs no scope that the app did not have: the first four are the original scopes.
-// The connector adds the scopes of Teamwork Graph, and no scope of the Jira REST API.
-// Delete:object:jira is one of them again, because the platform requires the
-// three; the connector still deletes no document.
+// The panel needs no scope that the app did not have: the first four are
+// the original scopes. The connector adds the scopes of Teamwork Graph, and no scope of the Jira REST API.
+// Delete:object:jira is one of them again, because the platform requires the three; the
+// connector still deletes no document.
 test("the scopes of the manifest are the four of Task 1 and the three of Teamwork Graph", () => {
   const start = lines.indexOf("  scopes:");
   const end = lines.findIndex((line, index) => index > start && !line.startsWith("    - "));
@@ -205,11 +205,11 @@ async function caseTHasTheWorkItem(): Promise<void> {
   );
 }
 
-// @forge/resolver 2.0.2 gives a function the empty
-// object for a payload that is falsy (out/index.js: "payload || {}"), as it does for the eight
-// functions of the project page. The three tests below hold that behaviour of the SDK as it is
-// now; it is no rule of the app. A payload that the SDK made empty names nothing, so the project,
-// the issue and the permissions are still the ones of the context.
+// @forge/resolver 2.0.2 gives a function the empty object for a payload that is falsy
+// (out/index.js: "payload || {}"), as it does for the eight functions of the project page. The
+// three tests below hold that behaviour of the SDK as it is now; it is no rule of the app. A
+// payload that the SDK made empty names nothing, so the project, the issue and the permissions are
+// still the ones of the context.
 const FALSY_PAYLOADS = [false, 0, null, ""];
 
 test.each(FALSY_PAYLOADS)("the deployed issueFinding answers the payload %j as it answers the empty object, and writes nothing", async (payload) => {

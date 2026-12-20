@@ -96,10 +96,10 @@ test("the bundle of the README is imported as it is pasted, its two artifacts ha
   expect(await HANDLERS.runCheck(deps, request({ findingId: toRevalidate?.id }))).toEqual({ ok: true, data: { verdict: "CONFLICT", reasonCode: "CURRENT_CHECK_FAILED" } });
 });
 
-// The README says, artifact by artifact, what the sample holds
-// and which verdict it gets. A row of that table begins with the name of an artifact, and its
-// fourth cell is the verdict, in the words of the screen. The verdicts are the ones that the app
-// gives after "Load sample", so the table cannot say what the engine does not.
+// The README says, artifact by artifact, what the sample holds and which verdict it
+// gets. A row of that table begins with the name of an artifact, and its fourth cell is the
+// verdict, in the words of the screen. The verdicts are the ones that the app gives after "Load
+// sample", so the table cannot say what the engine does not.
 const ARTIFACTS_OF_THE_SAMPLE = ["plan-a", "order-b", "plan-c", "order-d", "order-e", "integration-f", "case-t"];
 
 function sampleRowsOfTheReadme(): (string | undefined)[][] {

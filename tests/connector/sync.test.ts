@@ -78,8 +78,8 @@ test("documents that Teamwork Graph rejects are counted", async () => {
   expect(counts).toEqual({ accepted: 118, rejected: 2, unreadableProjects: 0, unreadableFindings: 0 });
 });
 
-// A sync that did not end has the error that ended it and
-// what it had counted until then.
+// A sync that did not end has the error that ended it and what it had counted until
+// then.
 async function failureOf(sync: Promise<SyncCounts>): Promise<{ cause: unknown; counts: unknown }> {
   const failure: unknown = await sync.catch((error: unknown) => error);
   if (!(failure instanceof SyncFailed)) {
@@ -131,8 +131,7 @@ test("a refusal of a later batch ends the sync with what the batches before it c
   expect(counts).toEqual({ accepted: 99, rejected: 1, unreadableProjects: 2, unreadableFindings: 0 });
 });
 
-// A finding that the reader left out is a number of the
-// sync too.
+// A finding that the reader left out is a number of the sync too.
 test("the numbers of projects and of findings that could not be read are passed on", async () => {
   const { deps } = siteWith(findingsForGraph(1), 2, 3);
 
@@ -166,8 +165,8 @@ test("the document of a finding that is gone stays in Teamwork Graph", async () 
   expect(site.graph.requests.setObjects.map((request) => request.objects.length)).toEqual([3, 2]);
 });
 
-// DELETED deletes the record of the connection, and a get
-// of Forge storage is consistent. A sync reads the record before every batch.
+// DELETED deletes the record of the connection, and a get of Forge storage is
+// consistent. A sync reads the record before every batch.
 test("a sync of a connection that is not stored sends nothing", async () => {
   const { deps, graph } = siteWith(findingsForGraph(3));
 
@@ -177,8 +176,8 @@ test("a sync of a connection that is not stored sends nothing", async () => {
   expect(graph.requests.setObjects).toEqual([]);
 });
 
-// A record that is stored is not enough. DELETED writes a
-// tombstone first, and a CREATED after it stores the connection with another generation.
+// A record that is stored is not enough. DELETED writes a tombstone first, and a
+// CREATED after it stores the connection with another generation.
 test("a sync of a connection that has a tombstone sends nothing", async () => {
   const { deps, graph, kv } = siteWith(findingsForGraph(3));
   await kv.set(tombstoneKeyOf("connection-1"), { id: "deleted-1", deletedAt: 1797552000000 });
@@ -222,8 +221,8 @@ test("a sync whose connection is deleted while it runs sends no further batch", 
   expect(graph.requests.setObjects.map((request) => request.objects.length)).toEqual([100]);
 });
 
-// The generation is read again with a get before every batch and before
-// every write of state. The one write of a sync is the number of the run.
+// The generation is read again with a get before every batch and before every write of state.
+// The one write of a sync is the number of the run.
 test("the tombstone and the record of the connection are read before every batch and before the number of the run is written", async () => {
   const { deps, graph, kv } = siteWith(findingsForGraph(250));
   const steps: string[] = [];
@@ -288,9 +287,9 @@ test("a sync of one connection leaves the documents of another", async () => {
   expect(site.graph.documentIdsOf("connection-10")).toEqual([documentId(0), documentId(1)]);
 });
 
-// Review of f1fc994, M1: a verdict changes without a new stored time when a check run is read
-// before its evidence, or with another version of the evaluator. The fake of Teamwork Graph keeps
-// the document with the greater sequence number, as Teamwork Graph is documented to.
+// A verdict changes without a new stored time when a check run is read before its evidence, or with
+// another version of the evaluator. The fake of Teamwork Graph keeps the document with the greater
+// sequence number, as Teamwork Graph is documented to.
 test("a verdict that changed without a new stored time replaces the document at the next sync", async () => {
   const site = siteWith(findingsForGraph(1));
   await syncFindings(site.deps, CONNECTION_1);
@@ -341,8 +340,8 @@ test("a finding that changed is sent again under the same id, with its new conte
   });
 });
 
-// Every document of a sync is sent with
-// the one number of the sync, also a document that did not change.
+// Every document of a sync is sent with the one number of the sync, also a document
+// that did not change.
 test("every document is sent at every sync, with the number of that sync", async () => {
   const site = siteWith(findingsForGraph(2));
   await syncFindings(site.deps, CONNECTION_1);
@@ -356,8 +355,7 @@ test("every document is sent at every sync, with the number of that sync", async
   ]);
 });
 
-// Review of e461949, M1: two syncs can read the same clock, and the clock of one function can be
-// behind that of another.
+// Two syncs can read the same clock, and the clock of one function can be behind that of another.
 test.each([
   { clock: "did not move", at: MIDNIGHT },
   { clock: "is behind", at: "2026-12-17T23:55:00.000Z" },
@@ -430,8 +428,8 @@ test("a sync whose connection gets a tombstone while a batch is sent sends no fu
   expect(site.graph.requests.setObjects.map((request) => request.objects.length)).toEqual([100]);
 });
 
-// A run stores its number in one record
-// of its connection, read with a get, before its first batch.
+// A run stores its number in one record of its connection, read with a get, before
+// its first batch.
 test("a run stores its number in the record of its connection before it sends its first batch", async () => {
   const site = siteWith(findingsForGraph(150));
   const steps: string[] = [];

@@ -36,22 +36,22 @@ test("the prompt has the sentences of the plan, and the name that was decided fo
   expect(manifest).toContain('SIMULATED: "simulated evidence from the demo data"');
 });
 
-// The agent passes a project key that the user named, calls the action without one
-// otherwise, and asks only when the action says that it knows no project.
-// On 14 Dec: a key that stood beside another question was asked for a second time.
+// The agent passes a project key that the user named, calls the action without one otherwise,
+// and asks only when the action says that it knows no project. Decided 14 Dec: a key that stands
+// beside another question is not asked for a second time.
 test("the prompt says when the agent asks for the Jira project key, and that a key anywhere in a message is not asked for again", () => {
   expect(manifest).toContain("If the user names a Jira project key anywhere in a message, also next to another question, pass it as projectKey and do not ask for it again.");
   expect(manifest).toContain("If the action answers that no Jira project is known, ask the user for the Jira project key");
 });
 
-// On 14 Dec: the agent put codes in brackets behind the labels.
+// Decided 14 Dec, after a try in Rovo Chat: the agent put codes in brackets behind the labels.
 test("the prompt keeps the codes themselves out of an answer", () => {
   expect(manifest).toContain(
     "Never show the codes themselves in an answer (for example REVALIDATE, NEEDS_ACTION, EVIDENCE_INSUFFICIENT or SIMULATED), not even in brackets; show only the label or the text that the glossary gives for them.",
   );
 });
 
-// On 14 Dec: the agent gave "from version 3.1.1 to 6.1.0" to the
+// Decided 14 Dec, after a try in Rovo Chat: the agent gave "from version 3.1.1 to 6.1.0" to the
 // finding of the synthetic specification too.
 test("the prompt gives versions to a finding of the published specification only", () => {
   expect(manifest).toContain(
@@ -65,7 +65,7 @@ test("the prompt names a custom specification with the note that its source is n
   expect(manifest).toContain('For a finding whose specLabel is CUSTOM, say "a custom specification (source not verified)" and give no version.');
 });
 
-// On 14 Dec: for a project that was not found the agent did not
+// Decided 14 Dec, after a try in Rovo Chat: for a project that was not found the agent did not
 // suggest opening ContextGuard. The one answer that is followed by a question, not by the
 // suggestion, is the one asking for a project key.
 test("the prompt ends every error with the suggestion to open ContextGuard, except the one that asks for a project", () => {
@@ -75,16 +75,16 @@ test("the prompt ends every error with the suggestion to open ContextGuard, exce
   );
 });
 
-// The prompt had the agent call the action and did
-// not hold its answer to what the action gives. The sentences are the reviewer's, word for word.
+// The prompt holds the answer of the agent to what the action gives, in the sentences
+// that the UI quotes, word for word.
 test("the prompt holds an answer to the latest result of the action and the glossary", () => {
   expect(lines).toContain(
     "        Answer only from the latest action result and the glossary below. If the requested information is absent, say that ContextGuard does not provide it. Do not fill gaps using general knowledge, earlier project results, or assumptions.",
   );
 });
 
-// A work item can be Done and not be counted, for
-// one that was made for an earlier revision of its artifact. The finding says which it is.
+// A work item can be Done and not be counted, for one that was made for an earlier
+// revision of its artifact. The finding says which it is.
 test("the prompt calls a work item Done in Jira but not verified only for a finding that the action marks", () => {
   expect(manifest).toContain('Call a work item "Done in Jira but not verified" only when doneInJiraNotVerified is true for its finding.');
 });

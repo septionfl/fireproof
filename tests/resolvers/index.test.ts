@@ -60,8 +60,8 @@ test("a deployed handler asks Jira as the user for the permissions, and reads an
   expect(storage.stored.get("v1:p:10000:generation")).toMatch(/^[0-9a-f]{32}$/);
 });
 
-// @forge/resolver 2.0.2 gives a handler {} in the
-// place of a payload that is false, so a schema that takes {} would take false for a confirmation.
+// @forge/resolver 2.0.2 gives a handler {} in the place of a payload that is false,
+// so a schema that takes {} would take false for a confirmation.
 test("the deployed resetDemo refuses a payload that is false, and writes no generation", async () => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   const storage = fakeForgeStorage();

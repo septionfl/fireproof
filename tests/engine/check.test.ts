@@ -78,7 +78,7 @@ test("not a resource", () => {
 });
 
 // The resource must be an object. The top value of JSON text can also be null or an
-// array, and neither is one. No test covered the two before the mutation run.
+// array, and neither is one.
 test.each([
   { name: "null", resource: null },
   { name: "an array of resources", resource: [mr({})] },
@@ -134,11 +134,10 @@ test.each([
 });
 
 // Reference is a string with the pattern ^[A-Z][A-Za-z]+\/[A-Za-z0-9\-.]{1,64}$. A string
-// that only starts like a URL and cannot be parsed as one is not an absolute URL.
-// A pattern reads an array of one string as that string, so the second row fails when
-// the type of reference is not checked.
-// A URL parser drops whitespace at both ends of its input, so a reference that has some is no
-// absolute URL as it is written (decided 9 Dec).
+// that only starts like a URL and cannot be parsed as one is not an absolute URL. A pattern reads
+// an array of one string as that string, so the second row fails when the type of reference is not
+// checked. A URL parser drops whitespace at both ends of its input, so a reference that has some is
+// no absolute URL as it is written (decided 9 Dec, "Catatan per task").
 test.each([
   { name: "a URL that cannot be parsed", requester: { reference: "https://[broken" } },
   { name: "a space before a URL", requester: { reference: " https://example.org/Practitioner/s1" } },
@@ -206,8 +205,8 @@ test("a value of a complex type without a validator is not counted", () => {
   expect(observeElement(mr({ category: [{ text: "x" }] }), CATEGORY)).toEqual({ kind: "INVALID_SHAPE", detail: "TYPE_NOT_SUPPORTED" });
 });
 
-// A type that the engine cannot validate is refused before the data is
-// read, so that it never gets a count, not even 0. The second row has another fault in its data.
+// A type that the engine cannot validate is refused before the data is read, so that it never gets
+// a count, not even 0. The second row has another fault in its data.
 test.each<{ name: string; resource: unknown }>([
   { name: "no such element in the resource", resource: mr({}) },
   { name: "a pair beside the element", resource: mr({ _category: { id: "x" } }) },
@@ -258,8 +257,8 @@ test("a value of a primitive type that the plan does not list is not counted", (
     detail: "UNSUPPORTED_PRIMITIVE_TYPE" });
 });
 
-// The same for a primitive type. The first three rows are the cases
-// that the decision names, and the last two have another fault in their data.
+// The same for a primitive type. The first three rows are the cases that the decision names, and
+// the last two have another fault in their data.
 const BINARY = primitive("base64Binary");
 const BINARIES: ElementConstraint = { ...BINARY, max: "*", representation: "ARRAY" };
 
@@ -326,8 +325,8 @@ test.each<{ name: string; resource: unknown; expected: Observation }>([
   expect(observeElement(resource, URIS)).toEqual(expected);
 });
 
-// The same JSON rule applies to primitive elements. No test failed when the mutation run took the
-// JSON form of a primitive from max.
+// The same JSON rule applies to primitive elements: without this test the JSON form of a primitive could be
+// taken from max, and no test would fail.
 test("an array of primitives that is limited to 0..1 is still read as an array", () => {
   expect(observeElement(mr({ instantiatesUri: [PROTOCOL_A, PROTOCOL_B] }), { ...URIS, max: 1 })).toEqual({ kind: "EXACT", count: 2 });
 });

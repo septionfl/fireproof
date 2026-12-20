@@ -152,7 +152,7 @@ test("the first run of the scheduled task sends the findings of the site to Team
   expect(logged(info)).toEqual([{ handler: "taskRunner", accepted: 7, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 }]);
 });
 
-// The id of a connection is not held to letters, digits,
+// From ids seen on a tenant: the id of a connection is not held to letters, digits,
 // dot, underscore and hyphen. It goes to Teamwork Graph as it came, and no stored key holds it.
 test("a connection id with colons and a slash reaches Teamwork Graph under that id, at Connect and in a run", async () => {
   const runtime = forgeRuntime();
@@ -208,9 +208,8 @@ test("a run of the scheduled task syncs and reports its status under the ids of 
   });
 });
 
-// The ids of a scan and of
-// an execution have no documented form. The connector gives them back as they came, and holds
-// neither in a key.
+// Through the entry and the SDK: the ids of a scan and of an execution have no
+// documented form. The connector gives them back as they came, and holds neither in a key.
 test("a run under ids with colons and other characters that leave a path whole reports its status under those ids", async () => {
   const runtime = forgeRuntime();
   vi.spyOn(console, "info").mockImplementation(() => undefined);
@@ -301,9 +300,9 @@ test("a site that neither the gateway nor Jira names sends nothing and is logged
   ]);
 });
 
-// Review of e461949, Minor 2: the reason of a failure, with the answer of the gateway going
-// through @forge/teamwork-graph 5.5.0. HTTP 408 is a timeout of the request, which a later try
-// can pass (RFC 9110, section 15.5.9).
+// The reason of a failure, with the answer of the gateway going through @forge/teamwork-graph
+// 5.5.0. HTTP 408 is a timeout of the request, which a later try can pass (RFC 9110, section
+// 15.5.9).
 test.each([
   { status: 400, failureReason: "NON_RETRYABLE_ERROR" },
   { status: 401, failureReason: "UNAUTHORIZED" },

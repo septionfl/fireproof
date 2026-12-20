@@ -209,9 +209,9 @@ test.each([
   expect(walkFrom(REPOSITORY_ROOT, file).builtinImports).toEqual([]);
 });
 
-// The walk follows the compiler, so for a JavaScript file with a declaration
-// file beside it it would read the declarations, and it sees no import that a JSDoc comment
-// writes. Neither case can come up while src/ holds no JavaScript.
+// The walk follows the compiler, so for a JavaScript file with a declaration file beside it it
+// would read the declarations, and it sees no import that a JSDoc comment writes. Neither case can
+// come up while src/ holds no JavaScript.
 test("src holds no JavaScript file", () => {
   const javaScriptFiles = readdirSync(join(REPOSITORY_ROOT, "src"), { recursive: true, encoding: "utf8" }).filter((file) =>
     /\.(js|mjs|cjs|jsx)$/.test(file),

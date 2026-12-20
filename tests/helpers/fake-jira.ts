@@ -15,7 +15,8 @@ export type FakeJira = {
   failNextCreateAfterItStored(error: Error): void;
 };
 
-// The names of the statuses of the spike, by their category.
+// The names of the statuses that the spike saw, by their
+// category.
 const STATUS_NAMES: Record<IssueStatus["category"], string> = { new: "To Do", indeterminate: "In Progress", done: "Done" };
 
 const REMEDIATION_LABEL = /^cg-[0-9a-f]{12}$/;

@@ -225,8 +225,8 @@ test("the options of the Select are the assessments newest first, each with its 
   expect(assessmentOptions([], "en-GB", "UTC")).toEqual([]);
 });
 
-// Labels that would be the same have the time with its
-// second, and the other labels stay as they are.
+// Labels that would be the same have the time with its second, and the other labels
+// stay as they are.
 test("two assessments with one name in one minute have the second in the time of their options", () => {
   const listed = [tightening("a_1", "2026-12-12T03:01:00.000Z"), SAMPLE_OF_03_00, tightening("a_2", "2026-12-12T03:01:25.000Z")];
 
@@ -315,8 +315,8 @@ test.each([
   expect(isTooLargeToRevalidate(findingId, revisionJson)).toBe(isTooLarge);
 });
 
-// The UI pass from here on. Every text and every order
-// below is the one of that spec.
+// The UI pass from here on. Every text and every order below is the
+// one of that spec.
 
 function findingRow(id: string, verdict: Verdict, artifactName: string, elementId: string): FindingRow {
   return { id, verdict, artifactName, elementId, reasonCode: "EVIDENCE_INSUFFICIENT", basis: null, explanation: "", stale: false, workItem: "NONE" };
@@ -504,16 +504,16 @@ test("a time without a locale and a zone is the one of the reader", () => {
   expect(formatTime("2026-12-17T03:42:00.000Z")).toBe(ofTheReader);
 });
 
-// A day that the calendar does not have is no time. Date
-// reads 30 February as 2 March, and 29 February of 2026, which is no leap year, as 1 March. A text
-// that does not begin with a day in the stored form has no day to check, and is no time.
+// A day that the calendar does not have is no time. Date reads 30 February as 2 March,
+// and 29 February of 2026, which is no leap year, as 1 March. A text that does not begin with a day
+// in the stored form has no day to check, and is no time.
 test.each(["", "not a time", "2026-13-45T00:00:00.000Z", "2026-02-30T03:42:00.000Z", "2026-02-29T03:42:00.000Z", "12/17/2026", "0000-01-01T03:42:00.000Z"])("a text that is no time is shown as it is: %j", (text) => {
   expect(formatTime(text)).toBe(text);
   expect(formatTime(text, "en-US", "UTC")).toBe(text);
 });
 
-// Date.UTC reads the years 0 to 99 as 1900 to
-// 1999, so a day of the years 0001 to 0099 was taken for a day that the calendar does not have.
+// Date.UTC reads the years 0 to 99 as 1900 to 1999, so a day of the years 0001 to 0099
+// would be taken for a day that the calendar does not have.
 // A stored time has a year from 0001 to 9999, so the year 0000 is no time.
 test.each(["0001-01-01T03:42:00.000Z", "0099-02-28T03:42:00.000Z"])("a time of a year before 0100 is shown as Intl.DateTimeFormat shows it: %s", (iso) => {
   const direct = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(new Date(iso));
@@ -535,8 +535,8 @@ test("the claim of a cell can break after every dot, and reads as before", () =>
   expect(breakableClaim("MedicationRequest.dosageInstruction").replaceAll("\u200B", "")).toBe("MedicationRequest.dosageInstruction");
 });
 
-// The two claims of the sample have a name that a reader
-// understands, word for word. Any other path has none, and is shown as it is.
+// The two claims of the sample have a name that a reader understands, word for word.
+// Any other path has none, and is shown as it is.
 test("claimName names the requester and the dosage instructions, and no other path", () => {
   expect(claimName("MedicationRequest.requester")).toBe("Who requested the medication");
   expect(claimName("MedicationRequest.dosageInstruction")).toBe("Dosage instructions");
@@ -561,12 +561,12 @@ test("claimHeading names a claim in its artifact by its name, or by its path whe
   expect(claimHeading("MedicationRequest.intent", "x")).toBe("MedicationRequest.intent in x");
 });
 
-// The question that the button of the assessment page
-// hands to the agent, word for word, and the agent that it opens.
+// The question that the button of the assessment page hands to the agent, word for
+// word, and the agent that it opens.
 test("the question for the agent names the Jira project by its key", () => {
   expect(questionForAgent("MHI")).toBe("Summarize the ContextGuard assessment for Jira project MHI: which claims need action, and which work items are Done in Jira but not verified.");
 });
 
-test("the agent that the page opens has the key and the name of the coordinator's message", () => {
+test("the agent that the page opens has the key and the name that D-54 part E gives", () => {
   expect(ASSURANCE_AGENT).toStrictEqual({ agentKey: "contextguard-assistant", agentName: "ContextGuard Assurance Agent" });
 });

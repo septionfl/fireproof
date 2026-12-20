@@ -8,9 +8,9 @@ import { R311, R610 } from "../helpers/sample-constraints";
 type Outcome = "PASS" | "FAIL";
 type Row = { intent: string; requester: "present" | "absent"; r311: Outcome; r610: Outcome };
 
-// Reference cases from the source. The audit reviewer derived this table from the
-// official pages of US Core 3.1.1 and 6.1.0 (audit §6.2). It is not a benchmark that a third party
-// validated (V12 §17.3).
+// Reference cases from the source. The table comes from the official pages of US Core
+// 3.1.1 and 6.1.0, as the audit of the plan derived it (audit §6.2). It is not a benchmark that a
+// third party validated (V12 §17.3).
 const TRUTH_TABLE: Row[] = [
   { intent: "plan", requester: "present", r311: "PASS", r610: "PASS" },
   { intent: "plan", requester: "absent", r311: "FAIL", r610: "PASS" },

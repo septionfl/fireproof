@@ -49,8 +49,8 @@ test("the windows of the test are the ones that the lease counts", () => {
   expect(Date.parse(START_OF_A_WINDOW) % LEASE_MS).toBe(0);
 });
 
-// One key for the lease, written to be new, with its owner and its end.
-// The function of the task runner has 900 seconds (manifest.yml), and a lease lasts 16 minutes.
+// One key for the lease, written to be new, with its owner and its end. The function of the task
+// runner has 900 seconds (manifest.yml), and a lease lasts 16 minutes.
 test("work runs under a lease of the window of its time, which holds its owner and its end, and the lease is gone after it", async () => {
   const { deps, kv, notReleased, at } = leases();
   at(after(5 * MINUTE));
@@ -153,8 +153,8 @@ test("of two runs at the same time on the two sides of the end of a window, at m
   expect(leaseKeysOf(kv)).toEqual([]);
 });
 
-// A lease that was left behind, as by a function that was stopped, ends by
-// itself. Nobody takes it over, and nobody deletes it but the storage.
+// A lease that was left behind, as by a function that was stopped, ends by itself. Nobody takes it
+// over, and nobody deletes it but the storage.
 test("a lease that was left behind refuses a run until its end, and no run deletes it", async () => {
   const { deps, kv, at } = leases();
   const leftBehind = leaseKeyOf("connection-1", WINDOW);
@@ -186,8 +186,8 @@ test("the lease is released when the work fails, and the error of the work is th
   expect(notReleased).toEqual([]);
 });
 
-// Review of e461949, Minor 1: a failed release is reported apart and takes the place of neither
-// the result nor the error of the work.
+// A failed release is reported apart and takes the place of neither the result nor the error of the
+// work.
 test("a release that fails is reported apart, and the result of the work stays", async () => {
   const kv = fakePrefixKv();
   const outage = new Error("synthetic outage of the storage");

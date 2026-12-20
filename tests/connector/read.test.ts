@@ -123,9 +123,9 @@ test("a project whose stored data cannot be read is counted, and the other proje
   expect(new Set(findings.map((given) => given.projectId))).toEqual(new Set(["10001"]));
 });
 
-// Review of f1fc994, M2: that KVS failed says nothing of what a project holds. Such a read ends
-// with the error of the repository, so that the sync fails and is tried again; the project is
-// not counted as one whose data cannot be read.
+// That KVS failed says nothing of what a project holds. Such a read ends with the error of the
+// repository, so that the sync fails and is tried again; the project is not counted as one whose
+// data cannot be read.
 test("a failure of the storage ends the read with a StorageError, and counts no project as unreadable", async () => {
   const kv = fakePrefixKv();
   await projectWithTheSample(kv, "10000");
@@ -172,11 +172,10 @@ async function idOfCaseT(kv: PrefixKv): Promise<string> {
   return (await read(kv)).findings.find((given) => given.finding.artifactName === "case-t")?.finding.id ?? "";
 }
 
-// The id of a finding becomes part of the id of its
-// document, and the schema of a stored finding takes any text as the id. An import gives a
-// finding the id f_ and 32 hex digits, which is the form that the resolvers take
-// (src/resolvers/handlers.ts). The view of an
-// assessment reads every finding that the assessment names under a key that holds its id, so an
+// The id of a finding becomes part of the id of its document, and the schema of a
+// stored finding takes any text as the id. An import gives a finding the id f_ and 32 hex digits,
+// which is the form that the resolvers take (src/resolvers/handlers.ts). The view of
+// an assessment reads every finding that the assessment names under a key that holds its id, so an
 // assessment that names a finding by an id of another form is not read at all. Each of its seven
 // findings is counted. The storage of the test refuses a key as Forge storage does.
 test.each([
@@ -196,9 +195,9 @@ test.each([
   expect({ unreadableFindings, unreadableProjects }).toEqual({ unreadableFindings: 7, unreadableProjects: 0 });
 });
 
-// Review of e461949, Minor 3: Forge storage refuses a key with a character outside its set. In
-// e461949 the reader put the id that an assessment names into the key of a finding before it
-// looked at the id, and the error of that one key ended the read of every project.
+// Forge storage refuses a key with a character outside its set. A reader that put the id that an
+// assessment names into the key of a finding before it looked at the id would end the read of every
+// project with the error of that one key.
 test("an id that Forge storage refuses in a key is put into no key, and the other project is read", async () => {
   const kv = fakePrefixKv();
   await projectWithTheSample(kv, "10000");

@@ -16,8 +16,7 @@ function storageThatFails(failures: number): { kv: { get(key: string): Promise<u
   };
 }
 
-// A read is tried at most three times,
-// with a short pause between two tries.
+// A read is tried at most three times, with a short pause between two tries.
 test.each([
   { failures: 0, reads: 1, pauses: [] },
   { failures: 1, reads: 2, pauses: [200] },

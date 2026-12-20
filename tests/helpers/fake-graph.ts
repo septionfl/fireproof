@@ -22,15 +22,14 @@ export type FakeGraph = {
 
 const MAX_PER_REQUEST = 100;
 
-// Teamwork Graph as @forge/teamwork-graph 5.5.0 gives it: an operation checks its request before
-// it sends it and throws when the request is not valid (out/utils/validators.js), and answers a
+// Teamwork Graph as @forge/teamwork-graph 5.5.0 gives it: an operation checks its request before it
+// sends it and throws when the request is not valid (out/utils/validators.js), and answers a
 // refusal of the platform with an error text and never with a throw (out/utils/error-handling.js).
 // Every operation yields one tick first, so two syncs at the same time interleave.
 //
 // An object with a greater updateSequenceNumber replaces the one that is held, as
-// the reference of the Document object says. One with the same number or a smaller one is
-// accepted and changes nothing; that reading is the original, and what Teamwork Graph does
-// with such an object is not proven on a tenant.
+// the reference of the Document object says. One with the same number or a smaller one is accepted
+// and changes nothing. What Teamwork Graph does with such an object is not proven on a tenant.
 export function fakeGraph(): FakeGraph {
   const documents = new Map<string, Map<string, SentObject>>();
   const requests: Requests = { setObjects: [], scheduleOrUpdateTask: [], updateTaskStatus: [] };

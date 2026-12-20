@@ -397,9 +397,8 @@ const INVALID_BUNDLES: { name: string; bundle: unknown; message?: RegExp }[] = [
     }),
     message: /^Revision must be a MedicationRequest resource\.$/,
   },
-  // The artifact of a mapping is a resource of the
-  // type that the claim is about. An artifact is one resource through all its revisions, so every
-  // revision has that type.
+  // The artifact of a mapping is a resource of the type that the claim is about. An
+  // artifact is one resource through all its revisions, so every revision has that type.
   {
     name: "a mapping of a Patient artifact to a claim about a MedicationRequest",
     bundle: xOnly({ artifacts: [{ name: "x", revisions: [{ resourceType: "Patient" }] }], evidence: [] }),
@@ -536,9 +535,9 @@ test("unapproved custom import is untrusted", async () => {
   ]);
 });
 
-// Evidence that is not trusted is left out before
-// the rest is weighed, so a trusted check beside it counts as it does alone. Answer 5 of
-// docs/JUDGE_QA.md says "Insufficient context" only where none of the evidence is trusted.
+// Evidence that is not trusted is left out before the rest is weighed, so a trusted
+// check beside it counts as it does alone. Answer 5 of docs/JUDGE_QA.md says "Insufficient context"
+// only where none of the evidence is trusted.
 test("a trusted check beside an unapproved custom import retains the evidence", async () => {
   const repo = new MemoryRepository();
   const bundle = tighteningWith({
@@ -882,9 +881,9 @@ function openRequest(kv: KvLike): Promise<Repository> {
   return openKvsRepository(kv, "10000", seqGen());
 }
 
-// Review, finding 1. The caller keeps the object that it gave, and the
-// import waits for the repository before it writes. What is stored must be what was hashed and
-// checked, whatever the caller does to its object in the meantime.
+// The caller keeps the object that it gave, and the import waits for the repository
+// before it writes. What is stored must be what was hashed and checked, whatever the caller does to
+// its object in the meantime.
 test("an input that changes while the import waits for the repository does not change what is stored", async () => {
   const inner = new MemoryRepository();
   const revision = medicationRequest({ intent: "order", dosageInstruction: [{ text: "Synthetic: once daily" }] });
@@ -906,8 +905,8 @@ test("an input that changes while the import waits for the repository does not c
   expect(evidence?.proven).toEqual({ kind: "EXACT", count: 1, intent: "order" });
 });
 
-// Review, finding 2. A limit that can be known before the first write
-// is checked before it, so an import that cannot finish leaves nothing behind.
+// A limit that can be known before the first write is checked before it, so an import
+// that cannot finish leaves nothing behind.
 function largeBundle(source: unknown, target: unknown): Record<string, unknown> {
   return {
     name: "Synthetic large definitions",
@@ -978,8 +977,8 @@ test("a run that a bundle gives twice in the same way is one evidence record", a
   expect(await repo.listEvidence(assessmentId, "y")).toHaveLength(1);
 });
 
-// Review, findings 3 and 4. The id of evidence says which run it is and
-// not who brought it in, so a second admin who repeats an import meets the records of the first.
+// The id of evidence says which run it is and not who brought it in, so a second
+// admin who repeats an import meets the records of the first.
 const SECOND_ACTOR: Actor = { accountId: "synthetic-account-2" };
 
 function attestedBundle(seedCount: number): Record<string, unknown> {
@@ -1110,9 +1109,8 @@ test("the id of evidence does not depend on who approved it", () => {
   expect(evidenceIdFor({ ...attested, provenance: { origin: "SIMULATED", executionRef: run.executionRef, executedAt: run.executedAt } })).not.toBe(id);
 });
 
-// The time of a run is an instant, and the bundle may write
-// it with a zone or with fewer digits. What is stored, and what the ids are made of, is the
-// canonical form of that instant.
+// The time of a run is an instant, and the bundle may write it with a zone or with fewer
+// digits. What is stored, and what the ids are made of, is the canonical form of that instant.
 test("the time of an attested run is stored in its canonical form, also when the bundle gives it with a zone", async () => {
   const repo = new MemoryRepository();
   const bundle = { ...attestedBundle(1), evidence: [importSeed("y", SYNTHETIC, DOSAGE, { executedAt: "2025-11-03T07:00:00+07:00" })] };
@@ -1144,9 +1142,8 @@ test("an import whose clock is finer than a millisecond is refused before anythi
   expect(observed.writes).toEqual([]);
 });
 
-// The assessment log has 20 slots for ten assessments,
-// and an import that fails at its last write keeps its slot. Twenty such imports leave no
-// assessment and no slot.
+// the assessment log has 20 slots for ten assessments, and an import that fails
+// at its last write keeps its slot. Twenty such imports leave no assessment and no slot.
 test("an import is refused before its first write when every slot of the assessment log is taken by imports that failed", async () => {
   const store = fakeKv();
   const failingAtTheCommit = kvWithSetHook(store, (key) =>
@@ -1167,10 +1164,10 @@ test("an import is refused before its first write when every slot of the assessm
   expect(observed.sets).toHaveLength(0);
 });
 
-// Request B stores the evidence of the same bundle
-// between the moment request A saw that it was not stored and A's own write of it, and then fails
-// before it writes a finding. A's write meets a key that exists. The record there is the same
-// evidence, so A goes on with it, and the approver stays the one of the record: B.
+// Request B stores the evidence of the same bundle between the moment request A saw
+// that it was not stored and A's own write of it, and then fails before it writes a finding. A's
+// write meets a key that exists. The record there is the same evidence, so A goes on with it, and
+// the approver stays the one of the record: B.
 test("an import whose evidence another request stores first, while the import is writing it, goes on with that record and its approver", async () => {
   const store = fakeKv();
   const failingAtTheFindings = kvWithSetHook(store, (key) =>
@@ -1198,11 +1195,10 @@ test("an import whose evidence another request stores first, while the import is
   expect(liveVerdictsOf(view.findings)).toEqual([{ artifact: "y", verdict: "REVALIDATE", reasonCode: "EVIDENCE_INSUFFICIENT", basis: "ADMIN_ATTESTED" }]);
 });
 
-// The same finding in the reviewer's own order.
-// Request A has read that no evidence is stored, and it is held before it
-// enters putEvidence. Request B imports the same bundle as a second admin, stores the attestation
-// and fails before it writes a finding. A goes on: the repository gives it B's record, and the
-// approver stays B.
+// The same case in another order. Request A has read that no evidence is stored, and it is held
+// before it enters putEvidence. Request B imports the same bundle as a second admin, stores the
+// attestation and fails before it writes a finding. A goes on: the repository gives it B's record,
+// and the approver stays B.
 test("an import that is held before putEvidence goes on with the record that another request stored meanwhile, and keeps its approver", async () => {
   const store = fakeKv();
   const failingAtTheFindings = kvWithSetHook(store, (key) =>
@@ -1230,9 +1226,8 @@ test("an import that is held before putEvidence goes on with the record that ano
   expect(liveVerdictsOf(view.findings)).toEqual([{ artifact: "y", verdict: "REVALIDATE", reasonCode: "EVIDENCE_INSUFFICIENT", basis: "ADMIN_ATTESTED" }]);
 });
 
-// Review, finding 5. This test changes what the first call gave, so it is
-// the last one of the file: before the fix the change reached the JSON modules that every call
-// shares.
+// This test changes what the first call gave, so it is the last one of the file: if
+// the sample were not a new copy, the change would reach the JSON modules that every call shares.
 test("the sample bundle is a new copy at every call", async () => {
   const first = buildSampleBundle();
   for (const artifact of first.artifacts) {

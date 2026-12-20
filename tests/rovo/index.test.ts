@@ -94,8 +94,8 @@ test("the deployed function of the action asks Jira as the user and answers from
   expect(runtime.jiraTargets.slice(targetsBefore)).toEqual([AS_USER, AS_USER, AS_USER]);
 });
 
-// The promise of
-// the function was rejected with an error whose message, and whose key, name the custom artifact.
+// At the function that Forge calls: the promise of the function is rejected with an
+// error whose message, and whose key, name the custom artifact.
 test("the deployed function answers a failed read of the storage with the fixed text, and logs it once", async () => {
   const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
   const runtime = forgeRuntime();

@@ -235,10 +235,10 @@ test("UPDATED of a connection that is not stored fails, stores nothing and sched
   expect(lines).toEqual([{ handler: "onConnectionChange", error: "ConnectionGone" }]);
 });
 
-// Review of 7a9eef4, Minor 2: a CREATED whose write of the TaskInfo failed has stored the
-// connection and scheduled nothing. In 7a9eef4 an UPDATED after it scheduled the task, and every
-// run of it then failed with ENTITY_NOT_FOUND. UPDATED schedules only
-// a task whose TaskInfo is stored and names the connection, and still writes nothing.
+// A CREATED whose write of the TaskInfo failed has stored the connection and scheduled nothing. If
+// an UPDATED after it scheduled the task, every run of the task would fail with ENTITY_NOT_FOUND.
+// UPDATED schedules only a task whose TaskInfo is stored and names the connection,
+// and still writes nothing.
 test("UPDATED after a CREATED whose TaskInfo was not written fails, schedules nothing and writes nothing", async () => {
   const connector = connectorOf(findingsForGraph(1));
   const outage = new Error("synthetic outage of the storage");
@@ -271,8 +271,8 @@ test("UPDATED of a connection whose TaskInfo names another connection fails and 
   expect(lines).toEqual([{ handler: "onConnectionChange", error: "TaskNotKnown" }]);
 });
 
-// Review of 796b835, Minor 2 (new): a TaskInfo under the key of task 1 whose own task id is task
-// 2 named the right connection, and UPDATED scheduled task 1 and its run synced.
+// A TaskInfo under the key of task 1 whose own task id is task 2 still names the right connection,
+// so a check of the connection alone would let UPDATED schedule task 1, and its run would sync.
 // The task id in the TaskInfo is the task id of its key.
 test.each([
   {
@@ -312,8 +312,8 @@ test("UPDATED of a connection that has the tombstone of a DELETED at the time of
   expect(lines).toEqual([{ handler: "onConnectionChange", error: "ConnectionGone" }]);
 });
 
-// The generation is a new UUID at every CREATED.
-// The task id stays, so the schedule is updated.
+// The generation is a new UUID at every CREATED. The task id stays,
+// so the schedule is updated.
 test("every CREATED draws a new generation, and keeps the task of the connection", async () => {
   const { deps, graph, kv } = connectorOf(findingsForGraph(1));
   await onConnectionChange(deps, change("CREATED"));
@@ -342,15 +342,13 @@ test("CREATED a minute after DELETED stores the connection anew, and the tombsto
   expect(kv.entries().get(connectionKeyOf("connection-1"))).toEqual({ connectionId: "connection-1", taskId: TASK_2, generation: GENERATION_2, createdAt: 1797552060000, tombstonesSeen: 1 });
 });
 
-// Review of e461949, M5, and of 796b835, Minor 1 (old): the order that the reviewer reproduced. A
-// CREATED was held, a DELETED of the same connection came, and the CREATED went on. In 796b835 it
-// deleted the tombstone of that DELETED, and when Teamwork Graph refused its schedule with HTTP
-// 404, the record of the connection and its TaskInfo stayed. CREATED
-// reads the tombstone and the record under the lease of the connection, and DELETED clears the
-// state under the lease after it wrote its tombstone. A tombstone that was written less than 30
-// seconds before CREATED began, by the clocks of the two (as for the lease, src/connector/lease.ts),
-// is of a DELETED that overlaps it: CREATED fails and touches nothing. A CREATED that decided before
-// the tombstone was written stored the connection, and DELETED clears it.
+// The order of this test: a CREATED is held, a DELETED of the same connection comes, and the
+// CREATED goes on. CREATED reads the tombstone and the record under the lease of the
+// connection, and DELETED clears the state under the lease after it wrote its tombstone. A
+// tombstone that was written less than 30 seconds before CREATED began, by the clocks of the two
+// (as for the lease, src/connector/lease.ts), is of a DELETED that overlaps it: CREATED fails and
+// touches nothing. A CREATED that decided before the tombstone was written stored the connection,
+// and DELETED clears it.
 test.each([
   { name: "at its first read", heldAt: "first read", clockOfDeleted: MIDNIGHT, schedules: 0, line: { handler: "onConnectionChange", error: "ConnectionGone" } },
   {
@@ -412,10 +410,10 @@ test.each([
   expect(connector.lines).toEqual([line]);
 });
 
-// A tombstone that was written less than 30 seconds before CREATED
-// began counts as one of a DELETED that overlaps it. CREATED cannot tell a DELETED in its middle,
-// by a clock that is behind, from a DELETED that ended less than 30 seconds before it began, so it
-// fails for both, and touches nothing.
+// A tombstone that was written less than 30 seconds before CREATED began counts as
+// one of a DELETED that overlaps it. CREATED cannot tell a DELETED in its middle, by a clock that
+// is behind, from a DELETED that ended less than 30 seconds before it began, so it fails for both,
+// and touches nothing.
 test.each([
   { after: "29 seconds", at: "2026-12-18T00:00:29.000Z", answer: COULD_NOT_COMPLETE, keys: [tombstoneKeyOf("connection-1")], schedules: 1 },
   { after: "30 seconds", at: "2026-12-18T00:00:30.000Z", answer: { success: true }, keys: [connectionKeyOf("connection-1"), `v1:twg:task:${TASK_2}`, tombstoneKeyOf("connection-1")], schedules: 2 },
@@ -431,9 +429,9 @@ test.each([
   expect(connector.graph.requests.scheduleOrUpdateTask).toHaveLength(schedules);
 });
 
-// Review of f1fc994, n1: two CREATED of one connection at the same time. They come
-// one after the other under the lease, so the second takes the record that the first wrote, with
-// its task id, and draws a new generation. Its pause lets the first end before it tries again.
+// Two CREATED of one connection at the same time. They come one after the other
+// under the lease, so the second takes the record that the first wrote, with its task id, and draws
+// a new generation. Its pause lets the first end before it tries again.
 test("two CREATED of one connection at the same time come one after the other, both succeed, and schedule one task id twice", async () => {
   const { deps, graph, kv } = connectorOf(findingsForGraph(1));
   const waitingForTheOther: ConnectorDeps = {
@@ -452,16 +450,14 @@ test("two CREATED of one connection at the same time come one after the other, b
   expect(keysOf(kv).filter((key) => key.startsWith("v1:twg:task:"))).toEqual([`v1:twg:task:${TASK_1}`]);
 });
 
-// Review of 8bb186e, Minor 1 (old): the order that the reviewer reproduced. A first DELETED left
-// its tombstone. A minute later CREATED A read that tombstone, and the answer to the read was
-// held. CREATED B began, and a second DELETED wrote its tombstone, cleared the state and
-// succeeded. A went on with the tombstone of the first DELETED, deleted the key that held the
-// tombstone of the second by then, and stored the connection; B found no tombstone and stored it
-// too. The second DELETED writes its tombstone at the next place, and CREATED reads
-// the places up to the first that is empty, so B finds it and fails. Of B and the second DELETED,
-// either can take the lease first after A. A reads places 0 to 7
-// together, so it read place 1 empty before the second DELETED wrote it. It stores its connection,
-// which that tombstone counts against from its write on (I1), and its schedule is refused.
+// The order of this test: a first DELETED leaves its tombstone. A minute later CREATED A reads that
+// tombstone, and the answer to the read is held. CREATED B begins, and a second DELETED writes its
+// tombstone, clears the state and succeeds. Then A goes on. The second DELETED
+// writes its tombstone at the next place, so it overwrites none, and CREATED reads the places up to
+// the first that is empty, so B finds it and fails. Of B and the second DELETED, either can take
+// the lease first after A. A reads places 0 to 7 together, so it read place 1 empty
+// before the second DELETED wrote it. It stores its connection, which that tombstone counts against
+// from its write on (I1), and its schedule is refused.
 test.each([{ first: "the second DELETED" }, { first: "B" }])("a CREATED that read an older tombstone while a second DELETED came brings nothing back, when $first takes the lease first after it", async ({ first }) => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -517,13 +513,11 @@ test.each([{ first: "the second DELETED" }, { first: "B" }])("a CREATED that rea
   ]);
 });
 
-// Review of 8bb186e, Minor 1 (new): the order that the reviewer reproduced, by one clock. CREATED A
-// began 29.9 seconds after a DELETED, found its tombstone too new and began to undo what it had
-// written; the answer to its read of the generation was held. CREATED B began at 30.1 seconds,
-// stored a new generation, deleted the tombstone and was scheduled. A went on and deleted the
-// record and the TaskInfo of B, and every run of the task of B found no TaskInfo.
-// CREATED decides under the lease before it writes anything, so it has nothing to
-// undo. A is held at its first read after the tombstone, which finds the next place empty.
+// By one clock, CREATED A begins 29.9 seconds after a DELETED and finds its tombstone too new;
+// CREATED B begins at 30.1 seconds, stores a new generation and is scheduled.
+// CREATED decides under the lease before it writes anything, so A has nothing to undo, and nothing
+// of A removes the record or the TaskInfo of B. A is held at its first read after the tombstone,
+// which finds the next place empty.
 test("a CREATED that finds the tombstone too new leaves the connection of a later CREATED as it stored it", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -570,13 +564,12 @@ test("a CREATED that finds the tombstone too new leaves the connection of a late
   expect(connector.graph.requests.setObjects).toHaveLength(1);
 });
 
-// The order that the reviewer reproduced, with the
-// clocks of both CREATED 11 or 29 seconds ahead of that of the DELETED. The write of the tombstone
-// of DELETED D is held. CREATED A begins 29.9 seconds after D by its clock, and its request for the
-// lease is held; CREATED B begins 0.2 seconds after A, gets the lease, stores its connection and is
-// scheduled. Then A gets the lease, and then D stores its tombstone and gets the lease. The
-// tombstone counts against A and not against B. In 2758a31 A stored its own connection over that
-// of B, D cleared it, and the run of the task of B found no TaskInfo.
+// The clocks of both CREATED are 11 or 29 seconds ahead of that of the DELETED. The
+// write of the tombstone of DELETED D is held. CREATED A begins 29.9 seconds after D by its clock,
+// and its request for the lease is held; CREATED B begins 0.2 seconds after A, gets the lease,
+// stores its connection and is scheduled. Then A gets the lease, and then D stores its tombstone
+// and gets the lease. The tombstone counts against A and not against B, so A must not store its own
+// connection over that of B, which D would then clear.
 test.each([
   { ahead: 11, aBegins: 18_900, bBegins: 19_100 },
   { ahead: 29, aBegins: 900, bBegins: 1_100 },
@@ -633,9 +626,9 @@ test.each([
   expect(connector.lines).toEqual([{ handler: "taskRunner", accepted: 7, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 }]);
 });
 
-// An older CREATED makes sure that the newer connection has its
-// TaskInfo and its schedule, and writes the TaskInfo for the task of that connection when it is
-// missing, as after a newer CREATED whose write of the TaskInfo failed.
+// An older CREATED makes sure that the newer connection has its TaskInfo and its
+// schedule, and writes the TaskInfo for the task of that connection when it is missing, as after a
+// newer CREATED whose write of the TaskInfo failed.
 test("an older CREATED that finds a newer live connection without its TaskInfo writes that TaskInfo, schedules its task, and keeps the record", async () => {
   const { deps, graph, kv } = connectorOf(findingsForGraph(1));
   const newer = { connectionId: "connection-1", taskId: TASK_2, generation: GENERATION_2, createdAt: 1797552000001, tombstonesSeen: 0 };
@@ -652,8 +645,8 @@ test("an older CREATED that finds a newer live connection without its TaskInfo w
   expect(graph.requests.scheduleOrUpdateTask.map((request) => request.task.taskId)).toEqual([TASK_2]);
 });
 
-// A CREATED that finds the lease held tries again, and the run that
-// holds it ends with the generation that it began with.
+// A CREATED that finds the lease held tries again, and the run that holds it ends
+// with the generation that it began with.
 test("a CREATED while a run holds the lease waits for the lease, and the run ends its sync", async () => {
   const connector = connectorOf([]);
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -687,9 +680,9 @@ test("a CREATED while a run holds the lease waits for the lease, and the run end
   expect(connector.graph.requests.scheduleOrUpdateTask.map((request) => request.task.taskId)).toEqual([TASK_1, TASK_1]);
 });
 
-// A change begins a try of the lease only until 12
-// seconds after its start, with a pause of 2 seconds between two tries. A change that does not get
-// it fails, logs it, and writes nothing.
+// A change begins a try of the lease only until 12 seconds after its start, with a
+// pause of 2 seconds between two tries. A change that does not get it fails, logs it, and writes
+// nothing.
 test.each(["CREATED", "UPDATED"])("a %s that does not get the lease within its tries fails, writes nothing and schedules nothing", async (action) => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -716,10 +709,11 @@ test.each(["CREATED", "UPDATED"])("a %s that does not get the lease within its t
   expect(connector.lines).toEqual([{ handler: "onConnectionChange", error: "SyncInProgress" }]);
 });
 
-// Review of 7aa101f, Minor 2 (new): the storage and Teamwork Graph of connection-1 answer every
-// operation after this many milliseconds, as the reviewer measured, and the clock of the change
-// goes on with them and with every pause. Operations that begin together end together, as a batch
-// of deletes does.
+// Every read and write of the storage, and the request for the schedule, is answered after a given
+// number of milliseconds, and the clock of the change goes on with them and with every pause.
+// Operations that begin together end together, as a batch of deletes does. The tests that time a
+// change give each of them 400 ms, a value chosen for the simulation, not a measurement; the README
+// gives their times under "Limits of the connector".
 type SlowConnector = { deps: ConnectorDeps; elapsed(): number };
 
 function slowConnectorOf(connector: Connector, startsAt: string, latencyMs: number): SlowConnector {
@@ -757,11 +751,10 @@ function slowConnectorOf(connector: Connector, startsAt: string, latencyMs: numb
 
 const START_OF_THE_SLOW_CHANGE = "2026-12-18T00:00:05.000Z";
 
-// Review of 7aa101f, Minor 2 (new): the 25 seconds of the function of a change (Forge, invocation
-// limits) hold every try of the lease, the work under it and its release. The lease is in the
-// window before the change, so every try writes, reads and gives back a key of its own: 4
-// operations. A lease that ends 10 seconds after the start of the change is free at
-// the last try.
+// The 25 seconds of the function of a change (Forge, invocation limits) hold every try of the
+// lease, the work under it and its release. The lease is in the window before the change, so every
+// try writes, reads and gives back a key of its own: 4 operations. A lease that ends
+// 10 seconds after the start of the change is free at the last try.
 test.each(
   ["CREATED", "UPDATED", "DELETED"].flatMap((action) =>
     [350, 400].flatMap((latencyMs) => [
@@ -833,8 +826,7 @@ test.each([
   },
 );
 
-// A CREATED reads at most 8
-// tombstones at a time.
+// A CREATED reads at most 8 tombstones at a time.
 test("a CREATED reads the tombstones of its connection 8 at a time", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await tombstonesOfEarlierDeleted(connector.kv, 62, Date.parse(MIDNIGHT) - 100 * 1000);
@@ -865,10 +857,10 @@ test("a CREATED reads the tombstones of its connection 8 at a time", async () =>
   expect(connector.kv.entries().get(connectionKeyOf("connection-1"))).toMatchObject({ tombstonesSeen: 62 });
 });
 
-// The tombstones that a CREATED reads together are taken
-// in the order of their places, up to the first place that was empty when it was read. Two
-// DELETED fill places 1 and 2 while it reads: place 1 after its read, place 2 before. Its record
-// holds 1 tombstone seen, so both count against it from then on, as when it reads one by one.
+// The tombstones that a CREATED reads together are taken in the order of their
+// places, up to the first place that was empty when it was read. Two DELETED fill places 1 and 2
+// while it reads: place 1 after its read, place 2 before. Its record holds 1 tombstone seen, so
+// both count against it from then on, as when it reads one by one.
 test("a CREATED that reads a place empty and the place after it filled takes the tombstones up to the empty place, and its connection is gone", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await connector.kv.set(tombstoneKeyOf("connection-1", 0), { id: "an earlier DELETED", deletedAt: Date.parse(MIDNIGHT) - 100 * 1000 });
@@ -956,9 +948,9 @@ test("a DELETED after 22 tombstones that the dead record has not seen, which get
   expect(keysOf(connector.kv).filter((key) => !key.startsWith(TOMBSTONES_OF_CONNECTION_1))).toEqual([leaseKeyOf("connection-1", WINDOW_OF_MIDNIGHT - 1)]);
 });
 
-// The search for the empty place and the writes of the tombstone end
-// when the tries of the lease end, 12 seconds after the start of the DELETED. Here the storage
-// answers every operation after 3 seconds.
+// The search for the empty place and the writes of the tombstone end when the tries
+// of the lease end, 12 seconds after the start of the DELETED. Here the storage answers every
+// operation after 3 seconds.
 test("a DELETED whose search for an empty place reaches the end of its tries fails without its tombstone, and is logged", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await tombstonesOfEarlierDeleted(connector.kv, 62, Date.parse(START_OF_THE_SLOW_CHANGE) - 200 * 1000);
@@ -971,9 +963,8 @@ test("a DELETED whose search for an empty place reaches the end of its tries fai
   expect(keysOf(connector.kv)).not.toContain(tombstoneKeyOf("connection-1", 62));
 });
 
-// The time is looked at before every try of the
-// lease, the first too. Here the write of the tombstone ends 13 seconds after the start of the
-// DELETED, after the end of its tries.
+// The time is looked at before every try of the lease, the first too. Here the write
+// of the tombstone ends 13 seconds after the start of the DELETED, after the end of its tries.
 test("a DELETED whose tombstone is stored after the end of the tries of the lease does not try the lease and fails, and its connection is gone", async () => {
   const connector = connectorOf(findingsForGraph(7));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -1020,10 +1011,10 @@ function clockOfAChange(): { now: () => string; pause: (ms: number) => Promise<v
   };
 }
 
-// The time is looked at before every
-// get of the search for the empty place and of the read of a place after a refusal, also before a
-// get that tries a failed one again, and a try again ends with OutOfTime. In 0bb6f1f the first
-// read of place 0 failed 11.9 seconds after the start, and its try again began at 12.1 seconds.
+// The time is looked at before every get of the search for the empty place and of
+// the read of a place after a refusal, also before a get that tries a failed one again, and a try
+// again ends with OutOfTime. Here the first read of place 0 fails 11.9 seconds after the start, so
+// its try again would begin at 12.1 seconds, after the end of the tries.
 test("a DELETED whose first read of a place fails 11.9 seconds after its start begins no get after the end of its tries, and fails without its tombstone", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -1054,9 +1045,9 @@ test("a DELETED whose first read of a place fails 11.9 seconds after its start b
   expect(keysOf(connector.kv).filter((key) => key.startsWith(TOMBSTONES_OF_CONNECTION_1))).toEqual([]);
 });
 
-// The write of the tombstone is stored, and its
-// answer fails 11.7 seconds after the start. The write of the same place again is refused 12.15
-// seconds after the start; in 0bb6f1f the DELETED then began to read the place.
+// The write of the tombstone is stored, and its answer fails 11.7 seconds after the
+// start. The write of the same place again is refused 12.15 seconds after the start, after the end
+// of the tries, so the DELETED does not go on to read the place.
 test("a DELETED whose stored write loses its answer and is refused again after the end of its tries does not read the place, and its connection is gone", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -1095,9 +1086,9 @@ test("a DELETED whose stored write loses its answer and is refused again after t
   await expectNoLiveConnection(connector);
 });
 
-// Every read of a place fails, the first 11.9
-// seconds after the start and every other 7 seconds after it began. In 0bb6f1f the tries again
-// began at 12.1 and 19.3 seconds, and the DELETED ended 26.3 seconds after its start.
+// Every read of a place fails, the first 11.9 seconds after the start and every
+// other 7 seconds after it began. Tries again at 12.1 and at 19.3 seconds would end the DELETED
+// 26.3 seconds after its start, past the 25 seconds of its function.
 test("a DELETED whose reads of a place stay slow and fail begins no get after the end of its tries, and ends within 25 seconds", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -1125,9 +1116,9 @@ test("a DELETED whose reads of a place stay slow and fail begins no get after th
   expect(keysOf(connector.kv).filter((key) => key.startsWith(TOMBSTONES_OF_CONNECTION_1))).toEqual([]);
 });
 
-// And after every pause. Here every pause ends 5
-// seconds later than it was asked to, so the change wakes from its second pause 14 seconds after
-// its start, after the end of its tries.
+// The time is also looked at after every pause. Here every pause ends 5 seconds
+// later than it was asked to, so the change wakes from its second pause 14 seconds after its start,
+// after the end of its tries.
 test("a CREATED that wakes from a pause after the end of its tries does not try the lease again", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -1225,9 +1216,9 @@ test("a run of the task stores the marker of its scan and the number of the run,
   expect(keysOf(kv)).toEqual([connectionKeyOf("connection-1"), runSequenceKeyOf("connection-1"), scanKeyOf("connection-1", "scan-1"), `v1:twg:task:${TASK_1}`]);
 });
 
-// DELETED writes the tombstone before it clears the state. A run that is
-// under way reads the tombstone and the record before every batch.
-// The record of the connection goes last.
+// DELETED writes the tombstone before it clears the state. A run that is under way reads the
+// tombstone and the record before every batch. The record of the connection goes
+// last.
 test("DELETED writes the tombstone first, then deletes the TaskInfo, the number of its last run, and the record of the connection last", async () => {
   const { deps, kv } = connectorOf(findingsForGraph(1));
   await onConnectionChange(deps, change("CREATED"));
@@ -1262,11 +1253,9 @@ test("DELETED writes the tombstone first, then deletes the TaskInfo, the number 
   ]);
 });
 
-// A clearing that stops at any step leaves the
-// record of the connection, and with it the next CREATED finds the dead record and clears what is
-// left. A delete of the record that was stored though its answer failed came after every other
-// step. In 2758a31 the record went second, and the number of the last run stayed when a later
-// step failed.
+// A clearing that stops at any step leaves the record of the connection, and with it
+// the next CREATED finds the dead record and clears what is left. A delete of the record that was
+// stored though its answer failed comes after every other step.
 test.each([
   { step: "the delete of the TaskInfo fails", failsAt: `v1:twg:task:${TASK_1}`, stored: false },
   { step: "the delete of the number of the last run fails", failsAt: runSequenceKeyOf("connection-1"), stored: false },
@@ -1305,11 +1294,11 @@ async function afterEveryStepThatCanGoOn(): Promise<void> {
   });
 }
 
-// A DELETED wrote its tombstone, and its read of
-// the record failed, so the state of the connection stayed. 61 seconds later CREATED A clears
-// that state; its delete of the number of the last run is held, and its delete of the record then
-// fails. B waits for the lease until A is done, so no delete of A removes the number that a run
-// of B stores, and the next run, by a clock 500 ms behind, does not send a smaller number.
+// A DELETED wrote its tombstone, and its read of the record failed, so the state of
+// the connection stayed. 61 seconds later CREATED A clears that state; its delete of the number of
+// the last run is held, and its delete of the record then fails. B waits for the lease until A is
+// done, so no delete of A removes the number that a run of B stores, and the next run, by a clock
+// 500 ms behind, does not send a smaller number.
 test("a CREATED that comes while the delete of the number of the last run by an earlier CREATED is held waits for it, and the number of its runs does not go back", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -1366,8 +1355,7 @@ test("a CREATED that comes while the delete of the number of the last run by an 
   expect(connector.graph.requests.setObjects.at(-1)?.objects[0]?.updateSequenceNumber).toBe(numberOfTheFirstRun + 1);
 });
 
-// A run that is past the check of its TaskInfo when the
-// connection is deleted.
+// A run that is past the check of its TaskInfo when the connection is deleted.
 test("a run that is under way when its connection is deleted sends no further batch, and reports that the connection is gone", async () => {
   const connector = connectorOf([]);
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -1394,9 +1382,8 @@ test("a run that is under way when its connection is deleted sends no further ba
   expect(keysOf(connector.kv)).toEqual([tombstoneKeyOf("connection-1")]);
 });
 
-// DELETED writes its tombstone without the lease, so that a run that
-// is under way stops before its next batch, and clears the state under the lease once the run has
-// given it back.
+// DELETED writes its tombstone without the lease, so that a run that is under way
+// stops before its next batch, and clears the state under the lease once the run has given it back.
 test("a DELETED while a run holds the lease writes its tombstone at once, and clears the state once the run has stopped", async () => {
   const connector = connectorOf([]);
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -1435,9 +1422,9 @@ test("a DELETED while a run holds the lease writes its tombstone at once, and cl
   expect(keysOf(connector.kv)).toEqual([tombstoneKeyOf("connection-1")]);
 });
 
-// A DELETED that does not get the lease within its tries fails and
-// logs it. Its tombstone stays, so the connection is gone for every reader, and the next change
-// that finds the tombstone under the lease clears what is left.
+// A DELETED that does not get the lease within its tries fails and logs it. Its
+// tombstone stays, so the connection is gone for every reader, and the next change that finds the
+// tombstone under the lease clears what is left.
 test("a DELETED that does not get the lease within its tries fails and keeps its tombstone, and a later CREATED clears what was left", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -1496,10 +1483,10 @@ test("a DELETED that gets the lease after a CREATED that came after it leaves th
 // Every key that holds a tombstone of connection-1 begins with this text.
 const TOMBSTONES_OF_CONNECTION_1 = `v1:twg:tombstone:${sha256("connection-1")}`;
 
-// Review of 7aa101f, Minor 1 (old): connection-1 is created and deleted at MIDNIGHT. A minute later
-// CREATED A begins, holds the lease, and is held at a read of a tombstone: the read that finds the
-// tombstone of that DELETED, or a read that finds none, after which A decides. Its schedule is held
-// too, until the test opens it.
+// Connection-1 is created and deleted at MIDNIGHT. A minute later CREATED A begins, holds the
+// lease, and is held at a read of a tombstone: the read that finds the tombstone of that DELETED,
+// or a read that finds none, after which A decides. Its schedule is held too, until the test opens
+// it.
 type CreatedA = { answer: Promise<ConnectorAnswer>; read: Gate; schedule: Gate };
 
 const READS_OF_A = [
@@ -1571,10 +1558,9 @@ async function expectNoLiveConnection(connector: Connector): Promise<void> {
   ]);
 }
 
-// Review of 7aa101f, Minor 1 (old), first order: the second DELETED runs out of its tries of the
-// lease while A holds it, and Teamwork Graph refuses the schedule of A late, with HTTP 404. In
-// 7aa101f A had deleted the tombstone of the second DELETED, and the connection and its TaskInfo
-// stayed live.
+// First order: the second DELETED runs out of its tries of the lease while A holds it, and Teamwork
+// Graph refuses the schedule of A late, with HTTP 404. The tombstone of the second DELETED stays,
+// so neither the connection nor its TaskInfo stays live.
 test.each(READS_OF_A)("a CREATED held at a read $read, while a second DELETED runs out of the lease, leaves no live connection", async ({ isHeld }) => {
   const connector = connectorOf(findingsForGraph(7));
   const a = await createdAHeldAtARead(connector, isHeld);
@@ -1591,8 +1577,8 @@ test.each(READS_OF_A)("a CREATED held at a read $read, while a second DELETED ru
   await expectNoLiveConnection(connector);
 });
 
-// Review of 7aa101f, Minor 1 (old), second order: the second DELETED gets the lease after A, and
-// the storage answers its read of the record of the connection with HTTP 503.
+// Second order: the second DELETED gets the lease after A, and the storage answers its read of the
+// record of the connection with HTTP 503.
 test.each(READS_OF_A)("a CREATED held at a read $read, while a second DELETED whose read of the record fails comes, leaves no live connection", async ({ isHeld }) => {
   const connector = connectorOf(findingsForGraph(7));
   const a = await createdAHeldAtARead(connector, isHeld);
@@ -1619,9 +1605,8 @@ test.each(READS_OF_A)("a CREATED held at a read $read, while a second DELETED wh
   await expectNoLiveConnection(connector);
 });
 
-// Review of 7aa101f, Minor 1 (old): a run of the task of A that takes the lease after A and before
-// the second DELETED. In 7aa101f it sent every batch of 406 findings to a connection that was
-// deleted.
+// A run of the task of A that takes the lease after A and before the second DELETED finds the
+// tombstone of that DELETED, and sends none of the 406 findings to the connection.
 test.each(READS_OF_A)("a run that takes the lease after a CREATED held at a read $read, and before the second DELETED, sends no batch", async ({ isHeld }) => {
   const connector = connectorOf(findingsForGraph(406));
   const a = await createdAHeldAtARead(connector, isHeld);
@@ -1639,11 +1624,10 @@ test.each(READS_OF_A)("a run that takes the lease after a CREATED held at a read
   await expectNoLiveConnection(connector);
 });
 
-// Review of 7aa101f, Minor 1 (new): the order that the reviewer reproduced, with clocks less than
-// 30 seconds apart. The answer to the write of the tombstone of DELETED 1 is held. DELETED 2 ends,
-// 0.2 seconds after it. 20.2 seconds after DELETED 1 a CREATED whose clock is 11 seconds ahead
-// succeeds. Then DELETED 1 goes on. In 7aa101f it wrote its tombstone again and deleted the new
-// connection, and the task of that connection found nothing.
+// Clocks less than 30 seconds apart. The answer to the write of the tombstone of DELETED 1 is held.
+// DELETED 2 ends, 0.2 seconds after it. 20.2 seconds after DELETED 1 a CREATED whose clock is 11
+// seconds ahead succeeds. Then DELETED 1 goes on: it must not write its tombstone again or delete
+// the new connection, or the task of that connection would find nothing.
 test("a DELETED that goes on after a later DELETED and a CREATED after both leaves the new connection live", async () => {
   const connector = connectorOf(findingsForGraph(7));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -1679,9 +1663,7 @@ test("a DELETED that goes on after a later DELETED and a CREATED after both leav
 
 // The tombstone of an older DELETED that is written after that of a newer one
 // takes the next place, and overwrites nothing. A CREATED whose clock is 35 seconds on, which is
-// less than 30 seconds after the newer DELETED, fails; one at 50 seconds succeeds. In 7aa101f the
-// older tombstone took the place of the newer one in its key, and the CREATED at 35 seconds stored
-// a connection.
+// less than 30 seconds after the newer DELETED, fails; one at 50 seconds succeeds.
 test("of two DELETED whose tombstones are written out of order, the newer still counts against a CREATED", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -1739,8 +1721,8 @@ function withTombstoneWrites(connector: Connector, writes: TombstoneWrite[]): { 
   return { deps, tried, pauses };
 }
 
-// DELETED is the one guard of I4, so the write of its tombstone is
-// tried again as a read of the storage is (src/connector/retried-reads.ts).
+// DELETED is the one guard of I4, so the write of its tombstone is tried again as a read of the
+// storage is (src/connector/retried-reads.ts).
 test("a DELETED whose write of its tombstone fails twice and then passes reports success, and its connection is gone", async () => {
   const connector = connectorOf(findingsForGraph(7));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -1754,8 +1736,7 @@ test("a DELETED whose write of its tombstone fails twice and then passes reports
   await expectNoLiveConnection(connector);
 });
 
-// A write of the tombstone that fails at every try fails the DELETED,
-// with its line in the log, as before.
+// A write of the tombstone that fails at every try fails the DELETED, with its line in the log.
 test("a DELETED whose write of its tombstone fails at every try reports a failure with its line in the log", async () => {
   const connector = connectorOf(findingsForGraph(7));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -1768,11 +1749,11 @@ test("a DELETED whose write of its tombstone fails at every try reports a failur
   expect(keysOf(connector.kv).filter((key) => key.startsWith(TOMBSTONES_OF_CONNECTION_1))).toEqual([]);
 });
 
-// Every DELETED writes an id of its
-// own in its tombstone. A write that is refused after a write of the same place failed reads that
-// place, and the DELETED stops when the tombstone there is its own. Here the first so many writes
-// of a tombstone that are stored lose their answer to HTTP 503, and every operation takes 400 ms.
-// In 2758a31 every lost answer left one more tombstone: 2, 3, 4 and 13 for these.
+// Every DELETED writes an id of its own in its tombstone. A write that is refused
+// after a write of the same place failed reads that place, and the DELETED stops when the tombstone
+// there is its own; without the id, every lost answer would leave one more tombstone. Here the
+// first so many writes of a tombstone that are stored lose their answer to HTTP 503, and every
+// operation takes 400 ms.
 test.each([1, 2, 3, 12])("a DELETED whose stored writes lose their answer %i times writes one tombstone, reports success within 25 seconds, and its connection is gone", async (lost) => {
   const connector = connectorOf(findingsForGraph(7));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -1797,9 +1778,9 @@ test.each([1, 2, 3, 12])("a DELETED whose stored writes lose their answer %i tim
   await expectNoLiveConnection(connector);
 });
 
-// A DELETED tries 3 writes of its tombstone in all, not 3 at every
-// place. Here the first write fails while another DELETED takes place 0, the second is refused,
-// and the third, at place 1, fails. In 2758a31 place 1 was tried three times, five writes in all.
+// A DELETED tries 3 writes of its tombstone in all, not 3 at every place. Here the
+// first write fails while another DELETED takes place 0, the second is refused, and the third, at
+// place 1, fails.
 test("a DELETED tries 3 writes of its tombstone in all, over every place", async () => {
   const connector = connectorOf(findingsForGraph(7));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -1820,9 +1801,9 @@ test("DELETED of a connection that is not stored succeeds, and leaves its tombst
   expect(keysOf(kv)).toEqual([tombstoneKeyOf("connection-1")]);
 });
 
-// A request that is not understood is logged with the
-// names of its fields, and with the type, the length and the kinds of characters of its connection
-// id. The id itself is never logged.
+// From requests seen on a tenant: a request that is not understood is logged with
+// the names of its fields, and with the type, the length and the kinds of characters of its
+// connection id. The id itself is never logged.
 test.each([
   {
     name: "an action that the connector does not know",
@@ -1870,14 +1851,14 @@ test.each([
     line: { fields: ["connectionId"], request: "object", topLevelFields: ["action"], fieldsNotNamed: 1, connectionId: { type: "undefined" } },
   },
   {
-    // Review of e461949, Nit 1: the name of a field is a text of the caller, and can be a value.
+    // The name of a field is a text of the caller, and can be a value.
     name: "a field whose name is its connection id",
     request: { action: "PAUSED", connectionId: "syntheticPrivate01", syntheticPrivate01: true },
     line: { fields: ["action"], request: "object", topLevelFields: ["action", "connectionId"], fieldsNotNamed: 1, connectionId: textOf(18) },
   },
   {
-    // Review of e461949, Nit 2: a surrogate without its pair has no UTF-8 of its own, so two ids
-    // that differ in one would share the SHA-256 of a key.
+    // A surrogate without its pair has no UTF-8 of its own, so two ids that differ in one would
+    // share the SHA-256 of a key.
     name: "a connection id with a surrogate that has no pair",
     request: change("CREATED", "prefix\uD800"),
     line: { fields: ["connectionId"], request: "object", topLevelFields: FIELDS_OF_A_CHANGE, connectionId: textOf(7, { other: true }) },
@@ -2006,9 +1987,8 @@ function deliveriesOf(graph: FakeGraph): unknown[] {
   return graph.requests.updateTaskStatus.map((request) => [request.scanId, request.taskExecutionId, request.status, request.failureReason]);
 }
 
-// One of two deliveries of a scan syncs.
-// The other waits for the lease, and then finds the scan done. Its
-// pause lets the first end.
+// One of two deliveries of a scan syncs. The other waits for the lease, and then
+// finds the scan done. Its pause lets the first end.
 test("of two deliveries of one scan at the same time one syncs, and the other waits for the lease and reports success once the sync is done", async () => {
   const { deps, graph, lines } = connectorOf(findingsForGraph(1));
   await onConnectionChange(deps, change("CREATED"));
@@ -2034,11 +2014,9 @@ test("of two deliveries of one scan at the same time one syncs, and the other wa
   expect(lines).toEqual([{ handler: "taskRunner", accepted: 1, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 }]);
 });
 
-// Review of 7aa101f, Minor 3 (new): the order that the reviewer reproduced. Teamwork Graph sent the
-// first run of the task while CREATED still held the lease, which it gives back after the schedule.
-// In 7aa101f that run reported a failure to try again and sent nothing; the documents came with the
-// next delivery. The run waits for the lease. Its first pause lets CREATED give the
-// lease back.
+// Teamwork Graph sends the first run of the task while CREATED still holds the lease, which it
+// gives back after the schedule. The run waits for the lease, so its documents do
+// not wait for the next delivery. Its first pause lets CREATED give the lease back.
 test("the first run of a task that comes while its CREATED still holds the lease waits for the lease, and sends the 7 documents", async () => {
   const connector = connectorOf(findingsForGraph(7));
   const releaseOfCreated = gate();
@@ -2087,9 +2065,9 @@ test("the first run of a task that comes while its CREATED still holds the lease
   expect(connector.lines).toEqual([{ handler: "taskRunner", accepted: 7, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 }]);
 });
 
-// A run begins a try of the lease only until a minute
-// after its start, with a pause of 2 seconds between two tries, and then reports a failure to try
-// again. The function of the task runner has 900 seconds (manifest.yml).
+// A run begins a try of the lease only until a minute after its start, with a pause
+// of 2 seconds between two tries, and then reports a failure to try again. The function of the task
+// runner has 900 seconds (manifest.yml).
 test("a run that finds the lease held for longer waits for it until a minute after its start, and then reports a failure to try again", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -2145,9 +2123,8 @@ test("a run that waits for the lease while its connection is deleted reports tha
   expect(keysOf(connector.kv).filter((key) => !key.startsWith("v1:twg:lease:"))).toEqual([connectionKeyOf("connection-1"), `v1:twg:task:${TASK_1}`, tombstoneKeyOf("connection-1")]);
 });
 
-// Review of e461949, M4: in e461949 a delivery of a scan whose sync was under way reported
-// success, also when that sync failed afterwards. It waits a minute for the lease
-// first.
+// A delivery of a scan whose sync is under way cannot report success, as that sync can still fail.
+// It waits a minute for the lease first.
 test("a delivery of a scan whose sync is under way reports a failure to try again, and success once that sync is done", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -2205,11 +2182,11 @@ function deliveryWithAHeldConflict(connector: Connector, markerReadsThatFail = 0
   };
 }
 
-// Review of 7a9eef4, Major 2: run B read that scan-1 was not done, and the answer that its lease
-// was held came after run A had synced scan-1, written its marker, let go of the lease and
-// reported success. In 7a9eef4 B then reported a failure, and Teamwork Graph takes the later
-// status of a scan. A run that finds the lease held reads the marker
-// of its scan again, with the generation of its connection, before it reports.
+// Run B reads that scan-1 is not done, and the answer that its lease is held comes after run A has
+// synced scan-1, written its marker, let go of the lease and reported success. Teamwork Graph takes
+// the later status of a scan, so a failure that B reported would replace that success.
+// A run that finds the lease held reads the marker of its scan again, with the generation of
+// its connection, before it reports.
 test("a delivery whose lease is found held after the sync of its scan has ended reports success, and syncs nothing", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -2234,8 +2211,7 @@ test("a delivery whose lease is found held after the sync of its scan has ended 
   expect(connector.lines.filter((line) => "error" in line)).toEqual([]);
 });
 
-// A read of the marker after the conflict that fails is tried again
-// at most twice.
+// A read of the marker after the conflict that fails is tried again at most twice.
 test("after the lease is found held, a read of the marker that fails twice is tried again, and the run reports success", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -2285,7 +2261,7 @@ test("after the lease is found held, a run whose six reads of the marker fail re
 });
 
 // What Forge storage answers to a read that fails for a moment: HTTP 503, or HTTP 429 when the
-// reads of the installation are over their limit (review of 796b835, Major). Synthetic.
+// reads of the installation are over their limit. Synthetic.
 function storageOutage(status: 503 | 429): ForgeKvsAPIError {
   return new ForgeKvsAPIError({ status, statusText: status === 503 ? "Service Unavailable" : "Too Many Requests" }, { code: `SYNTHETIC_${String(status)}`, message: "synthetic outage of the storage" });
 }
@@ -2311,11 +2287,10 @@ function withReadsThatFail(connector: Connector, key: string, failures: number, 
   };
 }
 
-// Review of 796b835, Major, rows 2 and 3 of its table: A synced scan-1 and reported success. The
-// platform delivered scan-1 again, and one read of B failed. In 796b835 B reported a failure, and
-// Teamwork Graph takes the later status of a scan. The reads that
-// decide what a delivery reports are tried again. The rows of the TaskInfo and of the record of
-// the connection are the two other reads that the review names.
+// A synced scan-1 and reported success. The platform delivers scan-1 again, and one read of B
+// fails. Teamwork Graph takes the later status of a scan, so B must not report a failure.
+// The reads that decide what a delivery reports are tried again: the marker of the scan,
+// the TaskInfo and the record of the connection.
 test.each([
   { name: "the marker of the scan, with HTTP 503", key: scanKeyOf("connection-1", "scan-1"), outage: storageOutage(503) },
   { name: "the marker of the scan, with HTTP 429", key: scanKeyOf("connection-1", "scan-1"), outage: storageOutage(429) },
@@ -2338,8 +2313,8 @@ test.each([
   expect(connector.lines.filter((line) => "error" in line)).toEqual([]);
 });
 
-// Review of 796b835, Major, row 4: B read that scan-1 was not done while A synced it, took the
-// lease after A had let it go, and its read of the marker under the lease failed.
+// B reads that scan-1 is not done while A syncs it, takes the lease after A has let it go, and its
+// read of the marker under the lease fails.
 test("a delivery that takes the lease after the sync of its scan ended, and whose read of the marker then fails once, reports success and syncs nothing", async () => {
   const connector = connectorOf(findingsForGraph(7));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -2386,10 +2361,10 @@ test("a delivery that takes the lease after the sync of its scan ended, and whos
   expect(connector.lines.filter((line) => "error" in line)).toEqual([]);
 });
 
-// Review of 796b835, Major, row 5: the read of the marker after the conflict was answered that
-// the marker is not stored, and that answer reached B only after A had synced scan-1 and reported
-// success. Before a failure to try again is reported, the marker is
-// read once more, also when a read before said that it is not stored.
+// The read of the marker after the conflict is answered that the marker is not stored, and that
+// answer reaches B only after A has synced scan-1 and reported success. Before a
+// failure to try again is reported, the marker is read once more, also when a read before said that
+// it is not stored.
 test("a delivery whose read after the conflict says that the scan is not done, and comes after the sync of the scan ended, reports success", async () => {
   const connector = connectorOf(findingsForGraph(7));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -2449,7 +2424,7 @@ test("a second delivery of a scan that is done, whose three reads of the TaskInf
   expect(deliveriesOf(connector.graph).at(-1)).toEqual(["scan-1", "execution-2", "success", undefined]);
 });
 
-// Review of 796b835: a scan that is not done is still reported as a failure to try again.
+// A scan that is not done is still reported as a failure to try again.
 test("a delivery of a scan that is not done, whose three reads of the TaskInfo fail, reports a failure to try again", async () => {
   const connector = connectorOf(findingsForGraph(7));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -2463,8 +2438,8 @@ test("a delivery of a scan that is not done, whose three reads of the TaskInfo f
   expect(connector.lines).toEqual([{ handler: "taskRunner", error: "ForgeKvsError" }]);
 });
 
-// The marker that is read again is of the scan of the run.
-// The run waits for the lease, and syncs its own scan once it has it.
+// The marker that is read again is of the scan of the run. The run
+// waits for the lease, and syncs its own scan once it has it.
 test("a delivery of another scan whose lease is found held after a sync has ended syncs its own scan once it gets the lease", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -2519,10 +2494,9 @@ function withoutReleaseOfALease(kv: FakePrefixKv, outage: Error): ConnectorKv {
   return { ...kv, delete: (key) => (key.startsWith("v1:twg:lease:") ? Promise.reject(outage) : kv.delete(key)) };
 }
 
-// Review of e461949, M4: the scenario of the review. 150 documents; Teamwork Graph rejects one of
-// the first batch and refuses the second batch with HTTP 429, and what the run stored for its
-// scan cannot be deleted. In e461949 the key of the scan stayed, and the next delivery reported
-// success without a call of setObjects.
+// 150 documents; Teamwork Graph rejects one of the first batch and refuses the second batch with
+// HTTP 429, and what the run stored for its scan cannot be deleted. What stays must not let the
+// next delivery report success without a call of setObjects.
 test("a scan whose sync failed, and whose lease could not be released, is not reported as done by its next delivery", async () => {
   const connector = connectorOf(findingsForGraph(150));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -2549,8 +2523,8 @@ test("a scan whose sync failed, and whose lease could not be released, is not re
     ["scan-1", "execution-1", "failure", "RATE_LIMITED"],
     ["scan-1", "execution-2", "failure", "RETRYABLE_ERROR"],
   ]);
-  // Review Minor 1: the release that failed has a line of its own, and the line of the run has
-  // the error of the sync.
+  // The release that failed has a line of its own, and the line of the run has the error of the
+  // sync.
   expect(connector.lines).toEqual([
     { handler: "taskRunner", error: "TypeError", step: "releaseLease" },
     { handler: "taskRunner", error: "GraphRefused", operation: "setObjects", status: 429, accepted: 99, rejected: 1, unreadableProjects: 0, unreadableFindings: 0 },
@@ -2565,8 +2539,8 @@ test("a scan whose sync failed, and whose lease could not be released, is not re
   expect(connector.graph.requests.setObjects.map((request) => request.objects.length)).toEqual([100, 50, 100, 50]);
 });
 
-// Review of e461949, Minor 1: a lease that could not be released ends by itself. The failure has
-// a line of its own and does not change what the run reports.
+// A lease that could not be released ends by itself. The failure has a line of its own and does not
+// change what the run reports.
 test("a run whose lease cannot be released reports the success of its sync, and the failed release is logged without its text", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -2596,16 +2570,15 @@ test("a sync that fails reports failure with the ids as given, and is logged", a
   expect(lines.at(-1)).toEqual({ handler: "taskRunner", error: "GraphRefused", operation: "setObjects", status: 403, accepted: 0, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 });
 });
 
-// The reason of a failure follows the HTTP status with
-// which Teamwork Graph refused setObjects. The reasons are those of TaskStatusUpdateRequest of
-// the SDK.
+// The reason of a failure follows the HTTP status with which Teamwork Graph refused
+// setObjects. The reasons are those of TaskStatusUpdateRequest of the SDK.
 test.each([
   { status: 401, failureReason: "UNAUTHORIZED" },
   { status: 403, failureReason: "UNAUTHORIZED" },
   { status: 429, failureReason: "RATE_LIMITED" },
   { status: 400, failureReason: "NON_RETRYABLE_ERROR" },
   { status: 404, failureReason: "NON_RETRYABLE_ERROR" },
-  // Review of e461949, Minor 2: a timeout of the request, which a later try can pass.
+  // A timeout of the request, which a later try can pass.
   { status: 408, failureReason: "RETRYABLE_ERROR" },
   { status: 413, failureReason: "NON_RETRYABLE_ERROR" },
   { status: 500, failureReason: "RETRYABLE_ERROR" },
@@ -2621,10 +2594,9 @@ test.each([
   expect(lines.at(-1)).toMatchObject({ handler: "taskRunner", error: "GraphRefused", operation: "setObjects", status });
 });
 
-// Review of e461949, Minor 2: @forge/teamwork-graph 5.5.0 checks a request before it sends it,
-// and throws. The same request fails the same way at every try. The connector sends no request
-// that the SDK refuses, so the test gives the SDK one without an object; the error is the one
-// that the SDK throws.
+// @forge/teamwork-graph 5.5.0 checks a request before it sends it, and throws. The same request
+// fails the same way at every try. The connector sends no request that the SDK refuses, so the test
+// gives the SDK one without an object; the error is the one that the SDK throws.
 test("a run whose request the SDK refuses before it is sent reports the failure NON_RETRYABLE_ERROR", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -2655,8 +2627,8 @@ test("a refusal without an HTTP status reports the failure RETRYABLE_ERROR", asy
   expect(lines.at(-1)).toEqual({ handler: "taskRunner", error: "GraphRefused", operation: "setObjects", accepted: 0, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 });
 });
 
-// A sync of which Teamwork Graph took no document did not
-// do its work, and no later try sends other documents.
+// A sync of which Teamwork Graph took no document did not do its work, and no later
+// try sends other documents.
 test("a run in which every document is rejected reports the failure NON_RETRYABLE_ERROR, and the log has the numbers", async () => {
   const connector = connectorOf([]);
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -2701,8 +2673,8 @@ test("an error of the read of the findings reports failure too", async () => {
   expect(lines.at(-1)).toEqual({ handler: "taskRunner", error: "TypeError" });
 });
 
-// The name of an error is a text of whoever threw it. The
-// log has it only when it is a known name.
+// The name of an error is a text of whoever threw it. The log has it only when it is
+// a known name.
 test("an error whose name is an e-mail address is logged as UnexpectedError, in a change and in a run", async () => {
   const { deps, kv, lines } = connectorOf(findingsForGraph(1));
   await onConnectionChange(deps, change("CREATED"));
@@ -2791,9 +2763,9 @@ test("a scan id with characters that a key of the storage does not take is run o
   expect(keysOf(kv).filter((key) => !/^[a-zA-Z0-9:._#-]+$/.test(key))).toEqual([]);
 });
 
-// What says that a scan is done is a marker that is
-// written only after the sync of that scan ended. Its value is the generation of the connection,
-// and Forge storage deletes it by itself, some time after 24 hours.
+// What says that a scan is done is a marker that is written only after the sync of that scan ended.
+// Its value is the generation of the connection, and Forge storage deletes it by itself, some time
+// after 24 hours.
 test("the marker of a scan is written after its sync, holds the generation of the connection and expires after 24 hours", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -2857,8 +2829,8 @@ test.each([
   expect(connector.kv.entries().get(scanKeyOf("connection-1", "scan-1"))).toBe(GENERATION_1);
 });
 
-// A failure leaves no marker. The number that the run stored
-// before its first batch stays, as Teamwork Graph may hold documents with it.
+// A failure leaves no marker. The number that the run stored before its first batch
+// stays, as Teamwork Graph may hold documents with it.
 test("a run whose sync fails leaves no marker of its scan and no lease, and keeps the number of the run", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -2869,9 +2841,9 @@ test("a run whose sync fails leaves no marker of its scan and no lease, and keep
   expect(keysOf(connector.kv)).toEqual([connectionKeyOf("connection-1"), runSequenceKeyOf("connection-1"), `v1:twg:task:${TASK_1}`]);
 });
 
-// The connection is read again before the marker is written. The documents
-// of the second scan did not change, so no number is written, and the read before the marker is
-// the one that finds the connection gone.
+// The connection is read again before the marker is written. The documents of the second scan did
+// not change, so no number is written, and the read before the marker is the one that finds the
+// connection gone.
 test("a run whose connection is deleted while its last batch is sent writes no marker and does not report success", async () => {
   const connector = connectorOf(findingsForGraph(3));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -2941,7 +2913,6 @@ test.each([
     line: { fields: ["connectionId"], request: "object", topLevelFields: FIELDS_OF_A_RUN, connectionId: textOf(1025, { colon: true, slash: true }) },
   },
   {
-    // Review of e461949, Nit 2.
     name: "a scan id with a surrogate that has no pair",
     request: run("scan-\uD800", "execution-1"),
     line: { fields: ["scanId"], request: "object", topLevelFields: FIELDS_OF_A_RUN, connectionId: textOf(12) },
@@ -2952,7 +2923,6 @@ test.each([
     line: { fields: ["connectionId"], request: "object", topLevelFields: FIELDS_OF_A_RUN, connectionId: textOf(7, { other: true }) },
   },
   {
-    // Review of e461949, Nit 1.
     name: "a field that the connector does not know",
     request: { connectionId: "connection-1", taskId: TASK_1, taskExecutionId: "execution-1", syntheticPrivate01: true },
     line: { fields: ["scanId"], request: "object", topLevelFields: ["connectionId", "taskExecutionId", "taskId"], fieldsNotNamed: 1, connectionId: textOf(12) },
@@ -3000,12 +2970,10 @@ function statusesOf(graph: FakeGraph): unknown[] {
   return graph.requests.updateTaskStatus.map((request) => [request.status, request.failureReason]);
 }
 
-// Review of e461949, M5: the order that the reviewer reproduced. A run of the task is past the
-// check of its TaskInfo. UPDATED has begun. DELETED comes. UPDATED goes on, and then the run. In
-// e461949 UPDATED stored a connection and a TaskInfo again, and the run tried its three batches.
-// The run holds the lease while it reads, so UPDATED and DELETED wait for it;
-// DELETED has written its tombstone, which the run reads before its first batch and UPDATED reads
-// under the lease. DELETED clears the state last.
+// A run of the task is past the check of its TaskInfo. UPDATED has begun. DELETED comes. UPDATED
+// goes on, and then the run. The run holds the lease while it reads, so UPDATED and
+// DELETED wait for it; DELETED has written its tombstone, which the run reads before its first
+// batch and UPDATED reads under the lease. DELETED clears the state last.
 test("an UPDATED that goes on after DELETED brings nothing of the connection back, and the run that was under way sends no batch", async () => {
   const connector = connectorOf([]);
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -3038,9 +3006,8 @@ test("an UPDATED that goes on after DELETED brings nothing of the connection bac
   ]);
 });
 
-// Review of e461949, M5: DELETED after the run checked its TaskInfo and before the run wrote
-// anything, on a site without a finding. In e461949 the run stored the key of its scan and
-// reported success.
+// DELETED after the run checked its TaskInfo and before the run wrote anything, on a site without a
+// finding.
 test("a run whose connection is deleted right after the check of its TaskInfo stores nothing and does not report success, also without a finding", async () => {
   const connector = connectorOf([]);
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -3087,10 +3054,10 @@ test("a run without a finding whose connection is deleted while it reads stores 
   expect(statusesOf(connector.graph)).toEqual([["failure", "ENTITY_NOT_FOUND"]]);
 });
 
-// The run holds the generation of its start. A connection that was deleted
-// and created again after the run read it is stored and has no tombstone, and is not the
-// connection of the run. Both changes hold the lease, so they come before the run
-// takes it, and the run reads the connection again before it writes its lease.
+// The run holds the generation of its start. A connection that was deleted and created again after
+// the run read it is stored and has no tombstone, and is not the connection of the run.
+// Both changes hold the lease, so they come before the run takes it, and the run reads the
+// connection again before it writes its lease.
 test("a run whose connection is deleted and created again before it takes the lease sends nothing", async () => {
   const connector = connectorOf(findingsForGraph(250));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -3135,8 +3102,8 @@ test("a run of a task that the record of its connection does not name sends noth
   expect(lines).toEqual([{ handler: "taskRunner", error: "ConnectionGone" }]);
 });
 
-// Review of e461949, Nit 2: a character outside the first plane is two surrogates that belong
-// together, which is well-formed text.
+// A character outside the first plane is two surrogates that belong together, which is well-formed
+// text.
 test("a connection id and a scan id with a character of two surrogates are taken", async () => {
   const { deps, graph } = connectorOf(findingsForGraph(1));
   const connectionId = "synthetic-\uD83D\uDE00";
@@ -3147,9 +3114,8 @@ test("a connection id and a scan id with a character of two surrogates are taken
   expect(graph.requests.setObjects).toHaveLength(1);
 });
 
-// Review of 7a9eef4, Major 1: Teamwork Graph accepted B, and the storage failed after that. In
-// 7a9eef4 the connector remembered A with the number that A was accepted with, sent A again with
-// that number, and Teamwork Graph kept B, which ContextGuard no longer shows.
+// Teamwork Graph accepted B, and the storage failed after that. If A were sent again with the
+// number that A was accepted with, Teamwork Graph would keep B, which ContextGuard no longer shows.
 // Every run stores one number above the number of the run before, before it sends
 // its first batch, and sends every document with it.
 test("A, then B that Teamwork Graph accepts before the storage fails, then A again: Teamwork Graph holds A, with a greater number than B", async () => {
