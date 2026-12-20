@@ -39,16 +39,16 @@ export class SpecValidationError extends Error {
   }
 }
 
-// A depth above 25 or more than 50.000 nodes is too complex. The TOO_COMPLEX message
-// names both numbers, so the two change together.
+// A depth above 25 or more than 50.000 nodes is too complex. The TOO_COMPLEX message names both
+// numbers, so the two change together.
 const DEFAULT_COMPLEXITY_LIMITS = { maxDepth: 25, maxNodes: 50_000 };
 
-// Depth counts the objects and arrays around a value, the value itself included, so [[0]] has
-// depth 2. A node is any value: the root, every container and every scalar.
-// The recursion goes no deeper than maxDepth.
-// The guard is for what JSON.parse returns. A value that JSON text cannot hold, such as an
-// undefined array element, is not rejected here: it comes from a bug in the caller, and The code keeps
-// the TypeError that hashJson throws for it apart from input errors.
+// Depth counts the objects and arrays around a value, the value itself included, so [[0]] has depth
+// 2. A node is any value: the root, every container and every scalar.
+// The recursion goes no deeper than maxDepth. The guard is for what JSON.parse returns. A
+// value that JSON text cannot hold, such as an undefined array element, is not rejected here: it
+// comes from a bug in the caller, and The code keeps the TypeError that hashJson throws for it apart
+// from input errors.
 export function assertJsonComplexity(
   value: unknown,
   limits: { maxDepth: number; maxNodes: number } = DEFAULT_COMPLEXITY_LIMITS,
@@ -78,15 +78,15 @@ export function assertJsonComplexity(
   visit(value, 0);
 }
 
-// These identifiers reach the UI and the Rovo output, so free text must not
-// pass as one. The element id pattern is the plan's without the backslash before "[", which
-// no-useless-escape rejects inside a character class; it matches the same characters.
+// These identifiers reach the UI and the Rovo output, so free text must not pass as one. The
+// element id pattern is the plan's without the backslash before "[", which no-useless-escape
+// rejects inside a character class; it matches the same characters.
 const CANONICAL_PATTERN = /^https?:\/\/\S{1,200}$/;
 const VERSION_PATTERN = /^[0-9A-Za-z.+-]{1,40}$/;
 const ELEMENT_ID_PATTERN = /^[A-Za-z][A-Za-z0-9.[\]:_-]{0,199}$/;
 
-// otherHash covers every field of an element that is not listed here. extension is
-// not listed, because an extension on a definition can carry meaning (V12-05).
+// otherHash covers every field of an element that is not listed here. extension is not listed,
+// because an extension on a definition can carry meaning.
 export const IGNORED_ELEMENT_FIELDS: readonly string[] = [
   "id",
   "path",
@@ -176,9 +176,8 @@ function normalizeElement(rawElement: unknown): NormalizedElement {
   };
 }
 
-// A key that comes back with the same expression and severity is
-// one invariant with several owners. With another definition it is a conflict, which is reported
-// and not hidden.
+// A key that comes back with the same expression and severity is one invariant with several owners.
+// With another definition it is a conflict, which is reported and not hidden.
 function collectInvariants(normalizedElements: readonly NormalizedElement[]): InvariantDef[] {
   const invariantsByKey = new Map<string, InvariantDef>();
   for (const { element, ownInvariants } of normalizedElements) {

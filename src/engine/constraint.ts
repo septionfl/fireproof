@@ -11,12 +11,12 @@ import type {
   UnsupportedConstraint,
 } from "./types";
 
-// Only these two complex types get a shape validator, so a value of another
-// complex type could not be counted.
+// Only these two complex types get a shape validator, so a value of another complex type
+// could not be counted.
 const COMPLEX_TYPES_WITH_SHAPE_VALIDATOR: readonly string[] = ["Reference", "Dosage"];
 
-// A root-level element id has exactly one dot and no ":". The search takes the
-// candidates for Case T from these.
+// A root-level element id has exactly one dot and no ":". The candidates for Case T are taken from
+// these.
 export function isRootLevel(elementId: string): boolean {
   return elementId.split(".").length === 2 && !elementId.includes(":");
 }
@@ -29,8 +29,8 @@ function sameMembers(left: readonly string[], right: readonly string[]): boolean
 
 type ConditionCheck = { recognized: true; conditions: SupportedInvariant[] } | { recognized: false; key: string };
 
-// Every condition key of the element must be listed by the claim, recognized
-// in this profile, and registered for this element.
+// Rule 5 of the plan: every condition key of the element must be listed by the claim, recognized in
+// this profile, and registered for this element.
 function recognizeConditions(spec: SpecSnapshot, element: ElementDef, claim: SupportedClaim): ConditionCheck {
   const conditions: SupportedInvariant[] = [];
   for (const key of new Set(element.condition)) {
@@ -44,7 +44,7 @@ function recognizeConditions(spec: SpecSnapshot, element: ElementDef, claim: Sup
   return { recognized: true, conditions };
 }
 
-// A registered rule that the definition still has, but that the element no
+// Rule 6 of the plan: a registered rule that the definition still has, but that the element no
 // longer points to, must not be ignored silently.
 function unlinkedInvariantKey(spec: SpecSnapshot, element: ElementDef, claim: SupportedClaim): string | undefined {
   return claim.invariantKeys.find(
@@ -82,8 +82,7 @@ function copyOfRule(rule: SupportedInvariant["rule"]): ConditionalRule {
   return { ...rule, values: [...rule.values], validValues: [...rule.validValues] };
 }
 
-// The rules are applied in the plan's order, and the first one that fails gives the
-// detail.
+// The rules are applied in the plan's order, and the first one that fails gives the detail.
 export function resolveConstraint(spec: SpecSnapshot, elementId: string): Constraint {
   const unsupported = (detail: string): UnsupportedConstraint => ({
     kind: "UNSUPPORTED",
@@ -118,7 +117,7 @@ export function resolveConstraint(spec: SpecSnapshot, elementId: string): Constr
     return unsupported("MULTIPLE_CONDITIONS");
   }
   const condition = conditionCheck.conditions.at(0);
-
+  // Rule 8 of the plan.
   if (condition !== undefined && element.max === 0) {
     return unsupported("EMPTY_EFFECTIVE_CONSTRAINT");
   }

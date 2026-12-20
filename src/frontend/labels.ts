@@ -2,7 +2,7 @@ import type { EvidenceRecord, SpecLabel } from "../app/types";
 import type { Card, Change, ChangeClass, Constraint, EvidenceOrigin, MaxCard, Verdict } from "../engine/types";
 import type { AssessmentListItem, FindingRow, Recovery, WorkItemView } from "../resolvers/views";
 
-// Produces: the texts and appearances below are the plan's, word for word.
+// The texts and appearances below are the plan's, word for word.
 // This module imports nothing but types, so that the browser bundle reaches no Node built-in
 // through it.
 
@@ -21,8 +21,7 @@ export const SPEC_LOZENGES: Record<SpecLabel, string> = {
   CUSTOM: "Custom specification (source not verified)",
 };
 
-// A version is named with "US Core" only where the specification is the
-// published one.
+// A version is named with "US Core" only where the specification is the published one.
 export function specPrefix(label: SpecLabel): "US Core" | "Specification" {
   return label === "PUBLISHED" ? "US Core" : "Specification";
 }
@@ -64,7 +63,6 @@ function cardinalityText({ min, max }: Card): string {
 
 const INVARIANT_VERBS = { INVARIANT_ADDED: "added", INVARIANT_REMOVED: "removed", INVARIANT_CHANGED: "changed" } as const;
 
-// Copy describeChange.
 export function describeChange(change: Change): string {
   switch (change.type) {
     case "CARDINALITY_CHANGED":
@@ -115,9 +113,9 @@ export function evidenceSourceLabel(
 
 export type RecoveryAction = "CHECK_AGAIN" | "CREATE_ANYWAY";
 
-// Until retryNotBefore a work item with an open outcome is only waited for, and from
-// then on both actions are offered, for PENDING_CREATE and for UNCERTAIN. Without
-// such a work item there is no recovery, and nothing to check again.
+// Until retryNotBefore a work item with an open outcome is only waited for, and from then on
+// both actions are offered, for PENDING_CREATE and for UNCERTAIN. Without such a work
+// item there is no recovery, and nothing to check again.
 // Both times are in the canonical form, where an earlier instant is a smaller text.
 export function recoveryActions(recovery: Recovery | undefined, now: string): RecoveryAction[] {
   return recovery !== undefined && now >= recovery.retryNotBefore ? ["CHECK_AGAIN", "CREATE_ANYWAY"] : [];
@@ -138,8 +136,8 @@ export function chosenValue<V extends string>(options: readonly { value: V }[], 
   return options.find((option) => option.value === chosen.value)?.value;
 }
 
-// The UI pass from here on: the texts and the orders are
-// the ones of that spec, word for word.
+// From here on, the texts and the orders are the ones of the UI spec,
+// word for word. A § names a section of it.
 
 // §2.3: what needs the reader first stands first.
 const DISPLAY_RANK: Record<Verdict, number> = { CONFLICT: 0, REVALIDATE: 1, UNKNOWN: 2, VERIFIED: 3, RETAINED: 3, NOT_APPLICABLE: 3 };
@@ -232,12 +230,12 @@ export function formatTime(iso: string, locale?: string, timeZone?: string): str
 
 const DAY_OF_A_STORED_TIME = /^(\d{4})-(\d{2})-(\d{2})/;
 
-// Date reads a day that the calendar does not have as a
-// later day, 30 February as 2 March. So the day of the text is made a date, and it counts when
-// that date has the same year, month and day. A stored time begins with its day; a text
-// that does not has no day to check, and is no time.
-// Date.UTC reads the years 0 to 99 as 1900 to 1999, and
-// setUTCFullYear takes a year as it is. A stored time has a year from 0001 to 9999.
+// Date reads a day that the calendar does not have as a later day, 30 February as 2
+// March. So the day of the text is made a date, and it counts when that date has the same year,
+// month and day. A stored time begins with its day; a text that does not has no day to
+// check, and is no time.
+// Date.UTC reads the years 0 to 99 as 1900 to 1999, and setUTCFullYear takes a year as
+// it is. A stored time has a year from 0001 to 9999.
 function instantOf(iso: string): Date | undefined {
   const day = DAY_OF_A_STORED_TIME.exec(iso);
   if (day === null) {
@@ -257,23 +255,21 @@ function timeText(iso: string, timeStyle: "short" | "medium", locale: string | u
   return instant === undefined ? iso : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle, timeZone }).format(instant);
 }
 
-// What a check resolves is the
-// finding, and ContextGuard changes no status in Jira. The screen of the finding and the panel of
-// an issue say it with this one text.
+// What a check resolves is the finding, and ContextGuard changes
+// no status in Jira. The screen of the finding and the panel of an issue say it with this
+// one text.
 export function resolvedByCheckText(checkedAt: string): string {
   return `Finding resolved by a check run on ${formatTime(checkedAt)}. ContextGuard doesn’t change the work item’s status in Jira.`;
 }
 
-// The text for a status that Jira did not give. The
-// panel of an issue has it too.
+// The plan's text for a status that Jira did not give. The panel of an issue has it too.
 export const JIRA_STATUS_UNAVAILABLE = "Jira status unavailable";
 
 // The options of the Select that changes to another assessment, newest first, each with the
-// name and the time of its assessment (§4.2 of the UI pass).
-// Two imports of one name in one minute had one label,
-// and the reader could not tell them apart. Labels that would be the same have the time with its
-// second. Labels that are still the same are numbered in the order of createdAt, and the first
-// of them has no number.
+// name and the time of its assessment (§4.2).
+// Labels that would be the same have the time with its second, so that two imports of
+// one name in one minute can be told apart. Labels that are still the same are numbered in the
+// order of createdAt, and the first of them has no number.
 export function assessmentOptions(assessments: readonly AssessmentListItem[], locale?: string, timeZone?: string): { label: string; value: string }[] {
   const labelOf = (item: AssessmentListItem, timeStyle: "short" | "medium"): string => `${item.name} · ${timeText(item.createdAt, timeStyle, locale, timeZone)}`;
   const newest = newestFirst(assessments);
@@ -292,10 +288,10 @@ export function breakableClaim(elementId: string): string {
   return elementId.replaceAll(".", ".\u200B");
 }
 
-// The names of the two claims of the sample, word for word. A
-// name is for the reader of a screen. What is stored, what the agent says and what a work item
-// says keep the path. The names are in a Map: a path is a text of a bundle, and an object would
-// answer "constructor" with a member of its own.
+// The names of the two claims of the sample, word for word. A name is for the reader
+// of a screen. What is stored, what the agent says and what a work item says keep the path. The
+// names are in a Map: a path is a text of a bundle, and an object would answer "constructor" with a
+// member of its own.
 const CLAIM_NAMES: ReadonlyMap<string, string> = new Map([
   ["MedicationRequest.requester", "Who requested the medication"],
   ["MedicationRequest.dosageInstruction", "Dosage instructions"],
@@ -311,13 +307,12 @@ export function claimHeading(elementId: string, artifactName: string): string {
   return `${claimName(elementId) ?? elementId} in ${artifactName}`;
 }
 
-// The Rovo agent that the page of an assessment opens. rovo.open
-// takes an agent of the same app by the key and the name of its module, and
-// tests/rovo/manifest.test.ts holds these two to manifest.yml.
+// The Rovo agent that the page of an assessment opens. rovo.open takes an agent of the
+// same app by the key and the name of its module, and tests/rovo/manifest.test.ts holds these two
+// to manifest.yml.
 export const ASSURANCE_AGENT: { agentKey: string; agentName: string } = { agentKey: "contextguard-assistant", agentName: "ContextGuard Assurance Agent" };
 
-// The question that the page hands to the agent, word for word. The key is
-// the one of the Forge context.
+// The question that the page hands to the agent. The key is the one of the Forge context.
 export function questionForAgent(projectKey: string): string {
   return `Summarize the ContextGuard assessment for Jira project ${projectKey}: which claims need action, and which work items are Done in Jira but not verified.`;
 }

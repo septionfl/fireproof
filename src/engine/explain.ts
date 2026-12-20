@@ -1,10 +1,10 @@
 import type { Constraint, Proven, ReasonCode, ReconcileResult, Verdict } from "./types";
 
-// The frontend takes the labels and the explanations from this module,
-// so it imports nothing but types.
+// The frontend takes the labels and the explanations from this module, so it imports nothing
+// but types.
 
-// These texts are shown in the UI and in the video, so they are the
-// plan's, word for word. The incompatible-version case gives the text of VERSION_INCOMPATIBLE.
+// These texts are shown in the UI and in the video, so they are the plan's, word for word.
+// The incompatible-version case gives the text of VERSION_INCOMPATIBLE.
 export const EXPLANATIONS: Record<ReasonCode, string> = {
   EVIDENCE_ENTAILS_TARGET:
     "Earlier evidence still proves the target rule for this selected claim and artifact revision. No retest required.",
@@ -41,8 +41,8 @@ const RETAINED_ON_EXTERNAL_EVIDENCE =
   "Earlier external evidence still covers the target rule for this selected claim and artifact revision. " +
   "Retained under the external evidence attestation policy; ContextGuard did not run this check.";
 
-// The basis note follows the explanation when the basis is neither a server check nor
-// null. The plan gives the two texts and no separator, so one space is between them.
+// The basis note follows the explanation when the basis is neither a server check nor null. The
+// plan gives the two texts and no separator, so one space is between them.
 export function explainResult(result: ReconcileResult): string {
   if (result.basis === null || result.basis === "SERVER_CHECK") {
     return explain(result.reasonCode);
@@ -68,7 +68,7 @@ export const BASE_LIMITATIONS: readonly string[] = [
   "Evidence applies to this artifact revision only.",
 ];
 
-// Copy: how the screen of a finding words a rule and an observation.
+// The plan's words for a rule and an observation on the screen of a finding.
 export function describeConstraint(constraint: Constraint): string {
   if (constraint.kind === "UNSUPPORTED") {
     return `Not evaluated: ${constraint.detail}`;

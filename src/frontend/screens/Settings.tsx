@@ -12,8 +12,8 @@ type Props = {
   onReset: () => void;
 };
 
-// Settings: the texts are the plan's, and the claims, the invariants and the
-// versions are read from the modules that the engine itself uses.
+// The texts are the plan's, and the claims, the invariants and the versions are read from the
+// modules that the engine itself uses.
 export function Settings({ writes, writeUnderWay, onReset }: Props) {
   return (
     <Stack space="space.200">
@@ -47,8 +47,8 @@ function ResetDemoData({ writes, writeUnderWay, onReset }: Props) {
 
   return (
     <>
-      {/* The button waits for every write of the app. A reset under a write of a
-          finding left that write to the dataset of after the reset. */}
+      {/* The button waits for every write of the app. A reset under a
+      write of a finding would leave that write to the dataset of after the reset. */}
       <Button
         appearance="danger"
         isDisabled={writeUnderWay !== undefined}

@@ -2,16 +2,14 @@ import { z } from "zod";
 
 import { knownNameOf } from "./error-name";
 
-// Why a source gave no site: the step, the HTTP status of an answer that was no success, or the
-// name of an error that the request threw, when that name is known. Nothing of an
-// answer is in it.
+// Why a source gave no site. It holds nothing of an answer.
 export type SourceFailure = {
   reason: "NO_CLOUD_ID" | "REQUEST_FAILED" | "REQUEST_REFUSED" | "NO_HOST_NAME" | "NO_BASE_URL";
   status?: number;
   error?: string;
 };
 
-// Neither source gave the site of the installation, so no link can be built.
+// Without the site no link can be built.
 export class SiteUrlUnavailable extends Error {
   readonly gateway: SourceFailure;
   readonly jira: SourceFailure;
@@ -26,9 +24,8 @@ export class SiteUrlUnavailable extends Error {
 
 type Answer = { ok: boolean; status: number; json(): Promise<unknown> };
 
-// What the connector asks as the app (api.asApp() of @forge/api): the GraphQL gateway of
-// Atlassian, and GET /rest/api/3/serverInfo of Jira. gatewayGaveNoSite is told when Jira is asked
-// because the gateway gave no site, so that a log shows which source a site came from.
+// Asked as the app: the GraphQL gateway of Atlassian, and GET /rest/api/3/serverInfo of Jira.
+// gatewayGaveNoSite lets a log show which source the site came from.
 export type SiteSources = {
   requestGraph: (query: string, variables: Record<string, unknown>) => Promise<Answer>;
   serverInfo: () => Promise<Answer>;
@@ -40,8 +37,8 @@ type Found = { url: string } | { failure: SourceFailure };
 // The variable is not null, which fits the argument whether the schema has it as [ID!] or [ID!]!.
 const SITE_QUERY = "query ContextGuardSite($cloudIds: [ID!]!) { tenantContexts(cloudIds: $cloudIds) { hostName } }";
 
-// The site becomes the start of every link, so it is taken only when it is a host name, or
-// https and a host name with nothing after it.
+// The site begins every link, so only a host name is taken, or https and a host name with nothing
+// after it.
 const HOST_NAME = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 const BASE_URL = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 
@@ -50,8 +47,8 @@ const GatewayAnswerSchema = z.object({
 });
 const ServerInfoSchema = z.object({ baseUrl: z.string().regex(BASE_URL) });
 
-// An answer that is no success, or a request that throws, is a failure of the source and not of
-// the sync: the other source is asked then, and the failure reaches the log.
+// An answer that is no success, or a request that throws, is a failure of the source and not of the
+// sync: the other source is asked, and the failure reaches the log.
 async function bodyOf(request: () => Promise<Answer>): Promise<{ body: unknown } | { failure: SourceFailure }> {
   try {
     const answer = await request();
@@ -82,10 +79,9 @@ async function siteOfJira(serverInfo: SiteSources["serverInfo"]): Promise<Found>
   return answer.success ? { url: answer.data.baseUrl.toLowerCase() } : { failure: { reason: "NO_BASE_URL" } };
 }
 
-// The base of the links. A function of a connector is not given the site (the context of a
-// resolver has siteUrl; the app context has the cloud id only). Decided 18 Dec: the GraphQL
-// gateway of Atlassian is asked for the host name of the cloud id, and when it gives none, Jira
-// is asked for its base URL. Neither is egress, and neither needs a scope that the app lacks.
+// A function of a connector is not given the site, only the cloud id. So the GraphQL gateway is
+// asked for the host name of the cloud id, and then Jira for its base URL. Neither is egress, and
+// neither needs a scope that the app lacks.
 export async function siteUrlOf({ requestGraph, serverInfo, gatewayGaveNoSite }: SiteSources, cloudId: string | undefined): Promise<string> {
   const ofTheGateway = await siteOfTheGateway(requestGraph, cloudId);
   if ("url" in ofTheGateway) {
@@ -99,7 +95,6 @@ export async function siteUrlOf({ requestGraph, serverInfo, gatewayGaveNoSite }:
   throw new SiteUrlUnavailable(ofTheGateway.failure, ofJira.failure);
 }
 
-// A failure as one text of a log line.
 export function textOf({ reason, status, error }: SourceFailure): string {
   return [reason, status, error].filter((part) => part !== undefined).join(" ");
 }

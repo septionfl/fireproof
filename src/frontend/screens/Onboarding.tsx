@@ -35,14 +35,13 @@ type Props = {
   onOpened: (assessmentId: string) => void;
 };
 
-// The content is as wide as the panel of a decision at most, so
-// that its lines stay short on a wide page.
+// The content is as wide as the panel of a decision at most, so that its lines stay
+// short on a wide page.
 const CONTENT = xcss({ maxWidth: "760px" });
 
-// Onboarding: the screen of a project that has no assessment. The texts above the
-// message are the ones of the UI pass, which has no
-// heading with the name of the app: the page of Jira has that name above the screen. The message
-// and the buttons are the plan's.
+// The screen of a project that has no assessment. The texts above the message are the ones of the
+// UI spec, which has no heading with the name of the app: the
+// page of Jira has that name above the screen. The message and the buttons are the plan's.
 export function Onboarding({ writes, writeUnderWay, onOpened }: Props) {
   const [sampleFailure, setSampleFailure] = useState<string | undefined>(undefined);
   const isThere = useIsThere();
@@ -111,9 +110,8 @@ export function Onboarding({ writes, writeUnderWay, onOpened }: Props) {
   );
 }
 
-// Onboarding: the button "Import assessment bundle" and its modal.
-// The page of an assessment has them too, so that a second assessment
-// is made without a reset.
+// The button "Import assessment bundle" and its modal. The page of an assessment has them too, so
+// that a second assessment is made without a reset.
 export function ImportBundle({ writes, writeUnderWay, onOpened }: Props) {
   const modal = useWriteModal(writes);
   const { session, failure } = modal.drawn;
@@ -191,8 +189,8 @@ export function ImportBundle({ writes, writeUnderWay, onOpened }: Props) {
             </ModalBody>
             <ModalFooter>
               {isImporting && <Spinner />}
-              {/* Coordinator, 12 Dec (Step 5): without it the modal closes on Esc only. An import that
-                  is under way cannot be called back, so the button waits for its answer. */}
+              {/* Without it the modal closes on Esc only. An import that is under way cannot be
+              called back, so the button waits for its answer. */}
               <Button
                 appearance="subtle"
                 isDisabled={isImporting}

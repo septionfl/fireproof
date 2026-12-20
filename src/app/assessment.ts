@@ -40,9 +40,8 @@ import {
 export type AppDeps = { repo: Repository; now: () => string; versions?: Versions };
 export type Actor = { accountId: string };
 
-// The message of an InputError reaches the user as INPUT_INVALID, so it holds
-// nothing of the input but the path of a field, a canonical that passed its pattern, or a text of
-// the plan.
+// The message of an InputError reaches the user as INPUT_INVALID, so it holds nothing of the input
+// but the path of a field, a canonical that passed its pattern, or a text of the plan.
 export class InputError extends Error {
   constructor(message: string) {
     super(message);
@@ -76,7 +75,7 @@ type SpecSide = { structureDefinition: unknown; sourceUrl: string; accessedAt?: 
 
 export type AssessmentBundle = {
   name: string;
-  // synthetic is a hint that is honoured only when the origin is BUNDLED (AUD-12).
+  // synthetic is a hint that is honoured only when the origin is BUNDLED.
   specPairs: { synthetic: boolean; source: SpecSide; target: SpecSide }[];
   artifacts: { name: string; revisions: unknown[] }[];
   evidence: EvidenceSeed[];
@@ -87,8 +86,8 @@ const ArtifactNameSchema = z.string().regex(/^[a-z0-9-]{1,40}$/);
 // A canonical that is in the bundle passed the pattern of normalizeSnapshot. The length is
 // limited so that one that is not in the bundle cannot be of any size.
 const ProfileCanonicalSchema = z.string().min(1).max(300);
-// The pattern of an element id in normalizeSnapshot: the id of a mapping is
-// shown in the UI also when no definition has it.
+// The pattern of an element id in normalizeSnapshot: the id of a mapping is shown in the UI also
+// when no definition has it.
 const ElementIdSchema = z.string().regex(/^[A-Za-z][A-Za-z0-9.[\]:_-]{0,199}$/);
 const RevisionIndexSchema = z.int().nonnegative();
 
@@ -159,14 +158,13 @@ export const AssessmentBundleSchema: z.ZodType<AssessmentBundle> = z.strictObjec
     .max(LIMITS.maxMappingsPerBundle),
 });
 
-// The error names the path of the field that is wrong. A path is made of the
-// keys of the schema and of positions in arrays, so it holds nothing that the bundle brought.
+// The error names the path of the field that is wrong. A path is made of the keys of the schema and
+// of positions in arrays, so it holds nothing that the bundle brought.
 function invalidAt(...path: PropertyKey[]): InputError {
   return new InputError(path.length === 0 ? "The bundle is not valid." : `The bundle is not valid at ${path.map(String).join(".")}.`);
 }
 
-// Both errors have fixed texts that were written for the
-// user, so the text is kept.
+// Both errors have fixed texts that were written for the user, so the text is kept.
 function withInputErrors<T>(work: () => T): T {
   try {
     return work();
@@ -178,9 +176,9 @@ function withInputErrors<T>(work: () => T): T {
   }
 }
 
-// The import and the check work on a copy of their own, so nothing that
-// the caller does to its object while they wait for the repository reaches what is hashed, checked
-// or stored. The copy is the JSON form of the input, which is the form that a repository stores:
+// The import and the check work on a copy of their own, so nothing that the caller
+// does to its object while they wait for the repository reaches what is hashed, checked or stored.
+// The copy is the JSON form of the input, which is the form that a repository stores:
 // the value that is hashed and checked is then the very value that is stored.
 export function ownCopyOf(input: unknown): unknown {
   if (input === undefined) {
@@ -211,7 +209,7 @@ type SpecPair = {
   targetProvenance: SpecProvenance;
 };
 
-// AUD-12: the server sets the label. A custom import is never shown as a published specification.
+// The server sets the label. A custom import is never shown as a published specification.
 function labelOf(origin: "BUNDLED" | "CUSTOM", synthetic: boolean): SpecLabel {
   if (origin === "CUSTOM") {
     return "CUSTOM";
@@ -244,9 +242,9 @@ function specPairsOf(bundle: AssessmentBundle, origin: "BUNDLED" | "CUSTOM"): Sp
   return pairs;
 }
 
-// A revision has at most this many bytes of JSON
-// text. In the import, the check of the whole bundle in step 1 covers the depth, the size and the
-// numbers of every revision, so hashJson takes each of them.
+// A revision has at most this many bytes of JSON text. In the import, the check of the whole bundle
+// covers the depth, the size and the numbers of every revision, so hashJson takes each of
+// them.
 export const MAX_REVISION_BYTES = 100_000;
 
 type ArtifactRevisions = { all: ArtifactRevision[]; last: ArtifactRevision; resourceTypes: string[] };
@@ -280,8 +278,8 @@ function revisionsByArtifact(bundle: AssessmentBundle): Map<string, ArtifactRevi
 type Claim = { mapping: AssessmentBundle["mappings"][number]; pair: SpecPair; artifactHash: string };
 type Run = { seed: EvidenceSeed; seedIndex: number; pair: SpecPair; revision: ArtifactRevision };
 
-// A mapping and a seed refer to an artifact, a profile and a revision that
-// the bundle has, and an artifact is mapped to an element once.
+// A mapping and a seed refer to an artifact, a profile and a revision that the bundle has, and an
+// artifact is mapped to an element once.
 function claimsOf(bundle: AssessmentBundle, pairs: SpecPair[], revisions: Map<string, ArtifactRevisions>): Claim[] {
   const seen = new Set<string>();
   return bundle.mappings.map((mapping, index) => {
@@ -350,19 +348,18 @@ function elementConstraintOf(spec: SpecSnapshot, run: Run): ElementConstraint {
   return constraint;
 }
 
-
 function observationOf(run: Run, origin: "BUNDLED" | "CUSTOM", actor: Actor): Observation {
   const { seed, pair, revision } = run;
   if (seed.kind === "CHECK") {
     const spec = seed.against === "SOURCE" ? pair.source : pair.target;
     const constraint = elementConstraintOf(spec, run);
-    // V12-04: an observation of INVALID_SHAPE is evidence too, and it counts for nothing.
+    // An observation of INVALID_SHAPE is evidence too, and it counts for nothing.
     const proven = withInputErrors(() => runTargetedCheck(revision.resource, constraint));
     return { spec, constraint, proven, evaluator: { ...KNOWN_EVALUATOR }, provenance: { origin: "SERVER_CHECK" } };
   }
   const constraint = elementConstraintOf(pair.source, run);
-  // V12-03: an attested run says "passed" and no intent, so it cannot be read against a rule that
-  // depends on the intent.
+  // An attested run says "passed" and no intent, so it cannot be read against a rule that depends
+  // on the intent.
   if (constraint.conditional !== undefined) {
     throw new InputError("Attested evidence against a conditional rule is not supported.");
   }
@@ -396,11 +393,10 @@ function assertOneContentForEachId(evidence: EvidenceRecord[]): void {
   });
 }
 
-// Who imports, when, and under which versions of the rules.
 type ImportStamp = { actor: Actor; at: string; versions: Versions };
 
-// A finding starts with the verdict of the import as its one history entry.
-// revision is the one that the repository gives a record that it creates.
+// A finding starts with the verdict of the import as its one history entry. revision is the one
+// that the repository gives a record that it creates.
 function initialFindingOf(assessmentId: string, mapping: AssessmentMapping, live: LiveVerdict, stamp: ImportStamp): Finding {
   const recorded = recordedOf(live);
   return {
@@ -450,7 +446,7 @@ function uniqueByHash<T extends { hash: string }>(records: T[]): T[] {
   return [...new Map(records.map((record) => [record.hash, record])).values()];
 }
 
-// Everything is checked and computed here, and nothing is written.
+// Phase A: everything is checked and computed here, and nothing is written.
 function planImport(input: unknown, origin: "BUNDLED" | "CUSTOM", stamp: ImportStamp): ImportPlan {
   const { actor, versions } = stamp;
   const bundle = parsedBundle(input);
@@ -564,8 +560,8 @@ async function liveVerdictsOf(repo: Repository, assessment: Assessment, mappings
   return { pairs, verdicts };
 }
 
-// A mapping whose finding is not stored is left out: plan step 8 writes it at the next import of
-// the same bundle.
+// A mapping whose finding is not stored is left out: the next import of the same bundle writes it
+// (putMissingFindings).
 async function statesOf(repo: Repository, assessment: Assessment, mappings: AssessmentMapping[]): Promise<{ pairs: Map<string, StoredPair>; states: FindingState[] }> {
   const [{ pairs, verdicts }, findings] = await Promise.all([
     liveVerdictsOf(repo, assessment, mappings),
@@ -592,9 +588,9 @@ async function putEvidenceInOrder(repo: Repository, records: EvidenceRecord[]): 
   }
 }
 
-// An assessment that is stored with a finding missing gets the finding back.
-// The finding is computed from what is stored now, and not from the seeds of this
-// bundle, so it names evidence that exists and its verdict is the one that the view shows.
+// An assessment that is stored with a finding missing gets the finding back. The
+// finding is computed from what is stored now, and not from the seeds of this bundle, so it names
+// evidence that exists and its verdict is the one that the view shows.
 async function putMissingFindings(repo: Repository, assessment: Assessment, stamp: ImportStamp): Promise<void> {
   const stored = await Promise.all(assessment.mappings.map((mapping) => repo.getFinding(mapping.findingId)));
   const missing = assessment.mappings.filter((_, index) => stored[index] === undefined);
@@ -609,16 +605,16 @@ async function putMissingFindings(repo: Repository, assessment: Assessment, stam
   await putFindingsInOrder(repo, findings);
 }
 
-// The assessment is written last, and that write is
-// the commit. Everything before it can be written again, so an import that failed is repeated as
-// it is. The evidence of one artifact is in one list and keeps the order of its seeds, so it is
-// written in order, and the artifacts beside one another.
+// Phase B (plan refinement 29): the assessment is written last, and that write is the commit.
+// Everything before it can be written again, so an import that failed is repeated as it is. The
+// evidence of one artifact is in one list and keeps the order of its seeds, so it is written in
+// order, and the artifacts beside one another.
 // Evidence whose id is stored is left as it is, so the first approver of a run stays
 // on its record when a second admin repeats the import.
 // Everything is read before the first write, and the repository is
-// asked there whether the assessment and the evidence of each artifact fit, by the records that
-// are stored and by the slots that their logs have left. The repository checks again at each
-// write, which is what holds when two imports run at the same time.
+// asked there whether the assessment and the evidence of each artifact fit, by the records that are
+// stored and by the slots that their logs have left. The repository checks again at each write,
+// which is what holds when two imports run at the same time.
 // The answer says that the assessment is stored, so the import asks at its end
 // whether the project was reset meanwhile, also when it had nothing left to write.
 export async function importBundle(deps: AppDeps, bundle: unknown, actor: Actor, origin: "BUNDLED" | "CUSTOM"): Promise<{ assessmentId: string; created: boolean }> {
@@ -659,8 +655,8 @@ export async function importBundle(deps: AppDeps, bundle: unknown, actor: Actor,
   return { assessmentId, created: true };
 }
 
-// runAssessment: the verdict that is computed now is recorded when it differs from
-// the stored one, with a history entry that says what it was. The remediation stays as it is.
+// The verdict that is computed now is recorded when it differs from the stored one, with a history
+// entry that says what it was. The remediation stays as it is.
 async function recordedIfStale(deps: AppDeps, actor: Actor, state: FindingState): Promise<FindingState> {
   if (!state.stale) {
     return state;
@@ -685,9 +681,8 @@ export async function runAssessment(deps: AppDeps, assessmentId: string, actor: 
   return Promise.all(states.map((state) => recordedIfStale(deps, actor, state)));
 }
 
-// The mapping gives the class of a change from the mapping of its element. The plan does not say
-// which mapping counts when an element is mapped more than once; here a change is on an
-// applicable claim as soon as one of the mappings is applicable.
+// The class of a change comes from the mapping of its element. When an element is mapped more than
+// once, a change is on an applicable claim as soon as one of the mappings is applicable.
 function applicabilityByElement(mappings: AssessmentMapping[]): Map<string, "APPLICABLE" | "UNRESOLVED"> {
   const byElement = new Map<string, "APPLICABLE" | "UNRESOLVED">();
   for (const mapping of mappings) {
@@ -698,7 +693,7 @@ function applicabilityByElement(mappings: AssessmentMapping[]): Map<string, "APP
   return byElement;
 }
 
-// V12-17: classifyChange gives each change exactly one class.
+// classifyChange gives each change exactly one class.
 function changeGroupsOf(assessment: Assessment, pairs: Map<string, StoredPair>): AssessmentView["changeGroups"] {
   const groups: AssessmentView["changeGroups"] = { MAPPED_SUPPORTED: [], MAPPED_UNRESOLVED: [], SUPPORTED_UNMAPPED: [], NOT_EVALUATED: [] };
   for (const { profileCanonical, changes } of assessment.changes) {
@@ -711,8 +706,8 @@ function changeGroupsOf(assessment: Assessment, pairs: Map<string, StoredPair>):
   return groups;
 }
 
-// getAssessmentView: it reads only. The verdicts and the summary are the ones that
-// are computed now (plan refinement 28), and stale marks a finding whose stored verdict is behind.
+// It reads only. The verdicts and the summary are the ones that are computed now (plan refinement
+// 28), and stale marks a finding whose stored verdict is behind.
 export async function getAssessmentView(deps: AppDeps, assessmentId: string): Promise<AssessmentView | undefined> {
   const assessment = await deps.repo.getAssessment(assessmentId);
   if (assessment === undefined) {

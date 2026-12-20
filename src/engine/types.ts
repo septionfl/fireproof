@@ -37,7 +37,7 @@ export type ElementDef = {
 };
 
 // An invariant that several elements carry is kept once: elementId is its first owner and
-// elementIds lists all owners, sorted (V12-05).
+// elementIds lists all owners, sorted.
 export type InvariantDef = {
   key: string;
   severity: string;
@@ -65,14 +65,13 @@ export type SpecSnapshot = {
 
 export type Card = { min: number; max: MaxCard };
 
-// IMP-06: a change that the engine does not evaluate is still reported, so that it can be shown as
-// not evaluated. supported says whether the registry recognizes the invariant, and
+// A change that the engine does not evaluate is still reported, so that it can be shown as not
+// evaluated. supported says whether the registry recognizes the invariant, and
 // UNSUPPORTED_FIELD_CHANGED stands for a change in the rest of the element definition, which
-// otherHash covers. CG-11: a condition that changes is an event of its own, because the
-// cardinality can stay the same when it does.
-// diffSnapshots produces these, but the types are here and not in diff.ts, because
-// the frontend describes changes and diff.ts reaches node:crypto through the registry
-// lookups.
+// otherHash covers. A condition that changes is an event of its own, because the cardinality can
+// stay the same when it does.
+// diffSnapshots produces these, but the types are here and not in diff.ts, because the
+// frontend describes changes and diff.ts reaches node:crypto through the registry lookups.
 export type Change =
   | { type: "CARDINALITY_CHANGED"; elementId: string; from: Card; to: Card; direction: "TIGHTENED" | "RELAXED" | "MIXED" }
   | { type: "ELEMENT_ADDED" | "ELEMENT_REMOVED"; elementId: string }
@@ -82,9 +81,8 @@ export type Change =
 
 // The first class says that the engine supports the change. Whether the evidence still holds
 // is read from the verdict, so the class is not called evaluated.
-// classifyChange gives these, but the type is here and not in classify.ts, because
-// the frontend labels the classes and classify.ts reaches node:crypto through
-// resolveConstraint.
+// classifyChange gives these, but the type is here and not in classify.ts, because the
+// frontend labels the classes and classify.ts reaches node:crypto through resolveConstraint.
 export type ChangeClass = "MAPPED_SUPPORTED" | "MAPPED_UNRESOLVED" | "SUPPORTED_UNMAPPED" | "NOT_EVALUATED";
 
 export type ConditionalRule = { invariantKey: string; field: "intent"; values: string[]; validValues: string[] };
@@ -109,7 +107,7 @@ export type UnsupportedConstraint = { kind: "UNSUPPORTED"; profileCanonical: str
 export type Constraint = ElementConstraint | UnsupportedConstraint;
 
 // INVALID_SHAPE is an observation of its own, so a shape the evaluator cannot interpret is never
-// counted as present (V12-04).
+// counted as present.
 export type Proven =
   | { kind: "EXACT"; count: number; intent?: string }
   | { kind: "INTERVAL"; min: number; max: MaxCard; intent?: string }
@@ -154,7 +152,7 @@ export type ReconcileResult = {
 const CountSchema = z.int().nonnegative();
 const MaxCardSchema = z.union([CountSchema, z.literal("*")]);
 
-// Plan refinement 17 (IMP-01): min and max are checked against each other, not only one by one.
+// Plan refinement 17: min and max are checked against each other, not only one by one.
 function rejectInvertedRange(range: { min: number; max: MaxCard }, ctx: z.core.$RefinementCtx): void {
   if (range.max !== "*" && range.min > range.max) {
     ctx.addIssue("min must not be greater than max");

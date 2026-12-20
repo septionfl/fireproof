@@ -28,14 +28,13 @@ export function canonicalJson(value: unknown): string {
 
 // An undefined element cannot be left out the way an undefined property is: the elements after it
 // would shift. Writing null for it, as JSON.stringify does, would give [undefined] and [null] one
-// hash, so it is rejected. Array.from rather than map,
-// because map skips a hole and join would then write "[,1]".
+// hash, so it is rejected. Array.from rather than map, because
+// map skips a hole and join would then write "[,1]".
 function canonicalArray(elements: readonly unknown[]): string {
   return `[${Array.from(elements, (element) => canonicalJson(element)).join(",")}]`;
 }
 
 // sort() without a comparator orders by UTF-16 code unit, which no runtime or locale changes.
-
 function canonicalObject(object: Record<string, unknown>): string {
   const members = Object.keys(object)
     .sort()

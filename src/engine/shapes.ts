@@ -28,9 +28,8 @@ function hasOnlyKeys(value: Record<string, unknown>, keys: readonly string[]): b
 }
 
 // An absolute URL is a string that parses as a URL with no base, so one that only starts like a URL
-// is malformed. The parser drops whitespace at both ends of its
-// input, so a string that has some is no URL as it is written, and it is malformed too
-//  (decided 9 Dec).
+// is malformed. The parser drops whitespace at both ends of its input, so a string that has some is
+// no URL as it is written, and it is malformed too.
 function isAbsoluteUrl(reference: string): boolean {
   return reference === reference.trim() && URL.canParse(reference);
 }

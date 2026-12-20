@@ -51,10 +51,10 @@ const RECORD_DOES_NOT_MATCH = "A saved record does not match what was expected. 
 const STORED_DATA_UNREADABLE = "Stored data could not be read. A project admin can reset the demo data in Settings.";
 // The action of the Rovo agent answers with this text too.
 export const COULD_NOT_COMPLETE = "ContextGuard could not complete this request. Try again.";
-// A zod message and the message of JSON.parse can quote the input (AUD-15), so a
-// payload that fails its schema and text that is no JSON get this text. The message of an
-// InputError, a LimitError, a SpecValidationError and a CheckInputError holds nothing of the
-// input and is passed on.
+// A zod message and the message of JSON.parse can quote the input, so a payload that
+// fails its schema and text that is no JSON get this text. The message of an InputError, a
+// LimitError, a SpecValidationError and a CheckInputError holds nothing of the input and is passed
+// on.
 const INPUT_FAILED = "The input failed validation.";
 const NOT_FOUND = "This item could not be found.";
 
@@ -66,8 +66,8 @@ class JsonTextError extends Error {
   }
 }
 
-// A bundle and a revision arrive as text. The complexity check also refuses a
-// number that JSON.parse read as Infinity, before anything is hashed.
+// A bundle and a revision arrive as text. The complexity check also refuses a number that
+// JSON.parse read as Infinity, before anything is hashed.
 function parsedJsonOf(text: string): unknown {
   let value: unknown;
   try {
@@ -95,8 +95,8 @@ function failureOf(error: unknown): { code: ErrorCode; message: string } {
   if (error instanceof ConcurrencyError) {
     return { code: "CONFLICT", message: SAVED_AT_THE_SAME_TIME };
   }
-  // The two outcomes of a create that is open have texts of the plan, which name
-  // the label of the work item and never an issue. They are shown as they are.
+  // The two outcomes of a create that is open have texts of the plan, which name the label of the
+  // work item and never an issue, so they are shown as they are.
   if (error instanceof UncertainOutcomeError || error instanceof MultipleMatchesError) {
     return { code: "CONFLICT", message: error.message };
   }
@@ -139,8 +139,8 @@ async function answerTo<P, D extends ReadDeps>(deps: D, req: RequestLike, rules:
   return run({ deps, caller: caller.data, payload: payload.data, context: req.context });
 }
 
-// Logging, with what the log says of an error is its name and, for
-// an error of the repository, its key. Nothing of the payload or of a stored value.
+// What the log says of an error is its name and, for an error of the repository, its
+// key. Nothing of the payload or of a stored value.
 export function namedOf(error: unknown): { error: string; key: string | undefined } {
   return { error: error instanceof Error ? error.name : typeof error, key: error instanceof RepositoryError ? error.key : undefined };
 }
@@ -234,9 +234,9 @@ async function listOf(app: AppDeps): Promise<AssessmentListItem[]> {
   return items.sort(newestFirst);
 }
 
-// One search gives the work items that Jira shows this caller. When Jira cannot be
-// asked, the page is given without them, and says so (plan refinement 31): what the page shows of
-// the assessment does not depend on Jira.
+// One search gives the work items that Jira shows this caller. When Jira cannot be asked, the page
+// is given without them, and says so (plan refinement 31): what the page shows of the assessment
+// does not depend on Jira.
 async function remediationIssuesOf(jira: JiraClient, projectId: string): Promise<JiraLookup> {
   try {
     return await jira.listRemediationIssues(projectId);
@@ -256,9 +256,9 @@ function isDoneAndNotVerified(state: FindingState, row: FindingRow): boolean {
 }
 
 // The page of an assessment, and the ids of the findings that its number "Done in Jira, not
-// verified" counts. The action of the Rovo agent says of each finding
-// whether it is counted, and reads that here, so the agent and the page have one predicate and
-// one evaluation of it.
+// verified" counts. The action of the Rovo agent says of each finding whether it is
+// counted, and reads that here, so the agent and the page have one predicate and one evaluation of
+// it.
 // The panel of an issue reads the state of one finding beside its row, so that what it says
 // of the finding is of the one evaluation too.
 export type CountedPage = { page: AssessmentPage; doneNotVerified: ReadonlySet<string>; rows: readonly { state: FindingState; row: FindingRow }[] };
@@ -287,10 +287,10 @@ export async function countedPageOf(app: AppDeps, jira: JiraClient, projectId: s
   };
 }
 
-// Jira is asked, as the caller, about the stored issue of a created work
-// item. What it shows is given in the form of the search, with the binding that the create of
-// that issue wrote, so that a row is made in one way. A status that Jira does not give, for any
-// reason, is UNAVAILABLE, and the key stays on the server.
+// Jira is asked, as the caller, about the stored issue of a created work item. What it shows
+// is given in the form of the search, with the binding that the create of that issue wrote, so that
+// a row is made in one way. A status that Jira does not give, for any reason, is UNAVAILABLE, and
+// the key stays on the server.
 async function issueOfWorkItem(jira: JiraClient, state: FindingState): Promise<JiraLookup> {
   const { remediation } = state.finding;
   if (remediation?.state !== "CREATED") {
@@ -350,7 +350,7 @@ async function findingViewOf(app: AppDeps, jira: JiraClient, caller: Caller, fin
 }
 
 export const HANDLERS: Record<HandlerName, Handler> = {
-  // Origin: the client never chooses the origin.
+  // The client never chooses the origin.
   loadSample: handlerOf("loadSample", { needs: ["ADMINISTER_PROJECTS"], ...SMALL_ENVELOPE, payload: NoPayloadSchema }, async ({ deps, caller }) =>
     ok(await importBundle(await appOf(deps, caller), buildSampleBundle(), caller.actor, "BUNDLED")),
   ),
@@ -386,7 +386,7 @@ export const HANDLERS: Record<HandlerName, Handler> = {
     },
   ),
 
-  // IMP-10: a check writes evidence and a verdict, so it needs the permission of an import.
+  // A check writes evidence and a verdict, so it needs the permission of an import.
   // runCheck gives the state that it read back after its writes.
   runCheck: handlerOf(
     "runCheck",

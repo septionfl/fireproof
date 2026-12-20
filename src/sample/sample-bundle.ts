@@ -18,9 +18,9 @@ const US_CORE_DOWNLOADED = "2026-12-09";
 
 const REQUESTER = "MedicationRequest.requester";
 
-// Plan Task 13, "Isi sample bundle": seven synthetic artifacts, one for each verdict that the demo
-// shows. The loader of the sample imports it with the origin BUNDLED, which makes the attested run
-// of case-t simulated evidence. D-17: its time is a UTC timestamp.
+// Seven synthetic artifacts, one for each verdict that the demo shows. The loader of the sample
+// imports it with the origin BUNDLED, which makes the attested run of case-t simulated evidence.
+// D-17: its time is a UTC timestamp.
 // D-36 point 5: the definitions and the artifacts are JSON modules that every call shares, so the
 // caller gets a copy. A caller that changed its bundle would otherwise change the sample of
 // everyone after it.
@@ -49,7 +49,7 @@ export function buildSampleBundle(): AssessmentBundle {
         source: { structureDefinition: usCore311, sourceUrl: `${US_CORE_PACKAGES}3.1.1`, accessedAt: US_CORE_DOWNLOADED },
         target: { structureDefinition: usCore610, sourceUrl: `${US_CORE_PACKAGES}6.1.0`, accessedAt: US_CORE_DOWNLOADED },
       },
-      // Plan Task 13: the pair of Case T is added when its profile is another one.
+      // The pair of Case T is added when its profile is another one.
       ...(caseT === usCore ? [] : [{ synthetic: CASE_T.mode === "SYNTHETIC", source: CASE_T.source, target: CASE_T.target }]),
     ],
     artifacts: [

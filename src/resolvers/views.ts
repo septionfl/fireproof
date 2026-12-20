@@ -92,14 +92,14 @@ function workItemOf(state: FindingState, jira: JiraLookup, now: string, pendingT
     return "NONE";
   }
   const bound = jira === undefined || jira === "UNAVAILABLE" ? undefined : issuesBoundTo(state.finding.id, remediation, jira);
-  // Two bound issues are never told apart (R11).
-  // That holds for a work item whose outcome is open too, where the next Check again would find
-  // both. The view reads only, so the stored state stays as it is.
+  // Two bound issues are never told apart. That holds for a work item whose outcome
+  // is open too, where the next Check again would find both. The view reads only, so the stored
+  // state stays as it is.
   const isDuplicated = bound !== undefined && bound.length > 1;
   switch (remediation.state) {
     case "PENDING_CREATE":
-      // Until the timeout a create is taken to be under way, and is not looked for.
-      // Both times are in the canonical form, where an earlier instant is a smaller text.
+      // Until the timeout a create is taken to be under way, and is not looked for. Both
+      // times are in the canonical form, where an earlier instant is a smaller text.
       return isDuplicated && now >= instantAfter(remediation.startedAt, pendingTimeoutMs) ? "DUPLICATE" : "PENDING";
     case "UNCERTAIN":
       return isDuplicated ? "DUPLICATE" : "UNCERTAIN";
@@ -137,8 +137,8 @@ export function toFindingRow(state: FindingState, jira: JiraLookup, now: string,
 }
 
 // For a create that is under way, the time is startedAt + PENDING_TIMEOUT_MS. The caller
-// gives that timeout: it is in src/app/remediation.ts, a module that reaches
-// node:crypto, which this one must not. Both times are in the canonical form.
+// gives that timeout: it is in src/app/remediation.ts, a module that reaches node:crypto, which
+// this one must not. Both times are in the canonical form.
 export function recoveryOf(remediation: Remediation | undefined, pendingTimeoutMs: number): Recovery | undefined {
   switch (remediation?.state) {
     case "PENDING_CREATE":

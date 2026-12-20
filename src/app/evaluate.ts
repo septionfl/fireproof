@@ -35,8 +35,8 @@ function limitationsOf(elementId: string, source: SpecSnapshot, target: SpecSnap
   return limitations;
 }
 
-// Pure, and the same for the path that reads and the path that writes, so the
-// verdict that is shown is the one that would be recorded.
+// Pure, and the same for the path that reads and the path that writes, so the verdict that is shown
+// is the one that would be recorded.
 export function evaluateFinding(input: {
   mapping: AssessmentMapping;
   source: SpecSnapshot;
@@ -77,7 +77,7 @@ export function evaluateFinding(input: {
   };
 }
 
-// V12-23: the part of a verdict that is stored with a finding and in its history.
+// The part of a verdict that is stored with a finding and in its history.
 export function recordedOf(live: LiveVerdict): Recorded {
   return {
     verdict: live.verdict,
@@ -94,9 +94,9 @@ export function isStale(recorded: Recorded, live: LiveVerdict): boolean {
   return canonicalJson(recorded) !== canonicalJson(recordedOf(live));
 }
 
-// runAssessment: the verdict that is computed now becomes the recorded one, and a
-// history entry says what the verdict was before. Everything else of the finding stays, the
-// remediation with it. Trigger says what made the entry.
+// The verdict that is computed now becomes the recorded one, and a history entry says what the
+// verdict was before. Everything else of the finding stays, the remediation with it. Trigger
+// says what made the entry.
 export function withVerdictRecorded(finding: Finding, live: LiveVerdict, entry: Pick<HistoryEntry, "at" | "actor" | "versions" | "trigger">): Finding {
   const recorded = recordedOf(live);
   return { ...finding, recorded, history: [...finding.history, { ...recorded, ...entry, from: finding.recorded.verdict }] };

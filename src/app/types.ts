@@ -18,17 +18,17 @@ import {
 } from "../engine/types";
 import { isCalendarDate, isCanonicalInstant } from "./instant";
 
-// IMP-07: an artifact revision is addressed by the hash of its content and holds nothing else.
+// An artifact revision is addressed by the hash of its content and holds nothing else.
 export type ArtifactRevision = { hash: string; resource: unknown };
 
-// V12-03: approvedBy is absent when nobody approved the attestation.
+// approvedBy is absent when nobody approved the attestation.
 export type EvidenceProvenance =
   | { origin: "SERVER_CHECK" }
   | { origin: "ADMIN_ATTESTED"; approvedBy?: string; executionRef: string; executedAt: string }
   | { origin: "SIMULATED"; executionRef: string; executedAt: string };
 
-// IMP-07: createdAt and createdBy say when and by whom the record was written. They are not part
-// of what the record is, so a second write of the same evidence gives the first record.
+// createdAt and createdBy say when and by whom the record was written. They are not part of what
+// the record is, so a second write of the same evidence gives the first record.
 export type EvidenceRecord = {
   id: string;
   assessmentId: string;
@@ -54,7 +54,7 @@ export type AssessmentMapping = {
   findingId: string;
 };
 
-// AUD-12: the server sets the label. A bundle cannot.
+// The server sets the label. A bundle cannot.
 export type SpecLabel = "PUBLISHED" | "SYNTHETIC" | "CUSTOM";
 
 export type Versions = { engine: string; evaluator: string; normalization: string; registry: string };
@@ -82,7 +82,7 @@ export type Assessment = {
   revision: number;
 };
 
-// V12-23: the verdict together with what it was decided against.
+// The verdict together with what it was decided against.
 export type Recorded = {
   verdict: Verdict;
   reasonCode: ReasonCode;
@@ -102,8 +102,8 @@ export type HistoryEntry = Recorded & {
   trigger: "IMPORT" | "CHECK" | "REASSESS";
 };
 
-// V12-12: UNCERTAIN is a create whose outcome is not known. CREATED has createdAt, so that a
-// check run can be told to be later than the work item.
+// UNCERTAIN is a create whose outcome is not known. CREATED has createdAt, so that a check
+// run can be told to be later than the work item.
 export type Remediation =
   | { state: "PENDING_CREATE"; correlationKey: string; startedAt: string; forArtifactHash: string }
   | { state: "UNCERTAIN"; correlationKey: string; since: string; retryNotBefore: string; forArtifactHash: string }
@@ -136,9 +136,9 @@ export type CheckRun = {
   result: Relation;
 };
 
-// The plan has the next three types in evaluate.ts and assessment.ts.
-// the views take them, and those two modules reach node:crypto through the hashes, so the types are
-// here, in a module that reaches no Node built-in.
+// The views of the resolvers take the next three types, and evaluate.ts and assessment.ts
+// reach node:crypto through the hashes, so the types are here, in a module that reaches no Node
+// built-in.
 
 // The verdict as it is computed now, with what the user is told about it.
 export type LiveVerdict = Recorded & {
@@ -152,7 +152,7 @@ export type LiveVerdict = Recorded & {
 // stale says that the stored verdict is no longer the one that is computed now.
 export type FindingState = { finding: Finding; live: LiveVerdict; stale: boolean };
 
-// V12-17: every change of every spec pair is in exactly one of the four groups.
+// Every change of every spec pair is in exactly one of the four groups.
 export type AssessmentView = {
   assessment: Assessment;
   findings: FindingState[];
@@ -162,12 +162,12 @@ export type AssessmentView = {
 };
 
 // The records as they are stored. The KVS repository reads every record through its schema,
-// and each repository must check with the same schema what it
-// is given to store, so the schemas are here and not in the adapter. The compiler checks each one
-// against its type in one direction only: what the schema gives fits the type. A value of the type
-// that the schema refuses shows up in a round trip (tests/app/repository.contract.ts).
-// A time is stored in the one form that toISOString writes, so that two stored times are
-// the same instant exactly when they are the same text, and a later instant is a greater text.
+// and each repository must check with the same schema what it is given to store, so the
+// schemas are here and not in the adapter. The compiler checks each one against its type in one
+// direction only: what the schema gives fits the type. A value of the type that the schema refuses
+// shows up in a round trip (tests/app/repository.contract.ts).
+// A time is stored in the one form that toISOString writes, so that two stored times are the
+// same instant exactly when they are the same text, and a later instant is a greater text.
 // accessedAt of a spec is not among them: it is the day on which a definition was accessed, a
 // calendar date and no instant.
 const InstantSchema = z.string().refine(isCanonicalInstant);
@@ -176,9 +176,9 @@ const CountSchema = z.int().nonnegative();
 const MaxCardSchema = z.union([CountSchema, z.literal("*")]);
 const CardSchema = z.strictObject({ min: CountSchema, max: MaxCardSchema });
 
-// Min and max are checked against each other, as plan refinement 17
-// (IMP-01) has it for an observation and a constraint. normalizeSnapshot refuses such an element
-// (INVALID_CARDINALITY), so no spec that the app writes has one.
+// min and max are checked against each other, as plan refinement 17 has it for an observation and a
+// constraint. normalizeSnapshot refuses such an element (INVALID_CARDINALITY), so no spec that the
+// app writes has one.
 function rejectInvertedRange(range: { min: number; max: MaxCard }, ctx: z.core.$RefinementCtx): void {
   if (range.max !== "*" && range.min > range.max) {
     ctx.addIssue("min must not be greater than max");
@@ -218,8 +218,8 @@ export const SpecSnapshotSchema: z.ZodType<SpecSnapshot> = z.strictObject({
   ),
 });
 
-// The resource was checked when its bundle was imported, and the evaluator guards the
-// shape of what it reads.
+// The resource was checked when its bundle was imported, and the evaluator guards the shape of what
+// it reads.
 export const ArtifactRevisionSchema: z.ZodType<ArtifactRevision> = z.strictObject({ hash: z.string(), resource: z.unknown() });
 
 export const EvidenceRecordSchema: z.ZodType<EvidenceRecord> = z.strictObject({

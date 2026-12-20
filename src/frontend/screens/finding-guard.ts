@@ -6,12 +6,11 @@ import { load, type Loaded } from "../api";
 import { isTooLargeToRevalidate, recoveryActions } from "../labels";
 import type { Write, Writes } from "../writes";
 
-// The one guard for the operations of the screen of a finding. Three reviews found the same
-// kind of fault on that screen: a callback that arrived late, or a part of the screen that was
-// mounted anew, sent the artifact of before or a call that no longer applied. Each part of the
-// screen kept the state of its own call, so a rule held only where a part knew of the others. Here
-// that state is in one place, which is there for as long as the screen is: also while a reading
-// that failed has its message in the place of the finding.
+// The one guard for the operations of the screen of a finding. When each part of the screen
+// kept the state of its own call, a callback that arrived late, or a part that was mounted anew,
+// could send the artifact of before or a call that no longer applied. Here that state is in one
+// place, which is there for as long as the screen is: also while a reading that failed has its
+// message in the place of the finding.
 //
 // What holds, whatever the order of clicks and answers:
 //   I1  a revalidation sends the text of the modal that is open, and that modal alone sends it;
@@ -91,8 +90,7 @@ export function needsAction(view: FindingView): boolean {
   return verdictGroup(view.row.verdict) === "NEEDS_ACTION";
 }
 
-// For a finding that needs action, a user who can create issues, and no
-// work item.
+// For a finding that needs action, a user who can create issues, and no work item.
 export function offersCreate(view: FindingView): boolean {
   return view.row.workItem === "NONE" && needsAction(view) && view.canCreateWorkItem;
 }

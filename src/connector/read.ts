@@ -4,9 +4,8 @@ import { getAssessmentView } from "../app/assessment";
 import type { FindingForGraph } from "./map";
 import type { PrefixKv } from "./ports";
 
-// The connector reads the data of the app and writes none of it. The repository that it
-// opens is given a storage that refuses a write, so that this does not rest on which methods of
-// the repository the connector calls.
+// The connector never writes the data of the app. Its repository gets a storage that refuses every
+// write, so this does not rest on which methods of the repository it calls.
 export class AppDataIsReadOnly extends Error {
   readonly key: string;
 
@@ -19,21 +18,18 @@ export class AppDataIsReadOnly extends Error {
 
 export type ReadDeps = { kv: PrefixKv; now: () => string; siteUrl: () => Promise<string> };
 
-// unreadableFindings: the findings of the assessments that were left out because of the id of a
-// finding.
+// unreadableFindings: the findings of assessments left out because of the form of a finding id.
 export type FindingsOfTheSite = { findings: FindingForGraph[]; unreadableProjects: number; unreadableFindings: number };
 
 type FindingsOfAProject = Pick<FindingsOfTheSite, "findings" | "unreadableFindings">;
 
-// Every key of the app begins with v1:p:<projectId>:, and the id of a project is
-// digits.
+// Every key of the app begins with v1:p:<projectId>:, and a project id is digits
+// (src/resolvers/auth.ts).
 const KEYS_OF_THE_PROJECTS = "v1:p:";
 const PROJECT_OF_A_KEY = /^v1:p:(\d+):/;
 
-// The id of a finding becomes part of the id of its
-// document and of the key that it is read under, and the schema of a stored assessment takes any
-// text as the id. The form is the one that an import gives and that the resolvers take
-// (FindingIdSchema of src/resolvers/handlers.ts).
+// A finding id becomes part of a document id and of a storage key, yet a stored assessment takes
+// any text as the id. This is the form that an import gives and the resolvers take.
 const FINDING_ID = /^f_[0-9a-f]{32}$/;
 
 function withoutWrites(kv: KvLike): KvLike {
@@ -44,36 +40,31 @@ function withoutWrites(kv: KvLike): KvLike {
   };
 }
 
-
-// The exception to the rule that the project comes from the context of a request: no person asks for a sync, so there is no context, and the storage holds no list of
-// the projects. The projects are the ones that a key names. The query gives every key of the app,
-// also those of generations before a reset, which is the price of having no list.
+// The one exception to taking the project from the context of a request: a sync has no context and
+// storage has no list of the projects, so the projects are those that keys name, also keys of
+// generations before a reset.
 async function projectIdsOf(kv: PrefixKv): Promise<string[]> {
   const keys = await kv.keysWithPrefix(KEYS_OF_THE_PROJECTS);
   return [...new Set(keys.flatMap((key) => PROJECT_OF_A_KEY.exec(key)?.[1] ?? []))].sort();
 }
 
 async function findingsOfProject(kv: KvLike, projectId: string, siteUrl: string, now: () => string): Promise<FindingsOfAProject> {
-  // The id of a new generation is drawn by a reset only, which the connector never asks for.
+  // Only a reset draws a new generation, and the connector never resets.
   const repo = await openKvsRepository(kv, projectId, () => {
     throw new AppDataIsReadOnly(`v1:p:${projectId}:generation`);
   });
   const findings: FindingForGraph[] = [];
   let unreadableFindings = 0;
   for (const { id, mappings } of await repo.listAssessments()) {
-    // The view reads every finding that the
-    // assessment names, under a key that holds the id of that finding, and Forge storage refuses
-    // a key with a character outside its set: one such id ended the read of every project. So
-    // the ids are looked at before the view is asked for. An assessment that names a finding by
-    // an id of another form is not read, and every finding that it names is counted. The
-    // repository gives a finding only under the id of its key (src/adapters/kvs-repo.ts), so
-    // every finding of a view that is read has an id of the form.
+    // The view reads each finding under a key that holds its id, and Forge storage refuses a key
+    // with a character outside its set, which would end the read of every project. So such an
+    // assessment is left out and its findings are counted. A view gives findings only under the ids
+    // of their keys.
     if (mappings.some((mapping) => !FINDING_ID.test(mapping.findingId))) {
       unreadableFindings += mappings.length;
       continue;
     }
-    // Plan refinement 28: the verdict is the one that the page of the assessment shows now, and
-    // not the one that the finding recorded.
+    // Plan refinement 28: the verdict that the page shows now, not the recorded one.
     const view = await getAssessmentView({ repo, now }, id);
     if (view === undefined) {
       continue;
@@ -95,13 +86,9 @@ async function findingsOfProject(kv: KvLike, projectId: string, siteUrl: string,
   return { findings, unreadableFindings };
 }
 
-// Every finding of every project of the site, as the mapper takes it. A project with a
-// stored value that cannot be read is counted and left out, as its page shows no
-// finding either; the other projects are read. Any other error ends the read.
-// That is also so when the storage itself fails, which
-// says nothing of what the project holds; the sync then fails and is tried again.
-// An assessment that names a finding by an id of another form than the app gives is left out, and
-// its findings are counted.
+// A project with a stored value that cannot be read is counted and left out, as its
+// page shows no finding either. Any other error ends the read, also a failure of the storage,
+// so the sync fails and is tried again.
 export async function findingsOfEveryProject({ kv, now, siteUrl }: ReadDeps): Promise<FindingsOfTheSite> {
   const projectIds = await projectIdsOf(kv);
   if (projectIds.length === 0) {

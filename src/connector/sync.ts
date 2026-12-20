@@ -11,12 +11,10 @@ export type SyncDeps = {
   graph: Pick<GraphPort, "setObjects">;
   kv: Pick<KvLike, "get" | "set">;
   findings: () => Promise<FindingsOfTheSite>;
-  // The time of now in the canonical form, as the app has it.
+  // Now, in the canonical form.
   now: () => string;
 };
 
-// accepted and rejected: the documents, as Teamwork Graph answered. unreadableProjects and
-// unreadableFindings: what the reader left out (src/connector/read.ts).
 export type SyncCounts = { accepted: number; rejected: number; unreadableProjects: number; unreadableFindings: number };
 
 export type GraphOperation = keyof GraphPort;
@@ -44,8 +42,6 @@ export function refusalOf(operation: GraphOperation, originalError: unknown): Gr
   return new GraphRefused(operation, withStatus.success ? withStatus.data.status : undefined);
 }
 
-// Teamwork Graph took no document of a sync that sent
-// some.
 export class EveryDocumentRejected extends Error {
   constructor() {
     super("Teamwork Graph rejected every document of the sync");
@@ -53,9 +49,7 @@ export class EveryDocumentRejected extends Error {
   }
 }
 
-// A sync that began to send and did not end. cause is the error that
-// ended it, and counts is what the batches before it counted, so that the log of the failure has
-// those numbers too.
+// counts: what the batches before counted, so that the log of the failure has those numbers too.
 export class SyncFailed extends Error {
   readonly counts: SyncCounts;
 
@@ -66,19 +60,16 @@ export class SyncFailed extends Error {
   }
 }
 
-// Teamwork Graph takes at most 100 objects in a call of setObjects (out/utils/validators.js of
-// the SDK).
+// setObjects takes at most 100 objects in a call (out/utils/validators.js of the SDK).
 const MAX_PER_REQUEST = 100;
 
 function chunksOf<Item>(items: readonly Item[], size: number): Item[][] {
   return Array.from({ length: Math.ceil(items.length / size) }, (_, index) => items.slice(index * size, (index + 1) * size));
 }
 
-// One full sync of a connection, as an upsert. Teamwork Graph gets one document
-// for every finding of the site, and the sync deletes none: the document of a finding that is
-// gone stays until the admin disconnects. Every
-// document is sent at every sync, all with the one number of the run, which is stored before the
-// first batch (src/connector/sequence.ts). The clock is read at the start, before the findings.
+// A full sync as an upsert: one document for every finding, all with the number of the run, which
+// is stored before the first batch. Nothing is deleted: the document of a finding that is gone
+// stays until the admin disconnects.
 export async function syncFindings({ graph, kv, findings, now }: SyncDeps, connection: ConnectionOfARun): Promise<SyncCounts> {
   const startedAt = now();
   const { findings: ofTheSite, unreadableProjects, unreadableFindings } = await findings();
@@ -93,9 +84,7 @@ export async function syncFindings({ graph, kv, findings, now }: SyncDeps, conne
     const updateSequenceNumber = await reserveSequenceOfTheRun(kv, connection, contents, startedAt);
     const documents = contents.map((content) => ({ ...content, updateSequenceNumber }));
     for (const batch of chunksOf(documents, MAX_PER_REQUEST)) {
-      // Before every batch the connection is read again,
-      // and has to be the one of the start of the run. A batch whose read came before a DELETED
-      // is still sent: at most 100 documents.
+      // A batch whose read of the connection came just before a DELETED is still sent: 100 at most.
       await ensureStillConnected(kv, connection);
       const answer = await graph.setObjects({ connectionId: connection.connectionId, objects: batch });
       if (!answer.success) {
@@ -106,8 +95,7 @@ export async function syncFindings({ graph, kv, findings, now }: SyncDeps, conne
       rejected += rejectedOfBatch;
       accepted += answer.results?.accepted?.length ?? batch.length - rejectedOfBatch;
     }
-    // A sync with some documents rejected has done its work for the
-    // others and ends with its numbers. One with every document rejected has not.
+    // Some rejected: the work is done for the others. All rejected: the sync has not done its work.
     if (rejected > 0 && accepted === 0) {
       throw new EveryDocumentRejected();
     }

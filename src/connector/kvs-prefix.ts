@@ -4,19 +4,17 @@ import { kvsAsKvLike } from "../adapters/kv";
 import { KeyExistsError } from "../adapters/kv-types";
 import type { ConnectorKv } from "./ports";
 
-// The query of Forge storage gives 10 results in a page unless it is asked for more, and at most
-// 100 (reference of kvs.query, read 18 Dec 2026).
+// kvs.query gives 10 results in a page unless asked for more, and at most 100.
 const PAGE = 100;
 
-// As src/adapters/kv.ts has it: @forge/kvs 2.1.4 has no error of its own for a FAIL_IF_EXISTS
-// conflict, and the tenant answered one with HTTP 409 and the code KEY_CONFLICT.
+// As in src/adapters/kv.ts: @forge/kvs 2.1.4 has no error of its own for a FAIL_IF_EXISTS conflict,
+// and the tenant answered one with HTTP 409 and the code KEY_CONFLICT.
 function isKeyConflict(error: unknown): boolean {
   return error instanceof ForgeKvsAPIError && (error.code === "KEY_CONFLICT" || error.responseDetails.status === 409);
 }
 
-// Forge storage with what the connector asks of it beside the storage of the app: the
-// query by prefix, and a write with a time to live. A page of the query holds
-// the values too, which the connector does not use; the query has no form without them.
+// Adds what only the connector needs: a query by prefix and writes with a time to live. A page of
+// the query holds the values too, which are not used; the query has no form without them.
 export const kvsWithPrefixQuery: ConnectorKv = {
   ...kvsAsKvLike,
   async keysWithPrefix(prefix) {

@@ -7,9 +7,9 @@ import type { InvariantDef } from "./types";
 // apart from it, because recognizeInvariant needs sha256Hex and canonical.ts brings in
 // node:crypto.
 
-// An invariant is recognized only when its profile, key and severity
-// are the registered ones, its expression is the registered one character for character, and it
-// belongs to the registered element alone.
+// An invariant is recognized only when its profile, key and severity are the registered ones, its
+// expression is the registered one character for character, and it belongs to the registered
+// element alone.
 export function recognizeInvariant(invariant: InvariantDef, profileCanonical: string): SupportedInvariant | undefined {
   return SUPPORTED_INVARIANTS.find(
     (supported) =>

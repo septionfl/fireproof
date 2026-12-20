@@ -9,8 +9,8 @@ import { JIRA_STATUS_UNAVAILABLE, VERDICT_APPEARANCE, claimHeading, claimName, r
 type LinkedFinding = Exclude<IssueFinding, "NOT_LINKED">;
 
 // One of three, in this order. A finding that is counted under "Done in Jira, not verified"
-// has the warning, one that a check resolved has the text of the screen of the finding,
-// and any other has its next step. The texts are quoted word for word.
+// has the warning, one that a check resolved has the text of the screen of the finding, and
+// any other has its next step.
 function Outcome({ finding }: { finding: LinkedFinding }) {
   if (finding.doneInJiraNotVerified === true) {
     return (

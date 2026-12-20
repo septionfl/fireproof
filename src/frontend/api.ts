@@ -25,10 +25,10 @@ export function load<T>(name: string, payload: object | undefined, onSettled: (s
       onSettled(answer.ok ? { status: "loaded", data: answer.data } : { status: "failed", message: answer.error.message });
     },
     (reason: unknown) => {
-      // What invoke rejects with is no text for a user. Shown as
-      // one it was "[object Object]", or the raw error of Forge. It goes to the console of the
-      // browser, which is where the message of the runtime about a missing scope is read now,
-      // with the name of the call and nothing of its payload.
+      // What invoke rejects with is no text for a user. Shown as one, it would be
+      // "[object Object]" or the raw error of Forge. It goes to the console of the browser, where
+      // the message of the runtime about a missing scope is read, with the name of the call and
+      // nothing of its payload.
       console.error(`invoke ${name} was rejected:`, reason);
       onSettled({ status: "failed", message: COULD_NOT_COMPLETE });
     },

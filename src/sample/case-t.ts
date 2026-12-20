@@ -13,10 +13,9 @@ export type CaseT = {
   artifactFixed: unknown;
 };
 
-// Step 6 decision of 9 Dec (docs/CASE_T.md): no change from US Core 3.1.1 to 6.1.0 passes the
-// candidate filter, so Case T is the synthetic pair, and it is shown with the label "Synthetic"
-// wherever it appears (plan Task 10, refinement 23). The source URLs and the one-liner are the
-// project owner's, word for word ("Catatan per task", Task 10).
+// No change from US Core 3.1.1 to 6.1.0 passes the candidate filter (docs/CASE_T.md), so Case T is
+// the synthetic pair, and it is shown with the label "Synthetic" wherever it appears (plan
+// refinement 23). The source URLs and the one-liner are the project owner's, word for word.
 // D-31: the sample is in reach of the frontend, so this module imports JSON and nothing else.
 export const CASE_T: CaseT = {
   mode: "SYNTHETIC",

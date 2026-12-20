@@ -44,8 +44,8 @@ function sharedBounds(views: CountedEvidence[]): [number, number] {
   return [Math.max(...boundsOfViews.map(([lowest]) => lowest)), Math.min(...boundsOfViews.map(([, highest]) => highest))];
 }
 
-// What a set of views proves together. Step 7 has left at most one intent
-// in the set, so a view that records none takes it from a view that does.
+// Step 8 of the plan: what a set of views proves together. Step 7 has left at most one intent in
+// the set, so a view that records none takes it from a view that does.
 function combine(views: CountedEvidence[]): CountedProven {
   const [lowest, highest] = sharedBounds(views);
   return {
@@ -56,8 +56,8 @@ function combine(views: CountedEvidence[]): CountedProven {
   };
 }
 
-// The server checks decide alone when they prove or refute the rule,
-// so weaker evidence that agrees with them does not lower their answer.
+// Step 8: the server checks decide alone when they prove or refute the rule, so weaker evidence
+// that agrees with them does not lower their answer.
 function chooseDecidingEvidence(same: CountedEvidence[], constraint: ElementConstraint): CountedEvidence[] {
   const server = same.filter((view) => view.origin === "SERVER_CHECK");
   if (server.length === 0) {
@@ -74,15 +74,15 @@ function basisOf(chosen: EvidenceView[]): EvidenceOrigin {
   return chosen.some((view) => view.origin === "SIMULATED") ? "SIMULATED" : "ADMIN_ATTESTED";
 }
 
-
+// Steps 8 and 9 of the plan.
 function verdictOfCurrentEvidence(same: CountedEvidence[], constraint: ElementConstraint, targetSpecHash: string): ReconcileResult {
   const chosen = chooseDecidingEvidence(same, constraint);
   const basis = basisOf(chosen);
   const relation = relate(combine(chosen), constraint);
-  // A check is a run against the target only when it has the hash of the target spec
-  // and the hash of this constraint. Steps 4 and 5 have bound it to the artifact revision and to
-  // trusted, complete evidence. The run decides only when its own observation gives the
-  // relation, so a check that takes its intent or its count from another entry is no check result.
+  // A check is a run against the target only when it has the hash of the target spec and the
+  // hash of this constraint. Steps 4 and 5 have bound it to the artifact revision and to trusted,
+  // complete evidence. The run decides only when its own observation gives the relation, so a
+  // check that takes its intent or its count from another entry is no check result.
   const targetConstraintHash = constraintHash(constraint);
   const targetRunGivesRelationAlone = chosen.some(
     (view) =>
@@ -115,7 +115,7 @@ function verdictOfCurrentEvidence(same: CountedEvidence[], constraint: ElementCo
   }
 }
 
-// The order is binding.
+// Steps 4 to 7 of the plan. The order is binding.
 function reconcileEvidence(
   evidence: EvidenceView[],
   constraint: ElementConstraint,
@@ -132,13 +132,13 @@ function reconcileEvidence(
       ? withoutBasis("REVALIDATE", "ARTIFACT_REVISION_CHANGED", usable)
       : withoutBasis("REVALIDATE", "EVIDENCE_INSUFFICIENT", []);
   }
-  // V12-04: a shape that the evaluator cannot read is never counted, also not beside evidence that
-  // can be counted.
+  // A shape that the evaluator cannot read is never counted, also not beside evidence that can be
+  // counted.
   const counted = same.filter(hasCount);
   if (counted.length < same.length) {
     return withoutBasis("UNKNOWN", "INVALID_SHAPE", same.filter((view) => !hasCount(view)));
   }
-  // V12-09: an intent outside the binding is asked about before a contradiction is.
+  // An intent outside the binding is asked about before a contradiction is.
   const intents = recordedIntents(counted);
   const rule = constraint.conditional;
   if (rule !== undefined && intents.some((intent) => !rule.validValues.includes(intent))) {
@@ -151,8 +151,8 @@ function reconcileEvidence(
   return verdictOfCurrentEvidence(counted, constraint, targetSpecHash);
 }
 
-// The plan names no evidence ids for steps 2 and 3, where no evidence
-// has been selected yet, so those results have none.
+// Steps 1 to 3 of the plan. The plan names no evidence ids for steps 2 and 3, where no evidence has
+// been selected yet, so those results have none.
 export function reconcile(input: unknown): ReconcileResult {
   const parsed = ReconcileInputSchema.safeParse(input);
   if (!parsed.success) {

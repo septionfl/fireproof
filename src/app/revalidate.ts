@@ -30,7 +30,6 @@ import {
 
 type Claim = { finding: Finding; assessment: Assessment; mapping: AssessmentMapping };
 
-// A finding, the assessment it belongs to and its mapping there.
 async function claimOf(repo: Repository, findingId: string): Promise<Claim | undefined> {
   const finding = await repo.getFinding(findingId);
   if (finding === undefined) {
@@ -52,8 +51,8 @@ async function specPairOf(repo: Repository, assessment: Assessment, profileCanon
   return source === undefined || target === undefined ? undefined : { source, target };
 }
 
-// It reads only, and the verdict is the one that evaluateFinding computes now, as in
-// the view of the assessment. What does not depend on each other is read at the same time.
+// It reads only, and the verdict is the one that evaluateFinding computes now, as in the view of
+// the assessment. What does not depend on each other is read at the same time.
 export async function getFindingState(
   deps: AppDeps,
   findingId: string,
@@ -95,8 +94,8 @@ function ownCopyOfRevision(input: unknown): unknown {
   return passesTheComplexityCheck(input) ? ownCopyOf(input) : undefined;
 }
 
-// The text is the plan's, and the type in it is the one that the element id
-// of the claim begins with, so it holds nothing of the revision.
+// The text is the plan's, and the type in it is the one that the element id of the claim begins
+// with, so it holds nothing of the revision.
 function revisionOfType(copy: unknown, resourceType: string): ArtifactRevision {
   if (!isPlainObject(copy) || copy.resourceType !== resourceType || new TextEncoder().encode(JSON.stringify(copy)).length > MAX_REVISION_BYTES) {
     throw new InputError(`Revision must be a ${resourceType} resource.`);
@@ -107,10 +106,10 @@ function revisionOfType(copy: unknown, resourceType: string): ArtifactRevision {
 type Checked = { evidence: EvidenceRecord; run: CheckRun };
 type CheckStamp = { actor: Actor; at: string };
 
-// The observation is evidence of a server check by this evaluator, bound to
-// the target spec and to the constraint it was made against. An observation of
-// INVALID_SHAPE is stored too. The run says which evidence the execution gave, and how the
-// observation relates to the target rule.
+// The observation is evidence of a server check by this evaluator, bound to the target spec and to
+// the constraint it was made against. An observation of INVALID_SHAPE is stored too.
+// The run says which evidence the execution gave, and how the observation relates to the target
+// rule.
 function checkOf(claim: Claim, target: SpecSnapshot, constraint: ElementConstraint, revision: ArtifactRevision, stamp: CheckStamp): Checked {
   const { assessment, mapping } = claim;
   const proven = runTargetedCheck(revision.resource, constraint);
@@ -169,17 +168,16 @@ function changedFindingsOf(
   });
 }
 
-// The order of the writes keeps what is shown consistent: the verdict that
-// is shown is computed from the committed assessment and the stored evidence, so the artifact, the
-// run and the evidence are written before the assessment points at the new revision, and the
-// history comes last. When the write of a finding fails, the view is still right and marks the
-// finding as stale.
+// The order of the writes keeps what is shown consistent: the verdict that is shown is computed
+// from the committed assessment and the stored evidence, so the artifact, the run and the evidence
+// are written before the assessment points at the new revision, and the history comes last. When
+// the write of a finding fails, the view is still right and marks the finding as stale.
 // Everything is read and computed before the first write, and every limit that this
-// shows is checked there. That is why the findings are computed here and not by runAssessment
-// after the writes, as the plan has it; what is written is the same.
-// What is returned is read again after the last write. Another request may have
-// written between the reads of this one and its end, and the answer says what is stored, not what
-// this request had planned.
+// shows is checked there. That is why the findings are computed here and not by runAssessment after
+// the writes; what is written is the same.
+// What is returned is read again after the last write. Another request may have written
+// between the reads of this one and its end, and the answer says what is stored, not what this
+// request had planned.
 // What was written and read is of the generation that this request began in, so the
 // check asks at its end whether the project was reset meanwhile.
 export async function runCheck(deps: AppDeps, findingId: string, actor: Actor, newRevision?: unknown): Promise<FindingState> {
@@ -213,9 +211,9 @@ export async function runCheck(deps: AppDeps, findingId: string, actor: Actor, n
     throw new NotFoundError(`A specification or the artifact revision of finding ${findingId} is not stored.`);
   }
 
-  // A check runs when the target rule is one that the engine evaluates. For
-  // a rule that it does not evaluate, a new revision still becomes the revision of the artifact;
-  // without one there is nothing to do, and the text is the original.
+  // A check runs when the target rule is one that the engine evaluates. For a rule that it does not
+  // evaluate, a new revision still becomes the revision of the artifact; without one there is
+  // nothing to do.
   const constraint = resolveConstraint(target, mapping.elementId);
   if (constraint.kind !== "ELEMENT" && newRevision === undefined) {
     throw new InputError("This rule is not supported, so ContextGuard cannot check it.");
@@ -223,8 +221,8 @@ export async function runCheck(deps: AppDeps, findingId: string, actor: Actor, n
   const checked = constraint.kind === "ELEMENT" ? checkOf(claim, target, constraint, revision, stamp) : undefined;
   // Evidence whose id is stored is used as it is.
   const newEvidence = checked === undefined || storedEvidence.some((record) => record.id === checked.evidence.id) ? undefined : checked.evidence;
-  // A new revision is the revision of every claim about the artifact. The
-  // assessment is planned at the revision that the repository will give it.
+  // A new revision is the revision of every claim about the artifact. The assessment is planned at
+  // the revision that the repository will give it.
   const hashChanged = revision.hash !== mapping.artifactHash;
   const movedAssessment = {
     ...assessment,

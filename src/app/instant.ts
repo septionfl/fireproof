@@ -79,8 +79,8 @@ export function isCanonicalInstant(text: string): boolean {
 
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
-// The day on which a spec was accessed is no instant, so it has no
-// canonical form of an instant. It is a valid calendar date in the ISO form, YYYY-MM-DD.
+// The day on which a spec was accessed is no instant, so it has no canonical form of an
+// instant. It is a valid calendar date in the ISO form, YYYY-MM-DD.
 export function isCalendarDate(text: string): boolean {
   const match = ISO_DATE.exec(text);
   if (match === null) {
@@ -101,8 +101,8 @@ export class InstantArithmeticError extends Error {
   }
 }
 
-// The time from which a create may be tried again is a number of milliseconds after
-// a stored time. Both are in the canonical form, where a later instant is a greater text.
+// The time from which a create may be tried again is a number of milliseconds after a stored time.
+// Both are in the canonical form, where a later instant is a greater text.
 export function instantAfter(canonical: string, milliseconds: number): string {
   const match = isCanonicalInstant(canonical) ? ISO_INSTANT.exec(canonical) : null;
   if (match === null || !Number.isInteger(milliseconds) || milliseconds < 0) {

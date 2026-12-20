@@ -8,10 +8,10 @@ function isFilled(text: string | undefined): boolean {
   return text !== undefined && text !== "";
 }
 
-// Aturan trust. A server check counts only when this version of
-// the evaluator made it, so a record of an earlier version has to be checked again. An attested
-// run is trusted by policy once an admin approved it: nothing here verifies it, and the label in
-// the UI says so. A simulated run can only come from the bundled sample (importBundle).
+// A server check counts only when this version of the evaluator made it, so a record of an earlier
+// version has to be checked again. An attested run is trusted by policy once an admin approved it:
+// nothing here verifies it, and the label in the UI says so. A simulated run can only come from the
+// bundled sample (importBundle).
 function isTrusted(record: EvidenceRecord): boolean {
   const { provenance } = record;
   switch (provenance.origin) {

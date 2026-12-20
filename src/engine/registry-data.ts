@@ -1,10 +1,9 @@
-// This file is the contract of what ContextGuard evaluates (V12-05). A change to it needs a new
+// This file is the contract of what ContextGuard evaluates. A change to it needs a new
 // REGISTRY_VERSION.
-// The Settings screen reads the registry from this file, and a module that the
-// frontend uses must not reach node:*, also through a type import. So nothing here may import
-// canonical.ts. The lookups hash an expression and are in registry.ts.
-// rule has the fields of ConditionalRule, read-only. resolveConstraint copies it into the
-// constraint.
+// The Settings screen reads the registry from this file, and a module that the frontend uses
+// must not reach node:*, also through a type import. So nothing here may import canonical.ts. The
+// lookups hash an expression and are in registry.ts. rule has the fields of ConditionalRule,
+// read-only. resolveConstraint copies it into the constraint.
 export type SupportedInvariant = {
   readonly profileCanonical: string;
   readonly key: string;
@@ -39,8 +38,8 @@ export const SUPPORTED_INVARIANTS: readonly SupportedInvariant[] = [
     profileCanonical: US_CORE_MEDICATION_REQUEST,
     key: "us-core-21",
     severity: "error",
-    // The SHA-256 of the expression in the bundled 6.1.0 profile, character for character.
-    // The expression there has no space in "'reflex-order'or".
+    // The SHA-256 of the expression in the bundled 6.1.0 profile, character for character. The
+    // expression there has no space in "'reflex-order'or".
     expressionHash: "2bb1041af6b67c408fb77491d390075a8e8aab1807e96eb0d26da4f381d6ea81",
     ownerElementId: "MedicationRequest",
     appliesTo: "MedicationRequest.requester",
@@ -48,8 +47,8 @@ export const SUPPORTED_INVARIANTS: readonly SupportedInvariant[] = [
       invariantKey: "us-core-21",
       field: "intent",
       values: ["order", "original-order", "reflex-order", "filler-order", "instance-order"],
-      // The codes of the required binding of MedicationRequest.intent in FHIR R4. The
-      // bundled 6.1.0 profile lists the same eight in the short text of that element.
+      // The codes of the required binding of MedicationRequest.intent in FHIR R4. The bundled 6.1.0
+      // profile lists the same eight in the short text of that element.
       validValues: ["proposal", "plan", "order", "original-order", "reflex-order", "filler-order", "instance-order", "option"],
     },
   },
@@ -74,11 +73,10 @@ export const SUPPORTED_CLAIMS: readonly SupportedClaim[] = [
   },
 ];
 
-// The process shares one registry, and every constraint hash is made from it.
-// A caller that changed an entry, for example by sorting validValues for display, would give
-// every later constraint another hash, and stored evidence would stop matching. The read-only
-// types do not stop a caller that gets around them, so the values are frozen too, with the
-// arrays inside the entries.
+// The process shares one registry, and every constraint hash is made from it. A caller that changed
+// an entry, for example by sorting validValues for display, would give every later constraint
+// another hash, and stored evidence would stop matching. The read-only types do not stop a caller
+// that gets around them, so the values are frozen too, with the arrays inside the entries.
 function freezeDeep(value: unknown): void {
   if (typeof value === "object" && value !== null) {
     Object.values(value).forEach(freezeDeep);

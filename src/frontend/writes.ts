@@ -3,16 +3,16 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { Settled } from "./api";
 
 // The app has one write at a time. A write is a call that changes what is stored: the three
-// of the screen of a finding, the sample, an import and a reset. The review found
-// what two at once do. A write of a finding whose handler waited for Jira wrote into the dataset
-// of after a reset, and the confirmation of a modal that was cancelled reset the data under a
-// check (findings 1 and 3). So App keeps the write that is under way, above the screens, and
-// while there is one no screen begins another. Two tabs remain a limitation.
+// of the screen of a finding, the sample, an import and a reset. Two at once went wrong: a
+// write of a finding whose handler waited for Jira wrote into the dataset of after a reset, and the
+// confirmation of a modal that was cancelled reset the data under a check. So App keeps the write
+// that is under way, above the screens, and while there is one no screen begins another.
+// Two tabs remain a limitation.
 export type Write = { kind: "CHECK" | "REVALIDATION" | "WORK_ITEM" | "SAMPLE" | "IMPORT" | "RESET" };
 
 // What the resolver refused of a write whose screen can
-// no longer show it. It has an id, so that its Dismiss takes away this message
-// and not the one of a later write.
+// no longer show it. It has an id, so that its Dismiss takes away this message and not the
+// one of a later write.
 export type FailedWrite = { id: number; message: string };
 
 export type Writes = {

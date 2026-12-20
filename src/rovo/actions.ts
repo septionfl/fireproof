@@ -10,12 +10,12 @@ import type { EvidenceOrigin, ReasonCode, Verdict } from "../engine/types";
 import { COULD_NOT_COMPLETE, countedPageOf, logFailure, namedOf, type CountedPage } from "../resolvers/handlers";
 import type { FindingRow } from "../resolvers/views";
 
-// Produces. now is not in the plan: the page of an assessment needs the time to
-// tell a create that is under way from one that is not, and the action is made from that page.
+// now: the page of an assessment needs the time to tell a create that is under way from one that is
+// not, and the action is made from that page.
 export type RovoDeps = { repoFor(projectId: string): Promise<Repository>; jira: JiraClient; now: () => string };
 
-// What the agent is given holds ids, members of enums, numbers and
-// identifiers of a known form, and no text that a bundle brought.
+// What the agent is given holds ids, members of enums, numbers and identifiers of a known form, and
+// no text that a bundle brought.
 export type RovoStatus = {
   assessmentId: string;
   origin: "BUNDLED" | "CUSTOM";
@@ -25,8 +25,8 @@ export type RovoStatus = {
   findings: {
     artifact: string;
     claim: string;
-    // Not in the plan (decided 14 Dec): the label of the specification that the finding belongs
-    // to. Two specifications can be of one resource type, so resourceType does not tell them apart.
+    // The label of the specification that the finding belongs to. Two specifications can be of one
+    // resource type, so resourceType does not tell them apart.
     specLabel?: SpecLabel;
     verdict: Verdict;
     group: VerdictGroup;
@@ -34,16 +34,16 @@ export type RovoStatus = {
     basis: EvidenceOrigin | null;
     workItemKey?: string;
     jiraStatusCategory?: "new" | "indeterminate" | "done";
-    // Not in the plan: whether jiraDoneNotVerified counts the work item of this
-    // finding. A work item can be Done and not be counted: one that was made for an earlier
-    // revision of the artifact is not, and the number alone does not say which one it is.
+    // Whether jiraDoneNotVerified counts the work item of this finding. A work item
+    // can be Done and not be counted: one that was made for an earlier revision of the artifact is
+    // not, and the number alone does not say which one it is.
     doneInJiraNotVerified: boolean;
   }[];
 };
 
 export type RovoResult = { ok: true; data: RovoStatus } | { ok: false; message: string };
 
-// Aturan: the two texts of the plan. They hold nothing of what was asked.
+// Texts of the plan. They hold nothing of what was asked.
 const NOT_ACCESSIBLE: RovoResult = { ok: false, message: "Project not found or not accessible." };
 const NO_ASSESSMENT: RovoResult = { ok: false, message: "No ContextGuard assessment in this project yet. Open ContextGuard in the project to load or import one." };
 // Neither the input nor the context names a project, so the agent asks the user.
@@ -94,8 +94,8 @@ const OTHER = "other";
 
 const VERSION = /^\d+\.\d+\.\d+$/;
 
-// The findings that need action or context, which are the ones of these three
-// verdicts, in this order, and 20 at most.
+// The findings that need action or context, which are those of these three verdicts, in this order,
+// and 20 at most.
 const VERDICTS_SHOWN: readonly Verdict[] = ["CONFLICT", "REVALIDATE", "UNKNOWN"];
 const MAX_FINDINGS = 20;
 
@@ -134,8 +134,8 @@ function statusOf({ page, doneNotVerified }: CountedPage): RovoStatus {
     specs: page.specs.map((spec) => {
       const mapped = assessment.mappings.find((mapping) => mapping.profileCanonical === spec.profileCanonical);
       const resourceType = mapped === undefined ? OTHER : resourceTypeOf(mapped.elementId);
-      // The server gives PUBLISHED to the bundled definitions only (AUD-12), so only their
-      // versions are given, and only in the form of a version.
+      // The server gives PUBLISHED to the bundled definitions only, so only their versions are
+      // given, and only in the form of a version.
       const hasVersions = spec.label === "PUBLISHED" && VERSION.test(spec.sourceVersion) && VERSION.test(spec.targetVersion);
       return {
         resourceType: KNOWN_RESOURCE_TYPES.has(resourceType) ? resourceType : OTHER,
@@ -151,9 +151,9 @@ function statusOf({ page, doneNotVerified }: CountedPage): RovoStatus {
   };
 }
 
-// Jira answers the question for the permissions
-// with 404, or with 403, when the user may not see the project, as it answers the lookup with 404.
-// The user can lose that access between the two requests. Any other failure is none of these.
+// Jira answers the question for the permissions with 404, or with 403, when the user
+// may not see the project, as it answers the lookup with 404. The user can lose that access between
+// the two requests. Any other failure is none of these.
 async function canBrowse(jira: JiraClient, projectId: string): Promise<boolean> {
   try {
     return (await jira.myPermissions(projectId)).has("BROWSE_PROJECTS");
@@ -187,12 +187,11 @@ async function statusFor(deps: RovoDeps, payload: unknown): Promise<RovoResult> 
   return counted === undefined ? NO_ASSESSMENT : { ok: true, data: statusOf(counted) };
 }
 
-// The one action of the agent, and all that the function of the manifest does. It
-// reads only.
-// This is where an error ends, as the handler is for
-// a resolver. An error of the repository names its key, and a key holds the name of an artifact,
-// which for a custom bundle is text of its author; what the function throws may reach the
-// agent. So the answer is the fixed text, and the name and the key go to the log, once.
+// The one action of the agent, and all that the function of the manifest does. It reads only.
+// This is where an error ends, as the handler is for a resolver. An error of the
+// repository names its key, and a key holds the name of an artifact, which for a custom bundle is
+// text of its author; what the function throws may reach the agent. So the answer is the
+// fixed text, and the name and the key go to the log, once.
 export async function getAssessmentStatusAction(deps: RovoDeps, payload: unknown): Promise<RovoResult> {
   try {
     return await statusFor(deps, payload);

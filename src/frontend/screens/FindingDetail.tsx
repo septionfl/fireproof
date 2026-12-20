@@ -71,7 +71,6 @@ const HISTORY_HEAD = {
   ],
 };
 
-// A revision is named by the first 12 characters of its hash.
 function shortHash(hash: string): string {
   return hash.slice(0, 12);
 }
@@ -83,9 +82,9 @@ type Props = {
   operations: Writes;
 };
 
-// FindingDetail. The screen is mounted anew for another finding, so it starts
-// as loading each time. Every call of the screen is sent by its guard, which is here and so
-// stays while a reading that failed has its message in the place of the finding.
+// The screen is mounted anew for another finding, so it starts as loading each time. Every
+// call of the screen is sent by its guard, which is here and so stays while a reading that failed
+// has its message in the place of the finding.
 export function FindingDetail({ findingId, operations }: Props) {
   const guard = useFindingGuard(findingId, operations);
   const { view } = guard.drawn;
@@ -105,8 +104,8 @@ export function FindingDetail({ findingId, operations }: Props) {
 
 type PageProps = { view: FindingView; guard: FindingGuard };
 
-// UI pass: the panel of the decision, and then the
-// sections, which have no button of an action.
+// UI spec §3.5: the panel of the decision, and then the sections,
+// which have no button of an action.
 function PageOfFinding({ view, guard }: PageProps) {
   const { row, live, spec } = view;
 
@@ -118,7 +117,7 @@ function PageOfFinding({ view, guard }: PageProps) {
         {row.elementId} on artifact revision {shortHash(live.artifactHash)}
       </Text>
       <Heading size="small">Rule</Heading>
-      {/* UI pass, §4.1: the line says what the cardinality means. The engine words the rule. */}
+      {/* UI spec §4.1: the line says what the cardinality means. The engine words the rule. */}
       <Stack space="space.050">
         <Text>
           {specPrefix(spec.label)} {spec.sourceVersion}: {ruleText(live.sourceConstraint, describeConstraint(live.sourceConstraint))}
@@ -128,9 +127,9 @@ function PageOfFinding({ view, guard }: PageProps) {
         </Text>
       </Stack>
       <Heading size="small">Evidence</Heading>
-      {/* The text of a finding without evidence. It is not
-          the emptyView of the table: @forge/react 12.6.1 types that prop as an element and sends
-          it over the bridge as it is, where the cells are made into a ForgeDoc first. */}
+      {/* The text of a finding without evidence. It is not the emptyView of the table:
+      @forge/react 12.6.1 types that prop as an element and sends it over the bridge as it is,
+      where the cells are made into a ForgeDoc first. */}
       {view.evidence.length === 0 ? (
         <Text>No evidence recorded.</Text>
       ) : (
@@ -151,27 +150,27 @@ function PageOfFinding({ view, guard }: PageProps) {
   );
 }
 
-// UI pass, §3.1: the border of the panel is the one of a card of the summary ("radius.large",
+// UI spec §3.1: the border of the panel is the one of a card of the summary ("radius.large",
 // where the spec has a radius that @forge/react 12.6.1 does not offer). Its width keeps the lines
 // of the explanation short.
 const PANEL = xcss({ borderColor: "color.border", borderWidth: "border.width", borderStyle: "solid", borderRadius: "radius.large", padding: "space.200", maxWidth: "760px" });
 
-// UI pass, §3.2: the one button of the page that is primary is the action of the next step.
+// UI spec §3.2: the one button of the page that is primary is the action of the next step.
 function appearanceOf(action: FindingAction, recommended: FindingAction | undefined): "primary" | "default" {
   return action === recommended ? "primary" : "default";
 }
 
-// UI pass, §3: the panel of the decision is the first thing of a finding: the verdict, the claim,
+// UI spec §3: the panel of the decision is the first thing of a finding: the verdict, the claim,
 // the explanation, the next step, and every button that acts on the finding. A button is there and
-// waits under the conditions that it had in its section; the panel changes where
-// it stands and which one is primary.
+// waits under the conditions that it had in its section; the panel changes where it
+// stands and which one is primary.
 function Decision({ view, guard }: PageProps) {
   const { row, live, recovery } = view;
   const { drawn } = guard;
   const finding = { verdict: row.verdict, workItem: row.workItem, hasRecovery: recovery !== undefined, offersCreate: offersCreate(view), offersCheck: offersCheck(view) };
   const recommended = recommendedAction(finding);
-  // What the resolver refused of "Create work item". With an open outcome the answer is the one
-  // of the recovery, which says it in the section of the work item (UI pass, §3.4).
+  // What the resolver refused of "Create work item". With an open outcome the answer is the one of
+  // the recovery, which says it in the section of the work item (UI spec §3.4).
   const createFailure = recovery === undefined ? drawn.workItemFailure : undefined;
 
   return (
@@ -238,7 +237,7 @@ function Decision({ view, guard }: PageProps) {
                 </Button>
               )}
             </ButtonGroup>
-            {/* UI pass, §3.1: why the buttons wait, in the place of the spinner of each button. */}
+            {/* UI spec §3.1: why the buttons wait, in the place of the spinner of each button. */}
             {!isIdle(drawn) && (
               <>
                 <Spinner />
@@ -271,7 +270,7 @@ function evidenceRowOf(record: EvidenceRecord, targetHash: string) {
       { key: "revision", content: shortHash(record.artifactHash) },
       { key: "rule", content: record.specHash === targetHash ? "target" : "source" },
       { key: "evaluator", content: `${record.evaluator.name} ${record.evaluator.version}` },
-      // UI pass, §4.2: every time that the screen shows is the one of the reader.
+      // UI spec §4.2: every time that the screen shows is the one of the reader.
       { key: "recorded", content: formatTime(record.createdAt) },
     ],
   };
@@ -293,11 +292,11 @@ function historyRowOf(entry: HistoryEntry, index: number, history: readonly Hist
   };
 }
 
-// The modal of "Update artifact and revalidate", whose field starts with the artifact
-// as it is stored. What the modal sends is the text of its own field. The page reads the
-// finding again after a check that was refused, while the modal is open. So the modal is drawn for
-// its session and not for the view: it stays, with what was refused, when the view of that reading
-// no longer offers a revalidation, and its Revalidate then waits (as The earlier guard has it for the
+// The modal of "Update artifact and revalidate", whose field starts with the artifact as it is
+// stored. What the modal sends is the text of its own field. The page reads the finding
+// again after a check that was refused, while the modal is open. So the modal is drawn for its
+// session and not for the view: it stays, with what was refused, when the view of that reading no
+// longer offers a revalidation, and its Revalidate then waits (as The earlier guard has it for the
 // confirmation of "Create anyway").
 function RevalidationModal({ view, guard }: PageProps) {
   const { drawn } = guard;
@@ -378,8 +377,8 @@ function RevalidationModal({ view, guard }: PageProps) {
 
 // The two texts are for a work item that is known, of a finding whose evidence is valid
 // again. closedByCheckAfterWorkItem is there for such a work item and for no other.
-// What the check resolves is the finding. ContextGuard
-// changes no status in Jira, and the text says so, where it said "Closed by a check run on".
+// What the check resolves is the finding. ContextGuard changes no status in Jira, and
+// the text says so.
 function resolutionText(view: FindingView): string | undefined {
   if (view.closedByCheckAfterWorkItem === undefined || verdictGroup(view.row.verdict) !== "STILL_VALID") {
     return undefined;
@@ -389,16 +388,15 @@ function resolutionText(view: FindingView): string | undefined {
     : "No check has run since this work item was created.";
 }
 
-// More than one issue with the label is an error. The resolver answers
-// CONFLICT for it as for an open outcome, so it is known by its text, which is the plan's.
+// More than one issue with the label is an error. The resolver answers CONFLICT for it as for an
+// open outcome, so it is known by its text, which is the plan's.
 function isMultipleMatch(recovery: Recovery, failure: string | undefined): boolean {
   return failure === `More than one work item has label ${recovery.label}. Delete the duplicates in Jira, then choose Check again.`;
 }
 
-// The work item of the finding, and the recovery of
-// one whose outcome is open. UI pass, §3.6: the section is always there, and says so when the
-// finding has no work item. "Create work item" and what the resolver refused of it are in the
-// panel (§3.1).
+// The work item of the finding, and the recovery of one whose outcome is open. UI spec §3.6: the
+// section is always there, and says so when the finding has no work item. "Create work item" and
+// what the resolver refused of it are in the panel (§3.1).
 function WorkItem({ view, guard }: PageProps) {
   const { row, recovery } = view;
   const { workItem } = row;
@@ -440,7 +438,7 @@ function WorkItem({ view, guard }: PageProps) {
           </>
         )}
         {/* The plan gives the text of a work item whose status Jira does not give. The other states
-            come with a recovery; without one they have their texts of the table. */}
+        come with a recovery; without one they have their texts of the table. */}
         {recovery === undefined && typeof workItem === "string" && workItem !== "NONE" && (
           <Text>{workItem === "UNAVAILABLE" ? "Work item unavailable" : workItemText(workItem)}</Text>
         )}
@@ -472,9 +470,9 @@ function OpenOutcome({ view, recovery, lastAnswer, guard }: OpenOutcomeProps) {
   const hasTimeCome = recoveryActions(recovery, now).length > 0;
   const question = drawn.session?.kind === "CREATE_ANYWAY" ? drawn.session : undefined;
 
-  // Coordinator, 13 Dec: the buttons become active by themselves when the time has come. The
-  // clock is read every second, and not once after the time that is left, which a timer of a tab
-  // in the background or of a computer that slept would pass.
+  // The buttons become active by themselves when the time has come. The clock is read every second,
+  // and not once after the time that is left, which a timer of a tab in the background or of a
+  // computer that slept would pass.
   useEffect(() => {
     if (!canAct || hasTimeCome) {
       return undefined;
@@ -503,7 +501,7 @@ function OpenOutcome({ view, recovery, lastAnswer, guard }: OpenOutcomeProps) {
       {canAct && (
         <Inline space="space.100" alignBlock="center">
           <ButtonGroup>
-            {/* UI pass, §3.4: with an open outcome this is the action that the panel names. */}
+            {/* UI spec §3.4: with an open outcome this is the action that the panel names. */}
             <Button
               appearance="primary"
               isDisabled={!isIdle(drawn) || !offersCheckAgain(view, now)}

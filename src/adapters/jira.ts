@@ -26,8 +26,8 @@ export function isNeedsAuthenticationError(error: unknown): boolean {
   return typeof error === "object" && error !== null && "name" in error && error.name === "NEEDS_AUTHENTICATION_ERR";
 }
 
-// The route is built from text without validation (tenant test, assumeTrustedRoute), so a
-// value goes into a path only after it passed its pattern.
+// assumeTrustedRoute does not validate the route, so a value goes into a path only after it passed
+// its pattern.
 export class JiraPathError extends Error {
   constructor(message: string) {
     super(message);
@@ -47,8 +47,9 @@ export type IssueBinding = { findingId: string; correlationKey: string; artifact
 // binding is undefined for an issue that has the label and no property that createIssue writes.
 export type RemediationIssue = IssueRef & { status: IssueStatus; binding: IssueBinding | undefined };
 
-// Tenant test: the creates that Jira refused were all answered with 400. No
-// other status was seen for a refusal, so after any other one an issue may exist.
+// In a test on a tenant, every create that Jira refused was answered
+// with 400, and no other status was seen for a refusal. So after any other status an issue may
+// exist.
 export const DEFINITE_REJECTION_STATUSES: ReadonlySet<number> = new Set([400]);
 
 export interface JiraClient {
@@ -71,7 +72,6 @@ const PROJECT_ID = /^\d+$/;
 // issue before Jira is asked to make one.
 const ISSUE_ID = /^\d{1,19}$/;
 const PROJECT_KEY = /^[A-Z][A-Z0-9_]{1,9}$/;
-// The key of an issue is the key of its project, a hyphen and the number of the issue.
 const ISSUE_KEY = /^[A-Z][A-Z0-9_]{1,9}-[1-9]\d{0,18}$/;
 // The longest id and the longest key that pass the two patterns above.
 export const LONGEST_ISSUE_REF: IssueRef = { id: "9".repeat(19), key: `${"Z".repeat(10)}-${"9".repeat(19)}` };
@@ -85,31 +85,30 @@ const FOUND_ISSUES_PER_PAGE = 50;
 // app reads and may add one. A field that the app reads is held to its form.
 const MyPermissionsSchema = z.object({ permissions: z.record(z.string(), z.object({ havePermission: z.boolean() })) });
 
-// Tenant test: the array of createmeta is named issueTypes, and total is beside it. REST API
-// v3: total counts the issue types of all pages.
+// As seen on a tenant: createmeta names its array issueTypes, with total beside it. In REST API v3,
+// total counts the issue types of all pages.
 const IssueTypesSchema = z.object({
   total: z.int().nonnegative(),
   issueTypes: z.array(z.object({ id: z.string(), name: z.string(), subtask: z.boolean() })),
 });
 
-// The id goes into a path later (getIssueStatus), so
-// an issue that is not named as Jira names issues is refused where it arrives.
+// The id goes into a path later (getIssueStatus), so an issue that is not named as
+// Jira names issues is refused where it arrives.
 const IssueRefShape = { id: z.string().regex(ISSUE_ID), key: z.string().regex(ISSUE_KEY) };
 const CreatedIssueSchema = z.object(IssueRefShape);
 
-// Tenant test: fields.status.name and fields.status.statusCategory.key, in an issue and in an
-// issue of a search alike.
+// As seen on a tenant: fields.status.name and fields.status.statusCategory.key, in an issue and in
+// an issue of a search alike.
 const StatusSchema = z.object({ name: z.string(), statusCategory: z.object({ key: z.enum(["new", "indeterminate", "done"]) }) });
 const IssueSchema = z.object({ fields: z.object({ status: StatusSchema }) });
 
-// Tenant test: an issue of a search has the value of the property at properties.contextguard,
-// with no wrapper of key and value.
+// As seen on a tenant: an issue of a search has the value of the property at
+// properties.contextguard, without a wrapper of key and value.
 const PropertiesSchema = z.object({ contextguard: z.unknown().optional() }).optional();
 
-// The search for a label reads no field of an issue: its status is asked for and
-// is not held to a form. REST API v3, search/jql: nextPageToken names the next page and is null
-// or missing on the last one. A page that is not the last and names no next one cannot be
-// followed, so it is no answer that the search can rest on.
+// The search for a label reads no field of an issue; the status is asked for on its own. REST API
+// v3, search/jql: nextPageToken names the next page and is null or missing on the last one. A page
+// that is not the last and names no next one cannot be followed, so the search cannot rest on it.
 const FoundIssuesSchema = z
   .object({
     issues: z.array(z.object({ ...IssueRefShape, properties: PropertiesSchema })),
@@ -122,9 +121,9 @@ const ListedIssuesSchema = z.object({
   issues: z.array(z.object({ ...IssueRefShape, properties: PropertiesSchema, fields: z.object({ status: StatusSchema, labels: z.array(z.string()) }) })),
 });
 
-// The three values decide, and whatever else
-// the property holds is left out. Anyone who may edit the issue can write the property over REST,
-// so a property without the three values binds the issue to nothing.
+// The three values decide, and whatever else the property holds is left out.
+// Anyone who may edit the issue can write the property over REST, so a property without the
+// three values binds the issue to nothing.
 const BindingSchema = z.object({ findingId: z.string(), correlationKey: z.string(), artifactHash: z.string() });
 
 const ProjectSchema = z.object({ id: z.string().regex(PROJECT_ID) });
@@ -146,9 +145,9 @@ function morePagesThanRead(response: JiraResponse, whatItIs: string): JiraError 
   return new JiraError(response.status, `Jira has more pages of ${whatItIs} than are read.`);
 }
 
-// Jira did answer, so its status is kept when the
-// body cannot be read; after a 201 that status says that an issue exists. What json() threw is
-// not kept as a cause, because its message can quote the body.
+// Jira did answer, so its status is kept when the body cannot be read; after a 201
+// that status says that an issue exists. What json() threw is not kept as a cause, because its
+// message can quote the body.
 async function bodyOf(response: JiraResponse): Promise<unknown> {
   try {
     return await response.json();
@@ -165,8 +164,7 @@ async function readAs<T>(response: JiraResponse, schema: z.ZodType<T>, whatItIs:
   return answer.data;
 }
 
-// A read was done when Jira answers with 200, and
-// with no other status.
+// A read succeeded when Jira answers with 200, and with no other status.
 async function readWhenOk<T>(response: JiraResponse, schema: z.ZodType<T>, whatItIs: string): Promise<T> {
   if (response.status !== 200) {
     throw refusal(response);
@@ -188,10 +186,10 @@ function isSameBinding(left: IssueBinding | undefined, right: IssueBinding): boo
 }
 
 export function createJiraClient(requestJira: RequestJira): JiraClient {
-  // A request whose promise is rejected was not
-  // answered, so it has no status, and gets 0, which no answer has. What the transport threw is
-  // not kept as a cause: its message can name the path, and with it the id of an issue.
-  // The one rejection that is passed on as it is asks the user to allow access.
+  // A request whose promise is rejected was not answered, so it has no status, and
+  // gets 0, which no answer has. What the transport threw is not kept as a cause: its message can
+  // name the path, and with it the id of an issue. The one rejection that is passed on as it
+  // is asks the user to allow access.
   const request: RequestJira = async (path, init) => {
     try {
       return await requestJira(path, init);
@@ -211,11 +209,10 @@ export function createJiraClient(requestJira: RequestJira): JiraClient {
       return new Set(PERMISSIONS.filter((permission) => answered.get(permission)?.havePermission === true));
     },
 
-    // The type
-    // named Task that is no subtask is given where it is found. The first type that is no subtask
-    // is taken only after every page was read and none named a Task. createmeta gives a page of
-    // issue types (REST API v3: fifty unless asked otherwise, from startAt), and the first
-    // request is the plan's, with no query.
+    // The type named Task that is no subtask is taken where it is found. The first
+    // type that is no subtask is taken only after every page was read and none was named Task.
+    // createmeta gives a page of issue types (REST API v3: fifty unless asked otherwise, from
+    // startAt), and the first request has no query, as in the plan.
     async pickIssueTypeId(projectId) {
       assertProjectId(projectId);
       const path = `/rest/api/3/issue/createmeta/${projectId}/issuetypes`;
@@ -243,7 +240,7 @@ export function createJiraClient(requestJira: RequestJira): JiraClient {
       }
     },
 
-    // The property is set in the body of the create (accepted in the tenant test).
+    // The property is set in the body of the create, which a tenant accepted.
     async createIssue({ projectId, issueTypeId, summary, description, labels, binding }) {
       const response = await request("/rest/api/3/issue", {
         method: "POST",
@@ -259,10 +256,10 @@ export function createJiraClient(requestJira: RequestJira): JiraClient {
       return { id, key };
     },
 
-    // One page can show a single issue with the
-    // binding while a later page holds another, so every page is read before an issue is given.
-    // When Jira names a page after the last one that is read, nothing is given:
-    // the caller would link an issue as the only one, or create one beside it.
+    // One page can show a single issue with the binding while a later page holds
+    // another, so every page is read before an issue is given. When Jira names a page after the
+    // last one that is read, nothing is given: the caller would link an issue as the only one, or
+    // create one beside it.
     async findIssuesByLabel(projectId, label, binding) {
       assertProjectId(projectId);
       if (!REMEDIATION_LABEL.test(label)) {
@@ -297,9 +294,9 @@ export function createJiraClient(requestJira: RequestJira): JiraClient {
       return statusOf((await readWhenOk(response, IssueSchema, "an issue")).fields.status);
     },
 
-    // One page of 100 issues, which the README names as a limit.
-    // A next page is not followed: the list is for the page of an assessment, and what guards
-    // against a second work item is findIssuesByLabel.
+    // One page of 100 issues, a limit that the README names. A next page is not
+    // followed: the list is for the page of an assessment, and what guards against a second work
+    // item is findIssuesByLabel.
     async listRemediationIssues(projectId) {
       assertProjectId(projectId);
       const search = { jql: `project = ${projectId} AND labels = "contextguard"`, fields: ["labels", "status"], properties: ["contextguard"], maxResults: 100 };

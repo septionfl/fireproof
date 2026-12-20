@@ -8,7 +8,7 @@ import { kvsAsKvLike } from "../adapters/kv";
 import { openKvsRepository, resetKvsRepository } from "../adapters/kvs-repo";
 import { HANDLERS, type HandlerDeps } from "./handlers";
 
-// The generation of a project is 32 lower-case hex digits, where the plan has 8.
+// The generation of a project is 128 random bits, as 32 lower-case hex digits.
 function newGeneration(): string {
   return randomBytes(16).toString("hex");
 }

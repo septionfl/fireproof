@@ -39,8 +39,7 @@ export class UnstorableValueError extends RepositoryError {
   }
 }
 
-// A LimitError has one of these two messages, and the resolver shows the
-// message as it is.
+// A LimitError has one of these two messages, and the resolver shows the message as it is.
 export const LIMIT_REACHED = "Limit reached. Reset demo data to continue.";
 export const TOO_LARGE_TO_STORE = "Too large to store.";
 
@@ -66,9 +65,9 @@ export const LIMITS = {
   maxValueBytes: 230_000,
 } as const;
 
-// The name of each record and of each list, as the key table has it. The KVS
-// repository stores a record under its name within the prefix of a generation, and both
-// repositories give the name as the key of an error.
+// The name of each record and of each list. The KVS repository stores a record under its name
+// within the prefix of a generation, and both repositories give the name as the key of an error.
+
 export const KEYS = {
   spec: (hash: string): string => `spec:${hash}`,
   artifact: (hash: string): string => `artifact:${hash}`,
@@ -89,9 +88,9 @@ export interface Repository {
   getArtifact(hash: string): Promise<ArtifactRevision | undefined>;
   putArtifact(artifact: ArtifactRevision): Promise<void>;
 
-  // IMP-07: a put with an id that is stored gives the stored record, with what it
-  // says of who wrote and who approved it. It fails with an ImmutableRecordError only when
-  // something that the id is made of differs.
+  // A put with an id that is stored gives the stored record, with what it says of who
+  // wrote and who approved it. It fails with an ImmutableRecordError only when something that the
+  // id is made of differs.
   putEvidence(record: EvidenceRecord): Promise<EvidenceRecord>;
   // In the order of the puts.
   listEvidence(assessmentId: string, artifactName: string): Promise<EvidenceRecord[]>;
@@ -131,7 +130,6 @@ function sayRevision(revision: number | null): string {
   return revision === null ? "no revision" : `revision ${String(revision)}`;
 }
 
-// Aturan revisi.
 export function nextRevision(key: string, latest: { revision: number } | undefined, expectedRevision: number | null): number {
   const latestRevision = latest?.revision ?? null;
   if (latestRevision !== expectedRevision) {
@@ -148,10 +146,10 @@ export function assertBelowLimit(key: string, count: number, limit: number): voi
   }
 }
 
-// The limit is in UTF-8 bytes of the JSON text of a value. KVS took 245,760
-// characters in one value in the tenant test, and the limit is below that.
-// The KVS repository checks it before every write, and the import checks it for every record
-// before its first write.
+// The limit is in UTF-8 bytes of the JSON text of a value. KVS took 245,760 characters in one value
+// in a tenant test, and the limit is below that. The KVS repository
+// checks it before every write, and the import checks it for every record before its first write.
+
 export function assertFitsInOneValue(key: string, value: unknown): void {
   if (new TextEncoder().encode(JSON.stringify(value)).length > LIMITS.maxValueBytes) {
     throw new LimitError(key, TOO_LARGE_TO_STORE);
@@ -171,18 +169,17 @@ export function assertHistoryFits(finding: Finding): void {
   }
 }
 
-// key table: what is stored under a hash is compared with what is put under it.
 export function assertSameContent(key: string, stored: unknown, put: unknown): void {
   if (canonicalJson(stored) !== canonicalJson(put)) {
     throw new ImmutableRecordError(key, `${key} is stored with other content`);
   }
 }
 
-// IMP-07: what makes a piece of evidence the one it is. The id of evidence is the
-// hash of this (ids.ts), and the fields are named one by one so that a whole record can be given.
-// When and by whom a record was written is outside it, and so is who approved an attested run:
-// those are facts about an import, not about the run. executionRef and executedAt say which run
-// it was, so they are inside.
+// What makes a piece of evidence the one it is. The id of evidence is the hash of
+// this (ids.ts), and the fields are named one by one so that a whole record can be given. When and
+// by whom a record was written is outside it, and so is who approved an attested run: those are
+// facts about an import, not about the run. executionRef and executedAt say which run it was, so
+// they are inside.
 export function evidenceIdentityOf(evidence: Omit<EvidenceRecord, "id" | "createdAt" | "createdBy">): unknown {
   const { assessmentId, artifactName, profileCanonical, elementId, artifactHash, specHash, constraintHash, proven, evaluator, provenance } = evidence;
   const run =
@@ -193,8 +190,8 @@ export function evidenceIdentityOf(evidence: Omit<EvidenceRecord, "id" | "create
 }
 
 // The stored record is the answer to a put of the same evidence at another time, by another actor
-// or with another approver, also when the put meets the record in the middle of its own write.
-// What differs outside the identity stays as it is stored.
+// or with another approver, also when the put meets the record in the middle of its own write. What
+// differs outside the identity stays as it is stored.
 export function firstWriteOf(stored: EvidenceRecord, put: EvidenceRecord): EvidenceRecord {
   assertSameContent(KEYS.evidence(put.id), evidenceIdentityOf(stored), evidenceIdentityOf(put));
   return stored;
