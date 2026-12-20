@@ -121,9 +121,22 @@ test("the README makes the answer to the POST the result of the build, and a gat
 });
 
 // The reads of a GET hold right after an import, and grow with each check (tests/ci/reads-of-a-gate.test.ts).
-test("the README gives the reads of a GET right after an import, and after a check of the demo", () => {
+// A call can read a key more than once, so the README counts get operations, as Forge counts them,
+// and not keys.
+test("the README gives the get operations of a GET right after an import, and after a check of the demo", () => {
   const readme = textOf("README.md");
 
-  expect(readme).toContain("One GET that evaluates an assessment right after its import reads 25 keys of app storage for the demo");
-  expect(readme).toContain('the demo reads 27 keys after the fix of release-order, and 27 after "Run check" of it');
+  expect(readme).not.toMatch(/reads \d+ keys/);
+  expect(readme).toContain("One GET that evaluates an assessment right after its import makes 25 get operations on app storage for the demo");
+  expect(readme).toContain('for the demo, a GET makes 27 get operations after the fix of release-order, and 27 after "Run check" of it');
+});
+
+// The get and set operations of a POST depend on what was stored before it, so each number names
+// the state that it begins from, and the order of builds of the demo has numbers of its own
+// (tests/ci/reads-of-a-post.test.ts).
+test("the README gives the get and set operations of a POST with the state that each begins from, and those of the two builds of the demo", () => {
+  const readme = textOf("README.md");
+
+  expect(readme).toContain("Right after the import of the demo, a POST of the fixed artifact of release-order makes 44 get and 10 set operations.");
+  expect(readme).toContain("In the order of builds of the demo, from right after the import:");
 });

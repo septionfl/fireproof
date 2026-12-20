@@ -61,14 +61,14 @@ async function readsOfAGateOn(bundle: unknown, origin: "BUNDLED" | "CUSTOM", aft
   return { output: outputKey, gets: sizes.length, requestsOf10Kb: requestsOf(sizes, 10_000), requestsOf10KiB: requestsOf(sizes, 10_240) };
 }
 
-test("a call of the gate for the sample reads 69 keys, in 73 requests of 10 KB", async () => {
+test("a call of the gate for the sample makes 69 get operations, in 73 requests of 10 KB", async () => {
   expect(await readsOfAGateOn(buildSampleBundle(), "BUNDLED")).toEqual({ output: "gate-fail-cru", gets: 69, requestsOf10Kb: 73, requestsOf10KiB: 73 });
 });
 
 const DEMO: unknown = JSON.parse(readFileSync(new URL("../../examples/pipeline-demo/bundle.json", import.meta.url), "utf8"));
 const FIXED: unknown = JSON.parse(readFileSync(new URL("../../examples/pipeline-demo/release-order.fixed.json", import.meta.url), "utf8"));
 
-test("a call of the gate for the demo bundle reads 25 keys, in 25 requests of 10 KB", async () => {
+test("a call of the gate for the demo bundle makes 25 get operations, in 25 requests of 10 KB", async () => {
   expect(await readsOfAGateOn(DEMO, "CUSTOM")).toEqual({ output: "gate-fail-r", gets: 25, requestsOf10Kb: 25, requestsOf10KiB: 25 });
 });
 
@@ -91,7 +91,7 @@ test.each<{ name: string; after: After; output: string }>([
 });
 
 // The largest bundle that an import takes, 8 artifacts, 16 mappings and 32 seeds.
-test("a call of the gate for the largest bundle reads 145 keys, in 145 requests of 10 KB", async () => {
+test("a call of the gate for the largest bundle makes 145 get operations, in 145 requests of 10 KB", async () => {
   expect(await readsOfAGateOn(buildMaxBundle(), "CUSTOM")).toEqual({ output: "gate-fail-cu", gets: 145, requestsOf10Kb: 145, requestsOf10KiB: 145 });
 });
 
