@@ -9,6 +9,7 @@ import { HANDLERS, type HandlerDeps, type RequestLike } from "../../src/resolver
 import { getAssessmentStatusAction, type RovoDeps } from "../../src/rovo/actions";
 import caseTMissing from "../../src/sample/fixtures/case-t.missing.json";
 import orderD2 from "../../src/sample/fixtures/order-d.v2.json";
+import { ciDeps } from "../helpers/ci-deps";
 import { DOSAGE, SYNTHETIC, checkSeed, importSeed, mapping, medicationRequest, syntheticPair } from "../helpers/bundles";
 import { fakeJira, type FakeJira } from "../helpers/fake-jira";
 import { fakeKv } from "../helpers/fake-kv";
@@ -62,7 +63,7 @@ function site(permissions: Permission[] = ADMIN): Site {
     storage,
     kv,
     jira,
-    handlers: { repoFor, resetProject: (projectId) => resetKvsRepository(kv.kv, projectId, newGeneration), jira: jira.client, now, newKey },
+    handlers: { repoFor, resetProject: (projectId) => resetKvsRepository(kv.kv, projectId, newGeneration), jira: jira.client, now, newKey, ci: ciDeps(kv.kv) },
     rovo: { repoFor, jira: jira.client, now },
     rovoReading: (view) => ({ repoFor: (projectId) => openKvsRepository(view, projectId, newGeneration), jira: jira.client, now }),
     setTime: (instant) => {

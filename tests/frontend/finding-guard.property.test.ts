@@ -11,6 +11,7 @@ import { VERDICTS } from "../../src/engine/types";
 import { App } from "../../src/frontend/App";
 import { HANDLERS, type HandlerDeps } from "../../src/resolvers/handlers";
 import { CASE_T } from "../../src/sample/case-t";
+import { ciDeps } from "../helpers/ci-deps";
 import { DOSAGE, SYNTHETIC, checkSeed, mapping, medicationRequest, syntheticPair } from "../helpers/bundles";
 import { fakeJira } from "../helpers/fake-jira";
 import { fakeKv } from "../helpers/fake-kv";
@@ -846,6 +847,7 @@ async function runOf({ beginning, steps }: Scenario): Promise<{ breaches: string
     // One clock for the resolver and for the screen.
     now: () => new Date().toISOString(),
     newKey: () => "000000000000",
+    ci: ciDeps(kv),
   };
 
   // The beginning is made with the handlers, as a user of another tab would have made it.

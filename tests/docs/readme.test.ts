@@ -8,6 +8,7 @@ import type { KvLike } from "../../src/adapters/kv-types";
 import { VERDICT_LABELS } from "../../src/engine/explain";
 import { HANDLERS, type HandlerDeps, type RequestLike } from "../../src/resolvers/handlers";
 import fixedArtifact from "../../src/sample/fixtures/case-t.fixed.json";
+import { ciDeps } from "../helpers/ci-deps";
 import { fakeJira } from "../helpers/fake-jira";
 import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
@@ -67,6 +68,7 @@ function projectOfAJudge(): ProjectOfAJudge {
     jira: fakeJira({ permissions: ["BROWSE_PROJECTS", "ADMINISTER_PROJECTS"] }).client,
     now: () => "2026-12-17T03:00:00.000Z",
     newKey: () => "000000000000",
+    ci: ciDeps(kv),
   };
   return { deps, kv, newGeneration };
 }

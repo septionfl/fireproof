@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import { openKvsRepository } from "../../src/adapters/kvs-repo";
 import { LIMITS } from "../../src/app/repository";
 import { HANDLERS, type HandlerDeps, type RequestLike } from "../../src/resolvers/handlers";
+import { ciDeps } from "../helpers/ci-deps";
 import { buildMaxBundle } from "../helpers/max-bundle";
 import { fakeJira } from "../helpers/fake-jira";
 import { fakeKv } from "../helpers/fake-kv";
@@ -47,6 +48,7 @@ test("the maximum bundle is imported through the handler, with 16 findings and 4
     jira: fakeJira({ permissions: ["BROWSE_PROJECTS", "ADMINISTER_PROJECTS"] }).client,
     now: () => "2026-12-12T03:00:00.000Z",
     newKey: () => "000000000000",
+    ci: ciDeps(kv),
   };
 
   const imported = await HANDLERS.importBundle(deps, request({ bundleJson: JSON.stringify(buildMaxBundle()) }));

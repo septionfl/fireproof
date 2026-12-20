@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { JiraError, isNeedsAuthenticationError, type IssueStatus, type JiraClient, type Permission } from "../adapters/jira";
+import type { KvLike } from "../adapters/kv-types";
 import { StoredValueError } from "../adapters/kvs-repo";
 import { InputError, NotFoundError, getAssessmentView, importBundle, type AppDeps } from "../app/assessment";
 import { MultipleMatchesError, PENDING_TIMEOUT_MS, UncertainOutcomeError, createRemediation } from "../app/remediation";
@@ -12,10 +13,22 @@ import { CheckInputError } from "../engine/check";
 import { verdictGroup } from "../engine/group";
 import { SpecValidationError, assertJsonComplexity } from "../engine/snapshot";
 import { nextStepText } from "../frontend/labels";
+import { TokenAlreadyActiveError, createToken, revokeToken, tokenStateOf } from "../ci/tokens";
 import { buildSampleBundle } from "../sample/sample-bundle";
 import { CONTEXT_CANNOT_BE_USED, resolveCaller, type Caller } from "./auth";
 import { fail, ok, type ErrorCode, type Result } from "./result";
-import { recoveryOf, toFindingRow, type AssessmentListItem, type AssessmentPage, type FindingRow, type FindingView, type IssueFinding, type JiraLookup } from "./views";
+import {
+  recoveryOf,
+  toFindingRow,
+  type AssessmentListItem,
+  type AssessmentPage,
+  type CiGateView,
+  type CreatedCiToken,
+  type FindingRow,
+  type FindingView,
+  type IssueFinding,
+  type JiraLookup,
+} from "./views";
 
 export type RequestLike = {
   payload: unknown;
@@ -34,13 +47,27 @@ export type HandlerDeps = {
   jira: JiraClient;
   now: () => string;
   newKey: () => string;
+  // The keys of the token of the CI gate, outside the data of a project; the URL of its web
+  // trigger; and a new token.
+  ci: { kv: KvLike; gateUrl: () => Promise<string>; newToken: () => string };
 };
 
 // What a handler that reads only is given. The resolver of the panel of an issue gets this
 // much, so it has no reset and draws no key.
 export type ReadDeps = Pick<HandlerDeps, "repoFor" | "jira" | "now">;
 
-export type HandlerName = "loadSample" | "importBundle" | "listAssessments" | "getAssessment" | "getFinding" | "runCheck" | "createRemediation" | "resetDemo";
+export type HandlerName =
+  | "loadSample"
+  | "importBundle"
+  | "listAssessments"
+  | "getAssessment"
+  | "getFinding"
+  | "runCheck"
+  | "createRemediation"
+  | "resetDemo"
+  | "getCiGate"
+  | "createCiToken"
+  | "revokeCiToken";
 
 type Handler = (deps: HandlerDeps, req: RequestLike) => Promise<Result<unknown>>;
 
@@ -102,6 +129,10 @@ function failureOf(error: unknown): { code: ErrorCode; message: string } {
   }
   if (error instanceof ImmutableRecordError) {
     return { code: "CONFLICT", message: RECORD_DOES_NOT_MATCH };
+  }
+  // The text says what to do and holds nothing of the token.
+  if (error instanceof TokenAlreadyActiveError) {
+    return { code: "CONFLICT", message: error.message };
   }
   if (error instanceof StoredValueError) {
     return { code: "UPSTREAM", message: STORED_DATA_UNREADABLE };
@@ -436,6 +467,30 @@ export const HANDLERS: Record<HandlerName, Handler> = {
   resetDemo: handlerOf("resetDemo", { needs: ["ADMINISTER_PROJECTS"], ...SMALL_ENVELOPE, payload: ConfirmedSchema }, async ({ deps, caller }) => {
     await deps.resetProject(caller.projectId);
     return ok({ reset: true });
+  }),
+
+  // The URL of the web trigger is treated as a secret (T1), so it is given only to
+  // those who may manage the token. Everyone who can browse the project sees whether there is one.
+  getCiGate: handlerOf("getCiGate", { needs: ["BROWSE_PROJECTS"], ...SMALL_ENVELOPE, payload: NoPayloadSchema }, async ({ deps, caller }) => {
+    const token = await tokenStateOf(deps.ci.kv, caller.projectId);
+    if (!caller.permissions.has("ADMINISTER_PROJECTS")) {
+      return ok<CiGateView>({ canManage: false, token });
+    }
+    return ok<CiGateView>({ canManage: true, url: await deps.ci.gateUrl(), token });
+  }),
+
+  // The one answer that holds the token. Only its hash is stored.
+  createCiToken: handlerOf("createCiToken", { needs: ["ADMINISTER_PROJECTS"], ...SMALL_ENVELOPE, payload: NoPayloadSchema }, async ({ deps, caller }) => {
+    const token = deps.ci.newToken();
+    const createdAt = deps.now();
+    await createToken(deps.ci.kv, caller.projectId, token, createdAt);
+    return ok<CreatedCiToken>({ token, createdAt });
+  }),
+
+  // Confirmed as a reset is. Revoking without a token succeeds.
+  revokeCiToken: handlerOf("revokeCiToken", { needs: ["ADMINISTER_PROJECTS"], ...SMALL_ENVELOPE, payload: ConfirmedSchema }, async ({ deps, caller }) => {
+    await revokeToken(deps.ci.kv, caller.projectId);
+    return ok({ revoked: true });
   }),
 };
 

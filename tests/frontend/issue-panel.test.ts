@@ -9,6 +9,7 @@ import { hashJson } from "../../src/engine/canonical";
 import { IssuePanel } from "../../src/frontend/screens/IssuePanel";
 import { HANDLERS, issueFinding, type HandlerDeps } from "../../src/resolvers/handlers";
 import { CASE_T } from "../../src/sample/case-t";
+import { ciDeps } from "../helpers/ci-deps";
 import { SYNTHETIC, mapping, medicationRequest, syntheticPair } from "../helpers/bundles";
 import { fakeJira, type FakeJira } from "../helpers/fake-jira";
 import { fakeKv } from "../helpers/fake-kv";
@@ -56,6 +57,7 @@ function site(): Site {
     jira: jira.client,
     now: () => now,
     newKey: () => "000000000000",
+    ci: ciDeps(kv),
   };
   return {
     deps,

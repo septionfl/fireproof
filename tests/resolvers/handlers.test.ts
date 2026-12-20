@@ -15,6 +15,7 @@ import { CASE_T } from "../../src/sample/case-t";
 import { buildSampleBundle } from "../../src/sample/sample-bundle";
 import syntheticV1 from "../../src/sample/specs/synthetic/synthetic-v1.json";
 import syntheticV2 from "../../src/sample/specs/synthetic/synthetic-v2.json";
+import { ciDeps } from "../helpers/ci-deps";
 import { DOSAGE, SYNTHETIC, checkSeed, mapping, medicationRequest, syntheticPair } from "../helpers/bundles";
 import { fakeJira, type FakeJira } from "../helpers/fake-jira";
 import { fakeKv } from "../helpers/fake-kv";
@@ -57,6 +58,7 @@ function site(): Site {
       jira,
       now: () => now,
       newKey: () => "000000000000",
+      ci: ciDeps(kv),
     }),
   };
 }

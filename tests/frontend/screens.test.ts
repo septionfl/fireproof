@@ -13,6 +13,7 @@ import { FindingDetail } from "../../src/frontend/screens/FindingDetail";
 import { useWrites } from "../../src/frontend/writes";
 import { HANDLERS, type HandlerDeps } from "../../src/resolvers/handlers";
 import { CASE_T } from "../../src/sample/case-t";
+import { ciDeps } from "../helpers/ci-deps";
 import { buildMaxBundle } from "../helpers/max-bundle";
 import syntheticV1 from "../../src/sample/specs/synthetic/synthetic-v1.json";
 import syntheticV2 from "../../src/sample/specs/synthetic/synthetic-v2.json";
@@ -123,6 +124,7 @@ function openApp(permissions: Permission[], rejection?: { reason: unknown }, rov
     jira: jira.client,
     now: () => now,
     newKey: () => "000000000000",
+    ci: ciDeps(kv),
   };
   let sent: unknown = undefined;
   const invoked: string[] = [];

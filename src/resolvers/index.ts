@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
 
-import api, { assumeTrustedRoute } from "@forge/api";
+import api, { assumeTrustedRoute, webTrigger } from "@forge/api";
 import Resolver from "@forge/resolver";
 
 import { createJiraClient } from "../adapters/jira";
 import { kvsAsKvLike } from "../adapters/kv";
 import { openKvsRepository, resetKvsRepository } from "../adapters/kvs-repo";
+import { newCiToken } from "../ci/tokens";
 import { HANDLERS, type HandlerDeps } from "./handlers";
 
 // The generation of a project is 128 random bits, as 32 lower-case hex digits.
@@ -27,6 +28,8 @@ const deps: HandlerDeps = {
   ),
   now: () => new Date().toISOString(),
   newKey: () => randomBytes(6).toString("hex"),
+  // The key of the web trigger in manifest.yml. Its URL is the same for every project.
+  ci: { kv: kvsAsKvLike, gateUrl: () => webTrigger.getUrl("contextguard-ci-gate"), newToken: newCiToken },
 };
 
 const resolver = new Resolver();
