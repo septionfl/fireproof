@@ -754,6 +754,50 @@ test("a POST of release-order as it is stored, whose finding is not stored, answ
   expect(await site.post(bodyOf(site.assessmentId, "release-order", RELEASE_ORDER))).toBe("stored-data-unreadable");
 });
 
+// Passes every call on, and counts the writes.
+function kvThatCountsWrites(inner: KvLike): { kv: KvLike; writes: () => number } {
+  let writes = 0;
+  return {
+    kv: {
+      get: (key) => inner.get(key),
+      set(key, value, opts) {
+        writes += 1;
+        return inner.set(key, value, opts);
+      },
+      delete(key) {
+        writes += 1;
+        return inner.delete(key);
+      },
+    },
+    writes: () => writes,
+  };
+}
+
+// A new revision is checked with the first finding of its artifact before the gate
+// reads the assessment as a whole. When the assessment names that finding and it is not stored,
+// the answer is the one of the gate for a mapping without its finding, and nothing is written.
+test("a POST of a new revision of release-order, whose finding is not stored, answers stored-data-unreadable and writes nothing", async () => {
+  const site = await siteWithoutTheFindingOfReleaseOrder();
+  const counted = kvThatCountsWrites(site.kv);
+
+  expect(await site.post(bodyOf(site.assessmentId, "release-order", FIXED), { kv: counted.kv })).toBe("stored-data-unreadable");
+  expect(counted.writes()).toBe(0);
+  expect(site.logged).toEqual([{ handler: "ciGate", output: "stored-data-unreadable", error: "FindingNotStoredError" }]);
+});
+
+// Any other record that a check needs and that is not stored stays not-found.
+test("a POST of a new revision of release-order, whose specification is not stored, answers not-found", async () => {
+  const site = await siteWith(DEMO);
+  const keys = [...site.store.keys()].filter((key) => key.includes(":spec:"));
+  expect(keys.length).toBeGreaterThan(0);
+  for (const key of keys) {
+    site.store.delete(key);
+  }
+
+  expect(await site.post(bodyOf(site.assessmentId, "release-order", FIXED))).toBe("not-found");
+  expect(site.logged).toEqual([{ handler: "ciGate", output: "not-found", error: "NotFoundError" }]);
+});
+
 // gateOutputOf: an assessment without a blocking verdict passes, also one without mappings.
 test("a GET of a stored assessment without mappings answers gate-pass", async () => {
   const site = await siteWith(DEMO);

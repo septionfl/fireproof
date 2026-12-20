@@ -129,7 +129,18 @@ export async function verdictsAfterArtifact(deps: { kv: KvLike; now: () => strin
     if (Date.parse(deps.now()) - startedMs >= CHECKS_START_WITHIN_MS) {
       throw new TimeForChecksIsOverError();
     }
-    await runCheck(app, findingId, CI_ACTOR, newRevision, expectedArtifactHash);
+    try {
+      await runCheck(app, findingId, CI_ACTOR, newRevision, expectedArtifactHash);
+    } catch (error: unknown) {
+      // runCheck reads the finding before anything else and writes nothing then. A
+      // finding that the assessment names and that is not stored is the state of a mapping without
+      // its finding, as the gate answers it after the checks; any other record that is not stored
+      // stays not-found.
+      if (error instanceof NotFoundError && (await repo.getFinding(findingId)) === undefined) {
+        throw new FindingNotStoredError(findingId);
+      }
+      throw error;
+    }
   };
   if (revision.hash !== first.artifactHash) {
     await check(first.findingId, first.artifactHash, revision.resource);
