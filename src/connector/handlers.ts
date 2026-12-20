@@ -6,12 +6,12 @@ import {
   ConnectionGone,
   countsAgainst,
   ensureStillConnected,
+  everyTombstoneOf,
   isDeletedAmong,
   isDeletedSinceItsCreated,
   liveConnection,
   storedRecord,
   TaskNotKnown,
-  tombstonesFrom,
   UUID,
   writeTombstone,
   type Connection,
@@ -229,10 +229,11 @@ const PAUSE_BETWEEN_LEASE_TRIES_MS = 2000;
 // then too. A try that finds the lease held in the window before takes 4
 // operations of the storage (src/connector/lease.ts). A try that gets it takes 3; the longest work
 // under it, a CREATED that clears the record of a DELETED that did not get the lease, with one
-// tombstone before, 9 more one after the other (17 keys are deleted 10 at a time) and one call of
-// Teamwork Graph; the release 2. At 400 ms for each, the time of an operation that the reviewer
-// took in a simulation, a change that gets the lease at its last try ends by about 18 seconds.
-// Every further tombstone of the connection adds a read to that CREATED.
+// tombstone before, 8 more one after the other (the tombstones are read 8 places at a time, and
+// 17 keys are deleted 10 at a time) and one call of Teamwork Graph; the release 2. At 400 ms for
+// each, the time of an operation that the reviewer took in a simulation, a change that gets the
+// lease at its last try ends by about 18 seconds. Every 8 further tombstones of the connection add
+// a read to that CREATED.
 const LEASE_TRIES_OF_A_CHANGE_END_MS = 12 * 1000;
 
 // A run waits for the lease until a
@@ -324,10 +325,11 @@ async function keepTheNewerConnection(deps: ConnectorDeps, connection: Connectio
 // connection and deletes none. A tombstone of a DELETED that was not 30 seconds before it fails
 // it. A record that a DELETED came after goes with what was stored for it, as a DELETED that did
 // not get the lease left it. The tombstones are
-// read once. createdAt: the start of the function, in milliseconds by its clock.
+// read once, and 8 places at a time. createdAt: the start of the function, in
+// milliseconds by its clock.
 async function connect(deps: ConnectorDeps, connectionId: string, createdAt: number): Promise<void> {
   await underTheLease(deps, connectionId, createdAt, async () => {
-    const tombstones = await tombstonesFrom(deps.kv, connectionId, 0);
+    const tombstones = await everyTombstoneOf(deps.kv, connectionId);
     if (tombstones.some((tombstone) => countsAgainst(tombstone, createdAt))) {
       throw new ConnectionGone();
     }

@@ -107,7 +107,7 @@ async function tombstoneAt(kv: Readable, connectionId: string, place: number): P
 
 // The tombstones from a place up to the first place that is empty. Every get
 // answers with what is stored at that moment (reference of kvs.get).
-export async function tombstonesFrom(kv: Readable, connectionId: string, first: number): Promise<Tombstone[]> {
+async function tombstonesFrom(kv: Readable, connectionId: string, first: number): Promise<Tombstone[]> {
   const found: Tombstone[] = [];
   for (let place = first; ; place += 1) {
     const tombstone = await tombstoneAt(kv, connectionId, place);
@@ -115,6 +115,29 @@ export async function tombstonesFrom(kv: Readable, connectionId: string, first: 
       return found;
     }
     found.push(tombstone);
+  }
+}
+
+// A CREATED reads every tombstone
+// of its connection, so it reads this many places at a time, and every 8 tombstones add the time
+// of one read, not of 8.
+const PLACES_READ_AT_ONCE = 8;
+
+// The tombstones from place 0, read PLACES_READ_AT_ONCE places at a time and taken in the order of
+// their places, up to the first place that was empty when it was read. A place after it can be
+// filled by the time that it is read; it is left, as a read of one place after another leaves it,
+// and the count of what was taken stays the count of places before an empty one.
+export async function everyTombstoneOf(kv: Readable, connectionId: string): Promise<Tombstone[]> {
+  const found: Tombstone[] = [];
+  for (let first = 0; ; first += PLACES_READ_AT_ONCE) {
+    const keys = Array.from({ length: PLACES_READ_AT_ONCE }, (_, offset) => tombstoneKey(connectionId, first + offset));
+    const stored = await Promise.all(keys.map((key) => kv.get(key)));
+    for (const [offset, value] of stored.entries()) {
+      if (value === undefined) {
+        return found;
+      }
+      found.push(storedAs(TombstoneSchema, tombstoneKey(connectionId, first + offset), value));
+    }
   }
 }
 

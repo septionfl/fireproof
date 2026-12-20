@@ -486,8 +486,10 @@ test("two CREATED of one connection at the same time come one after the other, b
 // succeeded. A went on with the tombstone of the first DELETED, deleted the key that held the
 // tombstone of the second by then, and stored the connection; B found no tombstone and stored it
 // too. The second DELETED writes its tombstone at the next place, and CREATED reads
-// the places up to the first that is empty, so A and B find it and fail. Of B and the second
-// DELETED, either can take the lease first after A.
+// the places up to the first that is empty, so B finds it and fails. Of B and the second DELETED,
+// either can take the lease first after A. A reads places 0 to 7
+// together, so it read place 1 empty before the second DELETED wrote it. It stores its connection,
+// which that tombstone counts against from its write on (I1), and its schedule is refused.
 test.each([{ first: "the second DELETED" }, { first: "B" }])("a CREATED that read an older tombstone while a second DELETED came brings nothing back, when $first takes the lease first after it", async ({ first }) => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
@@ -538,7 +540,7 @@ test.each([{ first: "the second DELETED" }, { first: "B" }])("a CREATED that rea
   );
   expect(connector.graph.requests.scheduleOrUpdateTask).toHaveLength(schedulesWhenDeleted);
   expect(connector.lines).toEqual([
-    { handler: "onConnectionChange", error: "ConnectionGone" },
+    { handler: "onConnectionChange", error: "GraphRefused", operation: "scheduleOrUpdateTask", status: 404 },
     { handler: "onConnectionChange", error: "ConnectionGone" },
   ]);
 });
@@ -818,23 +820,99 @@ async function tombstonesOfEarlierDeleted(kv: FakePrefixKv, count: number, delet
 
 // A CREATED reads the tombstones once, and decides
 // with them whether the record that it finds is dead. The reviewer took 400 ms for every
-// operation, and the lease of the window before free 10 seconds after the start: with 20
-// tombstones and a dead record that CREATED took 32.8 seconds in 2758a31, as it read the
-// tombstones a second time.
-test("a CREATED that clears a dead record after 20 tombstones, whose lease of the window before ends 10 seconds after its start, ends within 25 seconds at 400 ms for every operation", async () => {
+// operation. The lease of the window before is free 10 seconds after the start, so the CREATED
+// gets it at its fourth try, 10.8 seconds after its start, its last. With 20 tombstones and a dead
+// record that CREATED took 32.8 seconds in 2758a31, as it read the tombstones a second time.
+// It reads them 8 at a time; one by one, 22 of them took it
+// 25.2 seconds in acd4cca.
+test.each([22, 40, 62])(
+  "a CREATED that clears a dead record after %i tombstones, and gets the lease of the window before at its last try, ends within 25 seconds at 400 ms for every operation",
+  async (count) => {
+    const connector = connectorOf(findingsForGraph(1));
+    const start = Date.parse(START_OF_THE_SLOW_CHANGE);
+    await connector.kv.set(connectionKeyOf("connection-1"), { connectionId: "connection-1", taskId: TASK_2, generation: GENERATION_2, createdAt: start - 120 * 1000, tombstonesSeen: 0 });
+    await connector.kv.set(`v1:twg:task:${TASK_2}`, { taskId: TASK_2, connection: sha256("connection-1"), taskType: "entity_ingestion_full" });
+    await tombstonesOfEarlierDeleted(connector.kv, count, start - 100 * 1000);
+    await connector.kv.setExpiring(leaseKeyOf("connection-1", WINDOW_OF_MIDNIGHT - 1), { owner: "a run of the window before", until: start + 10 * 1000 }, { hours: 1 });
+    const slow = slowConnectorOf(connector, START_OF_THE_SLOW_CHANGE, 400);
+    const pauses: number[] = [];
+    const countsItsPauses: ConnectorDeps = {
+      ...slow.deps,
+      pause: (ms) => {
+        pauses.push(ms);
+        return slow.deps.pause(ms);
+      },
+    };
+
+    expect(await onConnectionChange(countsItsPauses, change("CREATED"))).toEqual({ success: true });
+
+    expect(pauses).toEqual([2000, 2000, 2000]);
+    expect(slow.elapsed()).toBeLessThan(25 * 1000);
+    expect(connector.kv.entries().get(connectionKeyOf("connection-1"))).toEqual({ connectionId: "connection-1", taskId: TASK_1, generation: GENERATION_1, createdAt: start, tombstonesSeen: count });
+    expect(keysOf(connector.kv)).not.toContain(`v1:twg:task:${TASK_2}`);
+  },
+);
+
+// A CREATED reads at most 8
+// tombstones at a time.
+test("a CREATED reads the tombstones of its connection 8 at a time", async () => {
   const connector = connectorOf(findingsForGraph(1));
-  const start = Date.parse(START_OF_THE_SLOW_CHANGE);
-  await connector.kv.set(connectionKeyOf("connection-1"), { connectionId: "connection-1", taskId: TASK_2, generation: GENERATION_2, createdAt: start - 120 * 1000, tombstonesSeen: 0 });
-  await connector.kv.set(`v1:twg:task:${TASK_2}`, { taskId: TASK_2, connection: sha256("connection-1"), taskType: "entity_ingestion_full" });
-  await tombstonesOfEarlierDeleted(connector.kv, 20, start - 100 * 1000);
-  await connector.kv.setExpiring(leaseKeyOf("connection-1", WINDOW_OF_MIDNIGHT - 1), { owner: "a run of the window before", until: start + 10 * 1000 }, { hours: 1 });
-  const slow = slowConnectorOf(connector, START_OF_THE_SLOW_CHANGE, 400);
+  await tombstonesOfEarlierDeleted(connector.kv, 62, Date.parse(MIDNIGHT) - 100 * 1000);
+  let reading = 0;
+  let mostAtOnce = 0;
+  const countsItsReads: ConnectorDeps = {
+    ...connector.deps,
+    kv: {
+      ...connector.kv,
+      async get(key) {
+        if (!key.startsWith(TOMBSTONES_OF_CONNECTION_1)) {
+          return connector.kv.get(key);
+        }
+        reading += 1;
+        mostAtOnce = Math.max(mostAtOnce, reading);
+        try {
+          return await connector.kv.get(key);
+        } finally {
+          reading -= 1;
+        }
+      },
+    },
+  };
 
-  expect(await onConnectionChange(slow.deps, change("CREATED"))).toEqual({ success: true });
+  expect(await onConnectionChange(countsItsReads, change("CREATED"))).toEqual({ success: true });
 
-  expect(slow.elapsed()).toBeLessThan(25 * 1000);
-  expect(connector.kv.entries().get(connectionKeyOf("connection-1"))).toEqual({ connectionId: "connection-1", taskId: TASK_1, generation: GENERATION_1, createdAt: start, tombstonesSeen: 20 });
-  expect(keysOf(connector.kv)).not.toContain(`v1:twg:task:${TASK_2}`);
+  expect(mostAtOnce).toBe(8);
+  expect(connector.kv.entries().get(connectionKeyOf("connection-1"))).toMatchObject({ tombstonesSeen: 62 });
+});
+
+// The tombstones that a CREATED reads together are taken
+// in the order of their places, up to the first place that was empty when it was read. Two
+// DELETED fill places 1 and 2 while it reads: place 1 after its read, place 2 before. Its record
+// holds 1 tombstone seen, so both count against it from then on, as when it reads one by one.
+test("a CREATED that reads a place empty and the place after it filled takes the tombstones up to the empty place, and its connection is gone", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  await connector.kv.set(tombstoneKeyOf("connection-1", 0), { id: "an earlier DELETED", deletedAt: Date.parse(MIDNIGHT) - 100 * 1000 });
+  await connector.kv.set(tombstoneKeyOf("connection-1", 1), { id: "a DELETED during the read", deletedAt: Date.parse(MIDNIGHT) });
+  await connector.kv.set(tombstoneKeyOf("connection-1", 2), { id: "another DELETED during the read", deletedAt: Date.parse(MIDNIGHT) });
+  let placeOneRead = false;
+  const readsPlaceOneBeforeItsWrite: ConnectorDeps = {
+    ...connector.deps,
+    kv: {
+      ...connector.kv,
+      async get(key) {
+        if (key === tombstoneKeyOf("connection-1", 1) && !placeOneRead) {
+          placeOneRead = true;
+          return undefined;
+        }
+        return connector.kv.get(key);
+      },
+    },
+  };
+
+  expect(await onConnectionChange(readsPlaceOneBeforeItsWrite, change("CREATED"))).toEqual({ success: true });
+
+  expect(connector.kv.entries().get(connectionKeyOf("connection-1"))).toMatchObject({ tombstonesSeen: 1 });
+  await expectNoLiveConnection(connector);
 });
 
 // The places that are filled are 0 to n - 1, so a
