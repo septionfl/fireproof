@@ -1,0 +1,12 @@
+{
+  "resourceType": "MedicationRequest",
+  "id": "release-order",
+  "status": "active",
+  "intent": "order",
+  "medicationCodeableConcept": {
+    "text": "Synthetic drug"
+  },
+  "subject": {
+    "reference": "Patient/synthetic-1"
+  }
+}

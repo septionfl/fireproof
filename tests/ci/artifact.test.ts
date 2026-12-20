@@ -4,7 +4,7 @@ import { expect, expectTypeOf, test } from "vitest";
 
 import type { KvLike } from "../../src/adapters/kv-types";
 import { openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-repo";
-import { importBundle } from "../../src/app/assessment";
+import { getAssessmentView, importBundle } from "../../src/app/assessment";
 import { CURRENT_VERSIONS } from "../../src/app/evaluate";
 import { runCheck } from "../../src/app/revalidate";
 import { answerGate, type GateDeps, type GateLogLine } from "../../src/ci/gate";
@@ -162,6 +162,34 @@ test("a changed artifact whose first claim is evaluated gets that check only, as
 
   const repo = await repoOf(site);
   expect((await repo.listCheckRuns(dosage)).map((run) => [run.actor, run.result])).toEqual([[CI, "ENTAILS"]]);
+  expect(await repo.listCheckRuns(intent)).toEqual([]);
+});
+
+// Plan 5.2, as the README states it: a claim whose rule the engine does not evaluate gets no check.
+// After a new revision it is still "Insufficient context" with its explanation, at the new
+// revision, its history names the CI pipeline, and it blocks the gate as every UNKNOWN does.
+test("after a new revision, a claim whose rule is not evaluated stays insufficient context at that revision and blocks the gate", async () => {
+  const site = await siteWith(buildMaxBundle());
+  const { intent, body } = await changedMax01(site);
+  const repo = await repoOf(site);
+  const hashBefore = (await repo.getAssessment(site.assessmentId))?.mappings.find((mapping) => mapping.findingId === intent)?.artifactHash;
+
+  expect(await site.post(body)).toBe("gate-fail-cu");
+
+  const view = await getAssessmentView({ repo, now: () => NOW }, site.assessmentId);
+  const state = view?.findings.find(({ finding }) => finding.id === intent);
+  const hashAfter = view?.assessment.mappings.find((mapping) => mapping.findingId === intent)?.artifactHash;
+  expect(hashAfter).not.toBe(hashBefore);
+  expect(state?.live).toMatchObject({
+    verdict: "UNKNOWN",
+    reasonCode: "UNSUPPORTED_RULE",
+    explanation: "This rule is outside the semantics ContextGuard evaluates. Review it manually.",
+    artifactHash: hashAfter,
+  });
+  expect(state?.finding.history.map(({ actor, verdict, trigger }) => [actor, verdict, trigger])).toEqual([
+    [ADMIN.accountId, "UNKNOWN", "IMPORT"],
+    [CI, "UNKNOWN", "CHECK"],
+  ]);
   expect(await repo.listCheckRuns(intent)).toEqual([]);
 });
 

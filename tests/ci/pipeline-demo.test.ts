@@ -18,6 +18,8 @@ import { seqGen } from "../helpers/generation-ids";
 // sends the same artifact with a POST.
 const BUNDLE = readFileSync(new URL("../../examples/pipeline-demo/bundle.json", import.meta.url), "utf8");
 const FIXED_ARTIFACT = readFileSync(new URL("../../examples/pipeline-demo/release-order.fixed.json", import.meta.url), "utf8");
+// The artifact of release-order before the fix, as a file that a repository of a pipeline can hold.
+const ARTIFACT_BEFORE_THE_FIX = readFileSync(new URL("../../examples/pipeline-demo/release-order.json", import.meta.url), "utf8");
 // The artifact of release-order as the bundle has it, which the pipeline of the demo sends again.
 const STORED_RELEASE_ORDER = z
   .looseObject({ artifacts: z.array(z.looseObject({ name: z.string(), revisions: z.array(z.unknown()) })) })
@@ -153,6 +155,26 @@ test("the stored artifact of a confirmed conflict, sent again by the pipeline, a
   expect(await demo.post("release-order", STORED_RELEASE_ORDER)).toBe("gate-fail-c");
   expect(await demo.checkRunsOf(demo.releaseOrder)).toEqual(runsBefore);
   expect(runsBefore).toHaveLength(1);
+});
+
+test("the file of the artifact before the fix holds the artifact of release-order in the bundle", () => {
+  expect(JSON.parse(ARTIFACT_BEFORE_THE_FIX)).toEqual(STORED_RELEASE_ORDER);
+});
+
+// A repository whose pipeline sends the artifact before the fix, and then, after a push, the fix.
+// The first run checks the finding to revalidate and confirms the conflict; the second checks the
+// new revision, which passes.
+test("a pipeline that sends the artifact before the fix and then the fix fails on a confirmed conflict, then passes", async () => {
+  const demo = await importedDemo();
+
+  expect(await demo.post("release-order", JSON.parse(ARTIFACT_BEFORE_THE_FIX))).toBe("gate-fail-c");
+  expect(await demo.gate()).toBe("gate-fail-c");
+  expect(await demo.post("release-order", JSON.parse(FIXED_ARTIFACT))).toBe("gate-pass");
+  expect(await demo.gate()).toBe("gate-pass");
+  expect((await demo.checkRunsOf(demo.releaseOrder)).map((run) => [run.actor, run.result])).toEqual([
+    ["ci", "DISJOINT"],
+    ["ci", "ENTAILS"],
+  ]);
 });
 
 // Butir 8: what the demo holds is synthetic.

@@ -263,6 +263,8 @@ The POST goes to the same URL, with the same `Authorization` header, the header 
 
 ContextGuard validates the whole request before it writes anything. When the artifact differs from the revision that the assessment has, the new revision is checked with the first finding of the artifact and becomes the revision of every claim about it; when the rule of that finding is not one that ContextGuard evaluates, the revision still becomes the revision of the artifact, without a check. Then each finding of the artifact that is "Revalidation required" is checked, one after the other. Each check is the selected check of its finding. An artifact that did not change adds no check to a finding that is "Confirmed conflict" or "Selected check passed". To send several artifacts, send one POST for each, then ask the gate.
 
+A finding whose rule ContextGuard does not evaluate gets no check. After a new revision it stays "Insufficient context" at that revision, with the explanation "This rule is outside the semantics ContextGuard evaluates. Review it manually.", and its history names "CI pipeline". It blocks the gate, as every "Insufficient context" does. No check resolves it, and neither does a work item that is Done: review the rule yourself, and for the gate to pass, import a bundle without that claim, which makes a new assessment, and store the id of the new assessment as `CONTEXTGUARD_ASSESSMENT_ID`.
+
 ### What the pipeline gets back
 
 The example workflows end with exit 0 when the gate passes, 1 when it fails, and 2 when ContextGuard could not check the artifact or evaluate the gate. A POST is answered with the gate as a GET is, after its checks.
@@ -306,7 +308,7 @@ The sample cannot make the gate pass: its finding "Insufficient context" is one 
 
 "Run check" on release-order before step 4 makes it "Confirmed conflict", and the gate then fails on that label.
 
-The pipeline can make step 4 itself. Put the text of `release-order.fixed.json` in a file of the repository, store its path as `CONTEXTGUARD_ARTIFACT_FILE` and `release-order` as `CONTEXTGUARD_ARTIFACT_NAME`, and run the workflow with the artifact in place of steps 4 and 5. The POST answers `{"gate":"pass"}`, the workflow ends with exit 0, and the history of release-order names "CI pipeline". Sending the stored artifact of release-order after "Run check" answers `{"gate":"fail","blocking":["Confirmed conflict"]}` and adds no check. The tests in `tests/ci/pipeline-demo.test.ts` take these steps through the import, the checks and the POST of the app, and read the answer of the gate after each.
+The pipeline can make step 4 itself. Put the text of `release-order.fixed.json` in a file of the repository, store its path as `CONTEXTGUARD_ARTIFACT_FILE` and `release-order` as `CONTEXTGUARD_ARTIFACT_NAME`, and run the workflow with the artifact in place of steps 4 and 5. The POST answers `{"gate":"pass"}`, the workflow ends with exit 0, and the history of release-order names "CI pipeline". Sending [examples/pipeline-demo/release-order.json](examples/pipeline-demo/release-order.json), the artifact of release-order as the bundle has it, checks release-order while it is "Revalidation required" and answers `{"gate":"fail","blocking":["Confirmed conflict"]}`; sent again, or after "Run check", it adds no check. The tests in `tests/ci/pipeline-demo.test.ts` take these steps through the import, the checks and the POST of the app, and read the answer of the gate after each.
 
 ### Limits of the gate
 
