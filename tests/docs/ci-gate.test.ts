@@ -157,8 +157,8 @@ test("the README gives the get operations of a GET right after an import, and af
   const readme = textOf("README.md");
 
   expect(readme).not.toMatch(/reads \d+ keys/);
-  expect(readme).toContain("One GET that evaluates an assessment right after its import makes 25 get operations on app storage for the demo");
-  expect(readme).toContain('for the demo, a GET makes 27 get operations after the fix of release-order, and 27 after "Run check" of it');
+  expect(readme).toContain("One GET that evaluates an assessment right after its import makes 26 get operations on app storage for the demo, 70 in 74 requests of 10 KB for the sample, and 146 for the largest bundle that an import takes.");
+  expect(readme).toContain('for the demo, a GET makes 28 get operations after the fix of release-order, and 28 after "Run check" of it');
 });
 
 // The get and set operations of a POST depend on what was stored before it, so each number names

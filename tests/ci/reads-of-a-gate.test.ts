@@ -61,15 +61,15 @@ async function readsOfAGateOn(bundle: unknown, origin: "BUNDLED" | "CUSTOM", aft
   return { output: outputKey, gets: sizes.length, requestsOf10Kb: requestsOf(sizes, 10_000), requestsOf10KiB: requestsOf(sizes, 10_240) };
 }
 
-test("a call of the gate for the sample makes 69 get operations, in 73 requests of 10 KB", async () => {
-  expect(await readsOfAGateOn(buildSampleBundle(), "BUNDLED")).toEqual({ output: "gate-fail-cru", gets: 69, requestsOf10Kb: 73, requestsOf10KiB: 73 });
+test("a call of the gate for the sample makes 70 get operations, in 74 requests of 10 KB", async () => {
+  expect(await readsOfAGateOn(buildSampleBundle(), "BUNDLED")).toEqual({ output: "gate-fail-cru", gets: 70, requestsOf10Kb: 74, requestsOf10KiB: 74 });
 });
 
 const DEMO: unknown = JSON.parse(readFileSync(new URL("../../examples/pipeline-demo/bundle.json", import.meta.url), "utf8"));
 const FIXED: unknown = JSON.parse(readFileSync(new URL("../../examples/pipeline-demo/release-order.fixed.json", import.meta.url), "utf8"));
 
-test("a call of the gate for the demo bundle makes 25 get operations, in 25 requests of 10 KB", async () => {
-  expect(await readsOfAGateOn(DEMO, "CUSTOM")).toEqual({ output: "gate-fail-r", gets: 25, requestsOf10Kb: 25, requestsOf10KiB: 25 });
+test("a call of the gate for the demo bundle makes 26 get operations, in 26 requests of 10 KB", async () => {
+  expect(await readsOfAGateOn(DEMO, "CUSTOM")).toEqual({ output: "gate-fail-r", gets: 26, requestsOf10Kb: 26, requestsOf10KiB: 26 });
 });
 
 // The numbers above are of an assessment that was just imported. A check stores records that the
@@ -86,13 +86,13 @@ async function checksReleaseOrder(deps: AppDeps, assessmentId: string, revision?
 test.each<{ name: string; after: After; output: string }>([
   { name: "the fix of release-order", after: (deps, assessmentId) => checksReleaseOrder(deps, assessmentId, FIXED), output: "gate-pass" },
   { name: "Run check of release-order", after: (deps, assessmentId) => checksReleaseOrder(deps, assessmentId), output: "gate-fail-c" },
-])("a call of the gate for the demo after $name reads 27 keys, in 27 requests of 10 KB", async ({ after, output }) => {
-  expect(await readsOfAGateOn(DEMO, "CUSTOM", after)).toEqual({ output, gets: 27, requestsOf10Kb: 27, requestsOf10KiB: 27 });
+])("a call of the gate for the demo after $name makes 28 get operations, in 28 requests of 10 KB", async ({ after, output }) => {
+  expect(await readsOfAGateOn(DEMO, "CUSTOM", after)).toEqual({ output, gets: 28, requestsOf10Kb: 28, requestsOf10KiB: 28 });
 });
 
 // The largest bundle that an import takes, 8 artifacts, 16 mappings and 32 seeds.
-test("a call of the gate for the largest bundle makes 145 get operations, in 145 requests of 10 KB", async () => {
-  expect(await readsOfAGateOn(buildMaxBundle(), "CUSTOM")).toEqual({ output: "gate-fail-cu", gets: 145, requestsOf10Kb: 145, requestsOf10KiB: 145 });
+test("a call of the gate for the largest bundle makes 146 get operations, in 146 requests of 10 KB", async () => {
+  expect(await readsOfAGateOn(buildMaxBundle(), "CUSTOM")).toEqual({ output: "gate-fail-cu", gets: 146, requestsOf10Kb: 146, requestsOf10KiB: 146 });
 });
 
 // T1: a header without a token of the right form is refused before a read, and a token of the

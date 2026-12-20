@@ -160,6 +160,9 @@ async function gateOf(deps: GateDeps, request: unknown, startedAt: string): Prom
       return "not-found";
     }
     if (await reads.heldAtOneMoment(view.assessment)) {
+      // What was read is of the generation that the call began in, and
+      // a reset during the reads dropped it. The answer is then saved-at-the-same-time, as for a POST.
+      await repo.assertGenerationIsActive();
       return gateOutputOf(view.findings.map(({ live }) => live.verdict));
     }
     if (read === MORE_READS_OF_A_CHANGED_ASSESSMENT) {

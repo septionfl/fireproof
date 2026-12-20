@@ -650,6 +650,76 @@ test.each(TWO_CHECKS_HELD)("a POST of release-order during whose reads a record 
   expect(await askTheGate(site, site.kv)).toBe(after);
 });
 
+// A POST of the fix is held right before it writes the artifact. During a GET, at the
+// read that the hold picks, the project is reset and the POST goes on: it writes its revision into
+// the generation that the reset dropped, and answers saved-at-the-same-time.
+async function aGetDuringWhichAResetDropsAPost(site: Site, hold: { isKey: (key: string) => boolean; afterTheRead: boolean }): Promise<{ kv: KvLike; postAnswer: Promise<string> }> {
+  let release: () => void = () => undefined;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let postIsHeld: () => void = () => undefined;
+  const postHeld = new Promise<void>((resolve) => {
+    postIsHeld = resolve;
+  });
+  const postAnswer = site.post(bodyOf(site.assessmentId, "release-order", FIXED), {
+    kv: {
+      get: (key) => site.kv.get(key),
+      async set(key, value, opts) {
+        if (key.includes(":artifact:")) {
+          postIsHeld();
+          await released;
+        }
+        return site.kv.set(key, value, opts);
+      },
+      delete: (key) => site.kv.delete(key),
+    },
+  });
+  await postHeld;
+  let held = false;
+  const resetWhileThePostWaits = async (): Promise<void> => {
+    held = true;
+    await resetKvsRepository(site.kv, "10000", () => "f".repeat(32));
+    release();
+    await postAnswer;
+  };
+  return {
+    postAnswer,
+    kv: {
+      async get(key) {
+        const isTheHold = !held && hold.isKey(key);
+        if (isTheHold && !hold.afterTheRead) {
+          await resetWhileThePostWaits();
+        }
+        const value = await site.kv.get(key);
+        if (isTheHold && hold.afterTheRead) {
+          await resetWhileThePostWaits();
+        }
+        return value;
+      },
+      set: (key, value, opts) => site.kv.set(key, value, opts),
+      delete: (key) => site.kv.delete(key),
+    },
+  };
+}
+
+// A GET answers only for the generation that is active when it has read. The revision
+// that the POST wrote is in no generation that a project ever had active, so the GET that read it
+// answers saved-at-the-same-time, and a GET after it finds no assessment.
+test.each<{ name: string; isKey: (assessmentId: string) => (key: string) => boolean; afterTheRead: boolean }>([
+  { name: "after it read the generation", isKey: () => (key) => key === "v1:p:10000:generation", afterTheRead: true },
+  { name: "before it read the assessment", isKey: (assessmentId) => (key) => key.includes(`:assessment:${assessmentId}:`), afterTheRead: false },
+  { name: "while it read a spec", isKey: () => (key) => key.includes(":spec:"), afterTheRead: false },
+])("a GET that a reset meets $name answers saved-at-the-same-time, and not for a revision of the generation that the reset dropped", async ({ isKey, afterTheRead }) => {
+  const site = await siteWith(DEMO);
+  expect(await askTheGate(site, site.kv)).toBe("gate-fail-r");
+  const { kv, postAnswer } = await aGetDuringWhichAResetDropsAPost(site, { isKey: isKey(site.assessmentId), afterTheRead });
+
+  expect(await askTheGate(site, kv)).toBe("saved-at-the-same-time");
+  expect(await postAnswer).toBe("saved-at-the-same-time");
+  expect(await askTheGate(site, site.kv)).toBe("not-found");
+});
+
 // K8: after 40 seconds from the start of the handler no new check starts, the answer is
 // could-not-complete, and what finished stays stored. The clock moves when the first step of the
 // call, the new revision with the claim on the intent, has moved the assessment.
