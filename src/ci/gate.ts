@@ -14,8 +14,8 @@ import { TokenNotAcceptedError, projectOfToken, tokenOfHeaders, type NotAccepted
 
 // The static outputs of stages A and B, which manifest.yml names under the
 // web trigger. The letters of a failing gate are its blocking verdicts in the order CONFLICT,
-// REVALIDATE, UNKNOWN. Four outputs come only from the POST of an artifact: rules-changed,
-// saved-at-the-same-time, too-large and limit-reached.
+// REVALIDATE, UNKNOWN. Three outputs come only from the POST of an artifact: rules-changed,
+// too-large and limit-reached.
 export const CI_GATE_OUTPUTS = [
   "gate-pass",
   "gate-fail-c",

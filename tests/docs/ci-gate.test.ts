@@ -166,6 +166,26 @@ test("the spec gives the checks of the body of a POST in the order in which the 
   expect(spec).toContain("lalu kompleksitas JSON diperiksa sesudah parse");
 });
 
+// The answer holds for one moment as far as the gate checks it, a 409 is
+// promised only for a change stored before those checks, a GET can be answered with 409 too, an
+// old screen can no longer revalidate, and the examples that hold are the files of the workflows.
+test("the README and the spec state the one moment and the 409 as the gate checks them, and point to the example workflows", () => {
+  const readme = textOf("README.md");
+  const spec = textOf("docs/spec/pipeline.md");
+
+  expect(readme).toContain(
+    "after its reads, the gate reads again each key that it found empty of the assessment, of the evidence logs of its artifacts and of the evidence records that those logs list, and answers only when each is still empty and the project was not reset meanwhile. This holds up to those checks at the end of the call: a change that is stored after them is not in the answer, and the next call judges it.",
+  );
+  expect(readme).toContain("a GET during which the project was reset is answered with 409 at once");
+  expect(readme).toContain("A call whose artifact was replaced before the checks at the end of the call is answered with 409; a replacement after them is judged by the next call.");
+  expect(spec).not.toContain("Tahap B menunggu balasan koordinator");
+  expect(spec).not.toContain("panggilan CI berikutnya mengirim artifact lagi");
+  expect(spec).not.toContain("hanya terjadi di jalur tulis");
+  expect(spec).not.toContain("name: Ask ContextGuard");
+  expect(spec).toContain("Revalidasi dari layar yang dibuka sebelum POST CI ditolak sebelum tulisan pertama");
+  expect(spec).toContain("- `examples/github-actions/contextguard-gate-with-artifact.yml`: Tahap B, satu POST satu artifact");
+});
+
 // The reads of a GET hold right after an import, and grow with each check (tests/ci/reads-of-a-gate.test.ts).
 // A call can read a key more than once, so the README counts get operations, as Forge counts them,
 // and not keys.
