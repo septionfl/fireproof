@@ -239,3 +239,26 @@ test("the first run after development 5.0.0 replaces the document that 5.0.0 sen
   expect(site.verdictOfCaseT()).toBe("Verdict: Confirmed conflict");
   expect(site.sequenceOfCaseT()).toBe(1797552010001);
 });
+
+// Review of 8bb186e, Minor 3 (new): the change from 5.0.0 to 5.2.0 and then to this version, as the
+// reviewer reproduced it. The run of 5.2.0 had a clock that was behind: it sent its documents with
+// 1797552005000, which Teamwork Graph did not take over those of 5.0.0, and stored that number in
+// a record, without reading the shards. In 8bb186e the next run counted up from that record only,
+// sent CONFLICT with the time of the check, 1797552010000, and Teamwork Graph kept REVALIDATE.
+// A record without the mark has the shards read once more.
+test("the first run after development 5.0.0 and then 5.2.0 replaces the document that 5.0.0 sent", async () => {
+  const site = await connectedSiteWithTheSample();
+  site.at(NINE_SECONDS_PAST_MIDNIGHT);
+  const check = site.startCheckOfCaseT(TEN_SECONDS_PAST_MIDNIGHT);
+  await check.stoppedBeforeItsEvidence;
+  expect(await taskRunner(site.deps, run("scan-1", "execution-1"))).toEqual({ success: true });
+  await leaveWhatVersion5Stored(site, site.graph.requests.setObjects.flatMap((request) => request.objects), NINE_SECONDS_PAST_MIDNIGHT);
+  await site.kv.set(runSequenceKeyOf("connection-1"), { lastRunSequence: 1797552005000 });
+  await check.finish();
+  site.at("2026-12-18T00:00:07.000Z");
+
+  expect(await taskRunner(site.deps, run("scan-3", "execution-3"))).toEqual({ success: true });
+
+  expect(site.verdictOfCaseT()).toBe("Verdict: Confirmed conflict");
+  expect(site.sequenceOfCaseT()).toBe(1797552010001);
+});

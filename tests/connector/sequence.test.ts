@@ -78,10 +78,10 @@ test("the number of a run is stored in one record of its connection, and the nex
   const kv = fakeKv(stored);
 
   expect(await reserveSequenceOfTheRun(kv, CONNECTION, [content()], MIDNIGHT)).toBe(1797552000000);
-  expect(stored.get(runSequenceKeyOf("connection-1"))).toEqual({ lastRunSequence: 1797552000000 });
+  expect(stored.get(runSequenceKeyOf("connection-1"))).toEqual({ lastRunSequence: 1797552000000, shardsChecked: true });
   expect(await reserveSequenceOfTheRun(kv, CONNECTION, [content()], FIVE_TO)).toBe(1797552000001);
 
-  expect(stored.get(runSequenceKeyOf("connection-1"))).toEqual({ lastRunSequence: 1797552000001 });
+  expect(stored.get(runSequenceKeyOf("connection-1"))).toEqual({ lastRunSequence: 1797552000001, shardsChecked: true });
 });
 
 // The record is read with a get, and the connection is read again before the
@@ -96,10 +96,11 @@ test("the record is read with a get, and the tombstone and the record of the con
   expect(observed.sets).toEqual([runSequenceKeyOf("connection-1")]);
 });
 
-// The shards are read once, by the first run that stores a record.
-test("once a record is stored, the shards of 5.0.0 are not read", async () => {
+// The shards are read once, by the first run that stores a record with the mark
+// that they were read.
+test("once a record with the mark of the shards is stored, the shards of 5.0.0 are not read", async () => {
   const stored = connectedStorage();
-  stored.set(runSequenceKeyOf("connection-1"), { lastRunSequence: 1797552000000 });
+  stored.set(runSequenceKeyOf("connection-1"), { lastRunSequence: 1797552000000, shardsChecked: true });
   const observed = observedKv(fakeKv(stored));
 
   await reserveSequenceOfTheRun(observed.kv, CONNECTION, [content()], MIDNIGHT);
@@ -133,7 +134,25 @@ test("the first run after development 5.0.0 has a number above every number in t
 
   expect(await reserveSequenceOfTheRun(kv, CONNECTION, [content("2026-12-18T00:00:10.000Z")], "2026-12-18T00:00:09.000Z")).toBe(1797552010001);
 
-  expect(stored.get(runSequenceKeyOf("connection-1"))).toEqual({ lastRunSequence: 1797552010001 });
+  expect(stored.get(runSequenceKeyOf("connection-1"))).toEqual({ lastRunSequence: 1797552010001, shardsChecked: true });
+});
+
+// Review of 8bb186e, Minor 3 (new): development 5.2.0 (796b835) stored a record of its runs and
+// read no shard of 5.0.0. Its clock can have been behind, so its record can hold a number below
+// the greatest of 5.0.0, and in 8bb186e the next run counted up from the record only.
+// A record without the mark has the shards read once, and the greater of the two
+// counts; the record is then stored with the mark.
+test.each([
+  { what: "the greatest number of the shards, when the record of 5.2.0 is below it", recordOf52: 1797552005000, number: 1797552012001 },
+  { what: "the number of the record of 5.2.0, when it is above the shards", recordOf52: 1797552020000, number: 1797552020001 },
+])("the first run after 5.0.0 and then 5.2.0 counts up from $what, and marks the record", async ({ recordOf52, number }) => {
+  const stored = new Map([...connectedStorage(), ...shardsOfVersion5("connection-1", { "10000-f_001": 1797552012000, "10000-f_002": 1797552000000 })]);
+  stored.set(runSequenceKeyOf("connection-1"), { lastRunSequence: recordOf52 });
+  const kv = fakeKv(stored);
+
+  expect(await reserveSequenceOfTheRun(kv, CONNECTION, [content()], "2026-12-18T00:00:07.000Z")).toBe(number);
+
+  expect(stored.get(runSequenceKeyOf("connection-1"))).toEqual({ lastRunSequence: number, shardsChecked: true });
 });
 
 test("a shard of 5.0.0 that is not what that version wrote fails the run with its key before anything is stored", async () => {
@@ -168,6 +187,7 @@ test.each([
   { what: "a number that is not whole", value: { lastRunSequence: 1797552000000.5 } },
   { what: "a text", value: { lastRunSequence: "1797552000000" } },
   { what: "a field more", value: { lastRunSequence: 1797552000000, generation: GENERATION } },
+  { what: "a mark of the shards that is not true", value: { lastRunSequence: 1797552000000, shardsChecked: false } },
 ])("a stored record with $what is not what the connector writes, and fails the run with its key before anything is stored", async ({ value }) => {
   const stored = connectedStorage();
   const kv = fakeKv(stored);

@@ -8,7 +8,9 @@ import { storedAs } from "./stored";
 
 // The number of the last run of a
 // connection that stored one.
-const RunSequenceSchema = z.strictObject({ lastRunSequence: z.number().int() });
+// shardsChecked marks a record whose run read the shards of 5.0.0. Development 5.2.0 (796b835)
+// stored the record without it, and read no shard.
+const RunSequenceSchema = z.union([z.strictObject({ lastRunSequence: z.number().int(), shardsChecked: z.literal(true) }), z.strictObject({ lastRunSequence: z.number().int() })]);
 
 // Teamwork Graph takes the document with the greater number for the newer one. What a document
 // shows also changes without a new stored time (a check run that is read before its evidence,
@@ -28,8 +30,8 @@ export function sequenceOfTheRun(startedAt: string, contents: readonly GraphDocu
 const ShardOfVersion5Schema = z.record(z.string(), z.strictObject({ digest: z.string(), sequence: z.number().int() }));
 
 // A connection that 5.0.0 synced has
-// documents in Teamwork Graph with the numbers in these shards, and no record of a run yet. The
-// greatest of them is the number of the run before.
+// documents in Teamwork Graph with the numbers in these shards. The greatest of them is the number
+// of a run before.
 async function greatestSequenceOfVersion5(kv: Pick<KvLike, "get">, connectionId: string): Promise<number | undefined> {
   let greatest: number | undefined;
   await forEachKey(sequenceShardKeysOfVersion5(connectionId), async (key) => {
@@ -51,13 +53,21 @@ async function greatestSequenceOfVersion5(kv: Pick<KvLike, "get">, connectionId:
 // the write (src/connector/lease.ts), and the connection is read again before the write (review
 // of e461949, M5). The record is not of one generation: a connection that is created again keeps
 // the documents that Teamwork Graph holds, so its numbers count up from them. The
-// shards of 5.0.0 are read only while no record is stored, which is once.
+// shards of 5.0.0 are read until a record with the mark is stored, which is once.
 export async function reserveSequenceOfTheRun(kv: Pick<KvLike, "get" | "set">, connection: ConnectionOfARun, contents: readonly GraphDocumentContent[], startedAt: string): Promise<number> {
   const key = runSequenceKey(connection.connectionId);
   const stored = await kv.get(key);
-  const last = stored === undefined ? await greatestSequenceOfVersion5(kv, connection.connectionId) : storedAs(RunSequenceSchema, key, stored).lastRunSequence;
+  const record = stored === undefined ? undefined : storedAs(RunSequenceSchema, key, stored);
+  const last = record !== undefined && "shardsChecked" in record ? record.lastRunSequence : greaterOf(record?.lastRunSequence, await greatestSequenceOfVersion5(kv, connection.connectionId));
   const sequence = sequenceOfTheRun(startedAt, contents, last);
   await ensureStillConnected(kv, connection);
-  await kv.set(key, { lastRunSequence: sequence });
+  await kv.set(key, { lastRunSequence: sequence, shardsChecked: true });
   return sequence;
+}
+
+function greaterOf(one: number | undefined, other: number | undefined): number | undefined {
+  if (one === undefined) {
+    return other;
+  }
+  return other === undefined ? one : Math.max(one, other);
 }
