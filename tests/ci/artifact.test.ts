@@ -221,6 +221,8 @@ test.each<{ name: string; body: (assessmentId: string) => string; request?: Reco
   { name: "a body that is not JSON", body: () => "{", output: "input-invalid" },
   { name: "a verdict next to the artifacts", body: (id) => JSON.stringify({ assessmentId: id, artifacts: [{ name: "release-order", resource: FIXED }], verdict: "VERIFIED" }), output: "input-invalid" },
   { name: "evidence in the artifact", body: (id) => JSON.stringify({ assessmentId: id, artifacts: [{ name: "release-order", resource: FIXED, evidence: [] }] }), output: "input-invalid" },
+  { name: "a field __proto__ beside the artifacts", body: (id) => `{"assessmentId":"${id}","artifacts":[{"name":"release-order","resource":${JSON.stringify(FIXED)}}],"__proto__":{"verdict":"VERIFIED"}}`, output: "input-invalid" },
+  { name: "a field __proto__ in the artifact", body: (id) => `{"assessmentId":"${id}","artifacts":[{"name":"release-order","resource":${JSON.stringify(FIXED)},"__proto__":{"evidence":[]}}]}`, output: "input-invalid" },
   { name: "two artifacts", body: (id) => JSON.stringify({ assessmentId: id, artifacts: [{ name: "release-order", resource: FIXED }, { name: "stable-order", resource: STABLE_ORDER }] }), output: "input-invalid" },
   { name: "no artifact", body: (id) => JSON.stringify({ assessmentId: id, artifacts: [] }), output: "input-invalid" },
   { name: "an artifact that the assessment does not have", body: (id) => bodyOf(id, "other-order", FIXED), output: "input-invalid" },
@@ -356,6 +358,24 @@ test("the tenth new revision of release-order answers limit-reached and writes n
 
   expect(await site.post(bodyOf(site.assessmentId, "release-order", fixedWith("dose 10")), { kv: observed.kv })).toBe("limit-reached");
   expect(observed.sets).toEqual([]);
+});
+
+// A failure is logged in one line, with its output, the name of its error and a key,
+// and nothing of what was sent. The artifact holds a text that would show if any of it were logged.
+const MARKER = "synthetic-marker-of-the-artifact";
+
+test.each<{ name: string; resource: unknown; extra?: Record<string, unknown>; failsTheWrites?: boolean; output: string }>([
+  { name: "a field beside the artifacts", resource: fixedWith(MARKER), extra: { note: MARKER }, output: "input-invalid" },
+  { name: "a resource of more than 100 000 bytes", resource: { ...RELEASE_ORDER, note: [{ text: MARKER.repeat(4_000) }] }, output: "too-large" },
+  { name: "a failure of storage", resource: fixedWith(MARKER), failsTheWrites: true, output: "could-not-complete" },
+])("no log line of $name holds anything of the artifact", async ({ resource, extra, failsTheWrites, output }) => {
+  const site = await siteWith(DEMO);
+  const kv: KvLike = failsTheWrites === true ? { get: (key) => site.kv.get(key), set: () => Promise.reject(new Error(MARKER)), delete: (key) => site.kv.delete(key) } : site.kv;
+  const body = JSON.stringify({ assessmentId: site.assessmentId, artifacts: [{ name: "release-order", resource }], ...extra });
+
+  expect(await site.post(body, { kv })).toBe(output);
+  expect(site.logged).toHaveLength(1);
+  expect(JSON.stringify(site.logged)).not.toContain(MARKER);
 });
 
 // Plan 5.5: the web trigger is given storage, a clock and the log, and no port of Jira, so no call
