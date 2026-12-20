@@ -58,3 +58,11 @@ test("the README states every answer of the gate with its status and its body as
     expect(readme).toContain(`| ${statusCode} | \`${body}\` |`);
   }
 });
+
+// The reads of a GET hold right after an import, and grow with each check (tests/ci/reads-of-a-gate.test.ts).
+test("the README gives the reads of a GET right after an import, and after a check of the demo", () => {
+  const readme = textOf("README.md");
+
+  expect(readme).toContain("One GET that evaluates an assessment right after its import reads 22 keys of app storage for the demo");
+  expect(readme).toContain('the demo reads 24 keys after the fix of release-order, and 24 after "Run check" of it');
+});

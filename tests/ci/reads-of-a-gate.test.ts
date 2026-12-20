@@ -4,7 +4,8 @@ import { expect, test } from "vitest";
 
 import type { KvLike } from "../../src/adapters/kv-types";
 import { openKvsRepository } from "../../src/adapters/kvs-repo";
-import { importBundle } from "../../src/app/assessment";
+import { importBundle, type AppDeps } from "../../src/app/assessment";
+import { runCheck } from "../../src/app/revalidate";
 import { answerGate } from "../../src/ci/gate";
 import { createToken } from "../../src/ci/tokens";
 import { buildSampleBundle } from "../../src/sample/sample-bundle";
@@ -42,10 +43,14 @@ function sizedKv(inner: KvLike, sizes: number[]): KvLike {
   };
 }
 
-async function readsOfAGateOn(bundle: unknown, origin: "BUNDLED" | "CUSTOM"): Promise<ReadsOfACall> {
+// What is done in the project between the import and the call of the gate.
+type After = (deps: AppDeps, assessmentId: string) => Promise<unknown>;
+
+async function readsOfAGateOn(bundle: unknown, origin: "BUNDLED" | "CUSTOM", after: After = () => Promise.resolve()): Promise<ReadsOfACall> {
   const kv = fakeKv();
   const repo = await openKvsRepository(kv, "10000", seqGen());
   const { assessmentId } = await importBundle({ repo, now: () => NOW }, bundle, ACTOR, origin);
+  await after({ repo, now: () => NOW }, assessmentId);
   await createToken(kv, "10000", TOKEN, NOW);
   const sizes: number[] = [];
   const { outputKey } = await answerGate(
@@ -59,10 +64,29 @@ test("a call of the gate for the sample reads 61 keys, in 65 requests of 10 KB",
   expect(await readsOfAGateOn(buildSampleBundle(), "BUNDLED")).toEqual({ output: "gate-fail-cru", gets: 61, requestsOf10Kb: 65, requestsOf10KiB: 65 });
 });
 
-test("a call of the gate for the demo bundle reads 22 keys, in 22 requests of 10 KB", async () => {
-  const demo: unknown = JSON.parse(readFileSync(new URL("../../examples/pipeline-demo/bundle.json", import.meta.url), "utf8"));
+const DEMO: unknown = JSON.parse(readFileSync(new URL("../../examples/pipeline-demo/bundle.json", import.meta.url), "utf8"));
+const FIXED: unknown = JSON.parse(readFileSync(new URL("../../examples/pipeline-demo/release-order.fixed.json", import.meta.url), "utf8"));
 
-  expect(await readsOfAGateOn(demo, "CUSTOM")).toEqual({ output: "gate-fail-r", gets: 22, requestsOf10Kb: 22, requestsOf10KiB: 22 });
+test("a call of the gate for the demo bundle reads 22 keys, in 22 requests of 10 KB", async () => {
+  expect(await readsOfAGateOn(DEMO, "CUSTOM")).toEqual({ output: "gate-fail-r", gets: 22, requestsOf10Kb: 22, requestsOf10KiB: 22 });
+});
+
+// The numbers above are of an assessment that was just imported. A check stores records that the
+// gate reads, so they grow after a check or a revalidation, as the README states.
+async function checksReleaseOrder(deps: AppDeps, assessmentId: string, revision?: unknown): Promise<void> {
+  const assessment = await deps.repo.getAssessment(assessmentId);
+  const mapping = assessment?.mappings.find((candidate) => candidate.artifactName === "release-order");
+  if (mapping === undefined) {
+    throw new Error("the demo has no finding of release-order");
+  }
+  await runCheck(deps, mapping.findingId, ACTOR, revision);
+}
+
+test.each<{ name: string; after: After; output: string }>([
+  { name: "the fix of release-order", after: (deps, assessmentId) => checksReleaseOrder(deps, assessmentId, FIXED), output: "gate-pass" },
+  { name: "Run check of release-order", after: (deps, assessmentId) => checksReleaseOrder(deps, assessmentId), output: "gate-fail-c" },
+])("a call of the gate for the demo after $name reads 24 keys, in 24 requests of 10 KB", async ({ after, output }) => {
+  expect(await readsOfAGateOn(DEMO, "CUSTOM", after)).toEqual({ output, gets: 24, requestsOf10Kb: 24, requestsOf10KiB: 24 });
 });
 
 // The largest bundle that an import takes, 8 artifacts, 16 mappings and 32 seeds.
