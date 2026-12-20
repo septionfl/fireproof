@@ -6,7 +6,10 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 
 import { JiraError, type Permission } from "../../src/adapters/jira";
+import type { KvLike } from "../../src/adapters/kv-types";
 import { openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-repo";
+import { CI_ACTOR_ID } from "../../src/app/ci-actor";
+import { runCheck } from "../../src/app/revalidate";
 import { hashJson } from "../../src/engine/canonical";
 import { App } from "../../src/frontend/App";
 import { FindingDetail } from "../../src/frontend/screens/FindingDetail";
@@ -49,6 +52,8 @@ const ADMIN: Permission[] = ["BROWSE_PROJECTS", "ADMINISTER_PROJECTS", "CREATE_I
 type Page = {
   doc: () => ForgeDoc;
   invoked: string[];
+  // The storage of the site, for what another writer than the page stores, such as the CI gate.
+  kv: KvLike;
   jira: FakeJira;
   setNow: (now: string) => void;
   // The next write to a key that isKey picks fails, as a crash between two steps of the repository does.
@@ -168,6 +173,7 @@ function openApp(permissions: Permission[], rejection?: { reason: unknown }, rov
   return {
     doc: () => ForgeDocSchema.parse(sent),
     invoked,
+    kv,
     asked,
     rovoChats,
     jira,
@@ -1261,6 +1267,24 @@ async function inspectsTheUnsupportedClaim(page: Page): Promise<void> {
   pressInspect(page, "x");
   await shows(page, "MedicationRequest.intent in x");
 }
+
+// K7: what the CI gate records has no user, and the history says who made it.
+test("an entry of the history that the CI pipeline made says CI pipeline in place of a user", async () => {
+  const page = openApp(ADMIN);
+  await loadsTheSample(page);
+  const repo = await openKvsRepository(page.kv, "10000", seqGen());
+  const caseT = (await repo.listAssessments()).at(0)?.mappings.find((candidate) => candidate.artifactName === "case-t");
+  if (caseT === undefined) {
+    throw new Error("the sample has no finding of case-t");
+  }
+  await runCheck({ repo, now: () => "2026-12-12T04:00:00.000Z" }, caseT.findingId, { accountId: CI_ACTOR_ID });
+  pressInspect(page, "case-t");
+  await shows(page, CASE_T_HEADING);
+
+  const history = tableWithHead(page, "When");
+  expect(textRowsOf(history).map((row) => row[1])).toEqual(["CI pipeline", ""]);
+  expect(elementsOf(page.doc(), "User").map((user) => user.props.accountId)).toEqual(["synthetic-account-1"]);
+});
 
 // A finding without evidence says so, in place of a table with its head and no row.
 test("a finding without evidence says that none is recorded, in place of the table", async () => {
@@ -2941,7 +2965,7 @@ test("Settings shows the supported claims, what is not evaluated, and the versio
       "us-core-21 (exact published expression)",
       "Slicing, choice elements, terminology bindings, Must Support, general FHIRPath",
       "Engine 0.1.0 · Evaluator 1.0.0 · Normalization 1.0.0 · Registry 1.0.0",
-      "A CI pipeline can ask whether an assessment of this project passes. Only a passing check resolves a finding.",
+      "A CI pipeline can ask whether an assessment of this project passes. Only a passing check resolves a finding. It can also send a changed artifact, which ContextGuard checks before it answers.",
       "Gate URL",
       "No token.",
     ]);
@@ -4497,7 +4521,7 @@ test("the panel of a finding whose claim has no name has the path in its heading
 });
 
 // The section of the CI gate in Settings, with the copy of the spec (section 8).
-const CI_GATE_INTRO = "A CI pipeline can ask whether an assessment of this project passes. Only a passing check resolves a finding.";
+const CI_GATE_INTRO = "A CI pipeline can ask whether an assessment of this project passes. Only a passing check resolves a finding. It can also send a changed artifact, which ContextGuard checks before it answers.";
 const REVOKE_QUESTION = "Pipelines that use this token will fail until you create a new one.";
 // The first token that tests/helpers/ci-deps.ts draws.
 const FIRST_CI_TOKEN = `cg1_${"1".padStart(43, "0")}`;

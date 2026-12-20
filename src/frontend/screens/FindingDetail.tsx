@@ -27,6 +27,7 @@ import {
 } from "@forge/react";
 import { useEffect, useState } from "react";
 
+import { CI_ACTOR_ID } from "../../app/ci-actor";
 import type { EvidenceRecord, HistoryEntry } from "../../app/types";
 import { VERDICT_LABELS, describeConstraint, describeProven } from "../../engine/explain";
 import { verdictGroup } from "../../engine/group";
@@ -277,14 +278,14 @@ function evidenceRowOf(record: EvidenceRecord, targetHash: string) {
 }
 
 // The history is newest first, and an entry is added only at its end, so the time and the place
-// from the end name an entry.
+// from the end name an entry. K7: the CI gate is no user, so its entries name it in words.
 function historyRowOf(entry: HistoryEntry, index: number, history: readonly HistoryEntry[]) {
   const label = VERDICT_LABELS[entry.verdict];
   return {
     key: `${entry.at} ${String(history.length - index)}`,
     cells: [
       { key: "when", content: formatTime(entry.at) },
-      { key: "who", content: <User accountId={entry.actor} /> },
+      { key: "who", content: entry.actor === CI_ACTOR_ID ? "CI pipeline" : <User accountId={entry.actor} /> },
       { key: "change", content: entry.from === undefined ? label : `${VERDICT_LABELS[entry.from]} → ${label}` },
       { key: "basis", content: entry.basis === null ? "" : BASIS_SHORT[entry.basis] },
       { key: "revision", content: shortHash(entry.artifactHash) },

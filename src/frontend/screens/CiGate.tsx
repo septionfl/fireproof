@@ -97,7 +97,9 @@ export function CiGate({ writes, writeUnderWay }: Props) {
   return (
     <Stack space="space.100">
       <Heading size="small">CI gate</Heading>
-      <Text>A CI pipeline can ask whether an assessment of this project passes. Only a passing check resolves a finding.</Text>
+      <Text>
+        A CI pipeline can ask whether an assessment of this project passes. Only a passing check resolves a finding. It can also send a changed artifact, which ContextGuard checks before it answers.
+      </Text>
       {gate.status === "loading" && <Spinner />}
       {gate.status === "failed" && (
         <SectionMessage appearance="error">
