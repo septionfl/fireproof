@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { JiraError, type Permission } from "../../src/adapters/jira";
 import { openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-repo";
+import { tokenStateOf } from "../../src/ci/tokens";
 import { VERDICT_LABELS } from "../../src/engine/explain";
 import { VERDICTS } from "../../src/engine/types";
 import { App } from "../../src/frontend/App";
@@ -32,6 +33,10 @@ import { seqGen } from "../helpers/generation-ids";
 // enabled and none sends one. The modals of an import and of a reset are sessions as the ones of
 // a finding are (I1 for the text of an import, I3 for both confirmations). And the finding is
 // read again after every answer to a write, also one that is a refusal or that the bridge lost.
+// Creating and revoking the token of the CI gate in Settings are writes of the app too, and
+// the modal of a revocation is a session as the one of a reset is. A token write is sent only while
+// the store is as the section offers it: Create token while there is no token, a revocation while
+// there is one.
 // Here the app runs on the reconciler of @forge/react, in StrictMode as src/frontend/index.tsx has
 // it, against the handlers of the resolver over a KVS in memory and the fake Jira. This file is the
 // host: it decides when the handler of a call runs and when its answer is given or lost, hands over
@@ -105,8 +110,24 @@ const CLICKS_OF_A_FINDING = [
   "CANCEL_QUESTION",
   "CLOSE_QUESTION",
 ] as const;
-// The same on Onboarding, on the page of an assessment and in Settings.
-const CLICKS_OF_THE_APP = ["LOAD_SAMPLE", "OPEN_IMPORT", "IMPORT", "CANCEL_IMPORT", "CLOSE_IMPORT", "OPEN_RESET", "RESET", "CANCEL_RESET", "CLOSE_RESET"] as const;
+// The same on Onboarding, on the page of an assessment and in Settings. And the two
+// writes of the token in Settings.
+const CLICKS_OF_THE_APP = [
+  "LOAD_SAMPLE",
+  "OPEN_IMPORT",
+  "IMPORT",
+  "CANCEL_IMPORT",
+  "CLOSE_IMPORT",
+  "OPEN_RESET",
+  "RESET",
+  "CANCEL_RESET",
+  "CLOSE_RESET",
+  "CREATE_TOKEN",
+  "OPEN_REVOKE",
+  "REVOKE",
+  "CANCEL_REVOKE",
+  "CLOSE_REVOKE",
+] as const;
 type Click = (typeof CLICKS_OF_A_FINDING)[number] | (typeof CLICKS_OF_THE_APP)[number];
 // The field of the modal of a revalidation, and the one of the modal of an import.
 type Act = Click | "TYPE" | "TYPE_BUNDLE";
@@ -126,15 +147,20 @@ const WRITES: readonly Act[] = [
   "IMPORT",
   "OPEN_RESET",
   "RESET",
+  "CREATE_TOKEN",
+  "OPEN_REVOKE",
+  "REVOKE",
 ];
 
 // The buttons of the page of a finding. Each belongs to the document that drew it.
 const OF_THE_PAGE_OF_A_FINDING: readonly Act[] = ["RUN_CHECK", "OPEN_REVALIDATION", "CREATE", "CHECK_AGAIN", "ASK_CREATE_ANYWAY"];
 
 const LOAD_SAMPLE_TEXT = "Load sample migration (US Core 3.1.1 → 6.1.0)";
+const CREATE_TOKEN_TEXT = "Create token";
 
-// The four modals. The button that opens a modal has the title of the modal as its text.
-const MODAL_KINDS = ["REVALIDATION", "QUESTION", "IMPORT", "RESET"] as const;
+// The five modals. The button that opens a modal has the title of the modal as its text. The
+// modal that shows a new token sends nothing, and is no part of the rules.
+const MODAL_KINDS = ["REVALIDATION", "QUESTION", "IMPORT", "RESET", "REVOKE"] as const;
 type ModalKind = (typeof MODAL_KINDS)[number];
 type ActsOfAModal = { title: string; what: string; opener: Click; confirm: Click; confirmText: string; cancel: Click; close: Click; field: Act | undefined; ofAnotherModal: string };
 const MODALS: Record<ModalKind, ActsOfAModal> = {
@@ -182,6 +208,17 @@ const MODALS: Record<ModalKind, ActsOfAModal> = {
     field: undefined,
     ofAnotherModal: "I3: a reset was sent by a confirmation of another modal than the one that is open",
   },
+  REVOKE: {
+    title: "Revoke token",
+    what: "the modal of a revocation",
+    opener: "OPEN_REVOKE",
+    confirm: "REVOKE",
+    confirmText: "Revoke token",
+    cancel: "CANCEL_REVOKE",
+    close: "CLOSE_REVOKE",
+    field: undefined,
+    ofAnotherModal: "I3: a revocation was sent by a confirmation of another modal than the one that is open",
+  },
 };
 
 // The modal that an act is a part of. The button that opens a modal is a button of the page.
@@ -215,6 +252,7 @@ function offeredIn(doc: ForgeDoc): Offered[] {
     ["CREATE", enabledButton(onPage, "Create work item")],
     ["CHECK_AGAIN", enabledButton(onPage, "Check again")],
     ["LOAD_SAMPLE", enabledButton(onPage, LOAD_SAMPLE_TEXT)],
+    ["CREATE_TOKEN", enabledButton(onPage, CREATE_TOKEN_TEXT)],
   ];
   for (const kind of MODAL_KINDS) {
     const acts = MODALS[kind];
@@ -273,16 +311,19 @@ type View = z.infer<typeof ViewSchema>;
 const AnswerSchema = z.union([z.looseObject({ ok: z.literal(true), data: z.unknown() }), z.looseObject({ ok: z.literal(false), error: z.looseObject({ message: z.string() }) })]);
 
 // The calls that the host holds: the reading and the two writes of the screen of a finding, and
-//  the three writes of the other screens. The two readings of the screen of the assessment
-// are answered at once.
-const HELD = ["getFinding", "runCheck", "createRemediation", "loadSample", "importBundle", "resetDemo"] as const;
+//  the three writes of the other screens, and the two writes of the token. The two
+// readings of the screen of the assessment, and the reading of the token in Settings, are answered
+// at once.
+const HELD = ["getFinding", "runCheck", "createRemediation", "loadSample", "importBundle", "resetDemo", "createCiToken", "revokeCiToken"] as const;
 type Handler = (typeof HELD)[number];
-const InvokeSchema = z.looseObject({ functionKey: z.enum([...HELD, "listAssessments", "getAssessment"]), payload: z.unknown() });
+const InvokeSchema = z.looseObject({ functionKey: z.enum([...HELD, "listAssessments", "getAssessment", "getCiGate"]), payload: z.unknown() });
 
 const CheckPayloadSchema = z.strictObject({ findingId: z.string(), revisionJson: z.string().optional() });
 const WorkItemPayloadSchema = z.strictObject({ findingId: z.string(), recoverOnly: z.literal(true).optional(), confirmCreateAnyway: z.literal(true).optional() });
 const ImportPayloadSchema = z.strictObject({ bundleJson: z.string() });
 const ResetPayloadSchema = z.strictObject({ confirm: z.literal(true) });
+const CreateTokenPayloadSchema = z.strictObject({});
+const RevokePayloadSchema = z.strictObject({ confirm: z.literal(true) });
 
 // The text of a call that the bridge rejected.
 const COULD_NOT_COMPLETE = "ContextGuard could not complete this request. Try again.";
@@ -352,6 +393,10 @@ const REACHES = [
   "the answer to a write was lost after its handler had run",
   "the answer to a write was lost while a finding was shown",
   "a callback was handed over in the turn in which its screen was left",
+
+  "Create token was sent",
+  "a revocation was sent",
+  "Create token or the confirmation of a revocation was handed over after its modal was cancelled or its screen was left",
 ] as const;
 type Reach = (typeof REACHES)[number];
 
@@ -391,6 +436,9 @@ type Known = {
   progress: number;
   breaches: string[];
   reached: Set<Reach>;
+  // Whether the store has a token, as it is after the last write of the token whose handler
+  // has run. A reset leaves the token (K6).
+  tokenActive: boolean;
 };
 
 const ADMIN: Permission[] = ["BROWSE_PROJECTS", "ADMINISTER_PROJECTS", "CREATE_ISSUES"];
@@ -566,8 +614,14 @@ function noteOrigin(known: Known, sentBy: Act): void {
 }
 
 // The button whose call this is, by the handler and the payload: the call of a write says which
-// of the eight sent it.
+// of the ten sent it.
 function senderOf(sent: Sent, findingId: string): Act | undefined {
+  if (sent.handler === "createCiToken") {
+    return CreateTokenPayloadSchema.safeParse(sent.payload).success ? "CREATE_TOKEN" : undefined;
+  }
+  if (sent.handler === "revokeCiToken") {
+    return RevokePayloadSchema.safeParse(sent.payload).success ? "REVOKE" : undefined;
+  }
   if (sent.handler === "loadSample") {
     return sent.payload === undefined ? "LOAD_SAMPLE" : undefined;
   }
@@ -603,6 +657,8 @@ const REACH_OF_A_WRITE: Partial<Record<Act, Reach>> = {
   LOAD_SAMPLE: "the sample was loaded from Onboarding",
   IMPORT: "an import was sent",
   RESET: "a reset was sent",
+  CREATE_TOKEN: "Create token was sent",
+  REVOKE: "a revocation was sent",
 };
 
 // I1, I2 and I3 for a call, at the moment at which the app sends it.
@@ -644,7 +700,14 @@ function noteCall(known: Known, sent: Sent, findingId: string): void {
     }
     return;
   }
-  if (sentBy === "RESET" || sentBy === "LOAD_SAMPLE" || known.screen !== "FINDING") {
+  // The store is as the section offered it.
+  if (sentBy === "CREATE_TOKEN" && known.tokenActive) {
+    breach(known, "I3: Create token was sent while a token is active");
+  }
+  if (sentBy === "REVOKE" && !known.tokenActive) {
+    breach(known, "I3: a revocation was sent while no token is active");
+  }
+  if (sentBy === "RESET" || sentBy === "LOAD_SAMPLE" || sentBy === "CREATE_TOKEN" || sentBy === "REVOKE" || known.screen !== "FINDING") {
     return;
   }
   if (known.view.status !== "loaded") {
@@ -698,7 +761,9 @@ function noteTheScreen(known: Known): void {
     return;
   }
   if (known.screen !== "FINDING") {
-    const waiting = pageOf(doc).filter((element) => element.type === "Button" && element.props.isDisabled === true && [LOAD_SAMPLE_TEXT, MODALS.IMPORT.title, MODALS.RESET.title].includes(ownText(element) ?? ""));
+    const waiting = pageOf(doc).filter(
+      (element) => element.type === "Button" && element.props.isDisabled === true && [LOAD_SAMPLE_TEXT, MODALS.IMPORT.title, MODALS.RESET.title, CREATE_TOKEN_TEXT, MODALS.REVOKE.title].includes(ownText(element) ?? ""),
+    );
     if (!isWriteUnderWay(known) && waiting.length > 0) {
       breach(known, "at rest, a button of a write of the app waits while no write is under way");
     }
@@ -788,7 +853,7 @@ function arrives(known: Known, screen: Screen, permissionsNow: string): void {
   }
   known.view = { status: "loading" };
   known.findingsShown += 1;
-  if (known.inFlight.some((sent) => ["loadSample", "importBundle", "resetDemo"].includes(sent.handler))) {
+  if (known.inFlight.some((sent) => ["loadSample", "importBundle", "resetDemo", "createCiToken", "revokeCiToken"].includes(sent.handler))) {
     known.reached.add("a finding was opened while a write of another screen was under way");
   }
   if (known.findingsShown === 1) {
@@ -890,10 +955,11 @@ async function runOf({ beginning, steps }: Scenario): Promise<{ breaches: string
     mayClose: new Set(),
     sessionsOpened: 0,
     handed: undefined,
-    atStep: { REVALIDATION: 0, QUESTION: 0, IMPORT: 0, RESET: 0 },
+    atStep: { REVALIDATION: 0, QUESTION: 0, IMPORT: 0, RESET: 0, REVOKE: 0 },
     progress: 0,
     breaches: [],
     reached: new Set(),
+    tokenActive: false,
   };
 
   host.command = (name, data) => {
@@ -916,8 +982,9 @@ async function runOf({ beginning, steps }: Scenario): Promise<{ breaches: string
       throw new Error(`the host has no answer to ${name}`);
     }
     const { functionKey, payload } = InvokeSchema.parse(data);
-    if (functionKey === "listAssessments" || functionKey === "getAssessment") {
-      // The screen of the assessment is no part of the rules, so its readings are answered at once.
+    if (functionKey === "listAssessments" || functionKey === "getAssessment" || functionKey === "getCiGate") {
+      // The screen of the assessment is no part of the rules, so its readings are answered at once,
+      // and so is the reading of the token in Settings.
       // A call without a payload reaches the resolver with an empty object.
       known.elsewhere += 1;
       return HANDLERS[functionKey](deps, request(payload ?? {})).then((answer) => {
@@ -938,7 +1005,10 @@ async function runOf({ beginning, steps }: Scenario): Promise<{ breaches: string
   }
 
   function runs(sent: Sent): Promise<unknown> {
-    sent.answer ??= HANDLERS[sent.handler](deps, request(sent.payload ?? {})).then((answer) => {
+    sent.answer ??= HANDLERS[sent.handler](deps, request(sent.payload ?? {})).then(async (answer) => {
+      if (sent.handler === "createCiToken" || sent.handler === "revokeCiToken") {
+        known.tokenActive = (await tokenStateOf(deps.ci.kv, "10000")).state === "ACTIVE";
+      }
       known.progress += 1;
       return answer;
     });
@@ -1018,6 +1088,9 @@ async function runOf({ beginning, steps }: Scenario): Promise<{ breaches: string
     if (offer.act === "IMPORT" || offer.act === "RESET") {
       known.reached.add("the confirmation of an import or a reset was handed over after its modal was cancelled or its screen was left");
     }
+    if (offer.act === "CREATE_TOKEN" || offer.act === "REVOKE") {
+      known.reached.add("Create token or the confirmation of a revocation was handed over after its modal was cancelled or its screen was left");
+    }
     if (isOfAnotherMount) {
       known.reached.add(
         known.screen === "FINDING" ? "a callback of an earlier mounting was handed over while the finding is shown again" : "a callback of a screen that was left was handed over while no finding is shown",
@@ -1054,7 +1127,13 @@ async function runOf({ beginning, steps }: Scenario): Promise<{ breaches: string
   async function takes(step: Step): Promise<void> {
     known.handed = undefined;
     known.mayClose = new Set();
-    known.atStep = { REVALIDATION: known.open.REVALIDATION?.ordinal ?? 0, QUESTION: known.open.QUESTION?.ordinal ?? 0, IMPORT: known.open.IMPORT?.ordinal ?? 0, RESET: known.open.RESET?.ordinal ?? 0 };
+    known.atStep = {
+      REVALIDATION: known.open.REVALIDATION?.ordinal ?? 0,
+      QUESTION: known.open.QUESTION?.ordinal ?? 0,
+      IMPORT: known.open.IMPORT?.ordinal ?? 0,
+      RESET: known.open.RESET?.ordinal ?? 0,
+      REVOKE: known.open.REVOKE?.ordinal ?? 0,
+    };
     const doc = known.documents.at(-1);
     switch (step.do) {
       case "act": {
@@ -1206,7 +1285,7 @@ const draft = fc.constantFrom<Draft>("FIXED", "MISSING", "NOTED", "NO_JSON");
 const bundle = fc.constantFrom<Bundle>("TIGHTENING", "TIGHTENING", "NO_JSON");
 const late = fc.constantFrom<From>("LAST_OFFERED", "FIRST_OFFERED", "STALE_HERE", "OF_ANOTHER_MOUNT");
 const handler = fc.constantFrom<Handler>("getFinding", "runCheck", "createRemediation");
-const writeOfTheApp = fc.constantFrom<Handler>("loadSample", "importBundle", "resetDemo");
+const writeOfTheApp = fc.constantFrom<Handler>("loadSample", "importBundle", "resetDemo", "createCiToken", "revokeCiToken");
 const nth = fc.constantFrom(0, 0, 0, 1);
 const place = fc.constantFrom<Place>("ASSESSMENTS", "SETTINGS");
 // What changes of the permissions of the user while the finding is not shown.
@@ -1235,8 +1314,17 @@ const writeOfAFinding = fc.constantFrom<Click>("RUN_CHECK", "REVALIDATE", "CREAT
 // confirmation is.
 type ModalOfTheApp = { opens: Step[]; confirm: Click; cancel: Click; close: Click };
 const RESET_MODAL: ModalOfTheApp = { opens: [go("SETTINGS"), act("OPEN_RESET")], confirm: "RESET", cancel: "CANCEL_RESET", close: "CLOSE_RESET" };
+// The modal of a revocation opens where a token is. Where there is one already, Create token
+// is not on the page, and its click does nothing.
+const REVOKE_MODAL: ModalOfTheApp = {
+  opens: [go("SETTINGS"), act("CREATE_TOKEN"), { do: "answer", handler: "createCiToken", nth: 0 }, act("OPEN_REVOKE")],
+  confirm: "REVOKE",
+  cancel: "CANCEL_REVOKE",
+  close: "CLOSE_REVOKE",
+};
 const modalOfTheApp: fc.Arbitrary<ModalOfTheApp> = fc.oneof(
   fc.constant(RESET_MODAL),
+  fc.constant(REVOKE_MODAL),
   bundle.map((text): ModalOfTheApp => ({ opens: [go("ASSESSMENTS"), act("OPEN_IMPORT"), typesBundle(text)], confirm: "IMPORT", cancel: "CANCEL_IMPORT", close: "CLOSE_IMPORT" })),
 );
 // The way back to the finding from wherever the run is: everything is answered, the sample is
@@ -1245,6 +1333,9 @@ const modalOfTheApp: fc.Arbitrary<ModalOfTheApp> = fc.oneof(
 const BACK_TO_THE_FINDING: Step[] = [go("ASSESSMENTS"), ANSWER_ALL, act("LOAD_SAMPLE"), ANSWER_ALL, INSPECT, READS_FIRST];
 // Whether a way of the user through the other screens ends on the finding again.
 const returns = fc.constantFrom(true, true, false).map((comesBack) => (comesBack ? BACK_TO_THE_FINDING : []));
+// Settings is left for the assessments, and Create token of Settings is handed over in the
+// turn of that click.
+const LEAVES_SETTINGS_WITH_CREATE_TOKEN: Step = { do: "go", to: "ASSESSMENTS", thenAtOnce: "CREATE_TOKEN" };
 
 // What a run is made of. A step on its own is drawn as often as not for a moment at which the
 // screen does not offer it, so the ways of a user through the app are drawn as wholes too: a
@@ -1393,7 +1484,12 @@ const phrase: fc.Arbitrary<Step[]> = fc.oneof(
   { weight: 2, arbitrary: fc.tuple(modalOfTheApp, returns).map(([modal, back]) => [...modal.opens, act(modal.confirm), act(modal.confirm, "LAST_OFFERED"), ...back]) },
   // The answer to a write is lost after its handler has run, on the screen that sent
   // it or on the one that was mounted meanwhile, and the finding is then clicked on.
-  { weight: 3, arbitrary: fc.tuple(fc.constantFrom<Handler>("runCheck", "createRemediation", "getFinding", "importBundle", "resetDemo", "loadSample"), nth).map(([lost, which]): Step[] => [{ do: "lose", handler: lost, nth: which }]) },
+  {
+    weight: 3,
+    arbitrary: fc
+      .tuple(fc.constantFrom<Handler>("runCheck", "createRemediation", "getFinding", "importBundle", "resetDemo", "loadSample", "createCiToken", "revokeCiToken"), nth)
+      .map(([lost, which]): Step[] => [{ do: "lose", handler: lost, nth: which }]),
+  },
   {
     weight: 4,
     arbitrary: fc
@@ -1411,6 +1507,23 @@ const phrase: fc.Arbitrary<Step[]> = fc.oneof(
   { weight: 3, arbitrary: fc.tuple(kept, place, returns).map(([{ before, which }, to, back]): Step[] => [...before, { do: "go", to, thenAtOnce: which }, ...back]) },
   // The button of the sample of an Onboarding that was left.
   { weight: 1, arbitrary: fc.constant<Step[]>([...RESET_MODAL.opens, act("RESET"), ANSWER_ALL, go("SETTINGS"), act("LOAD_SAMPLE", "LAST_OFFERED"), ...BACK_TO_THE_FINDING]) },
+  // A token is created, answered or not.
+  { weight: 3, arbitrary: fc.tuple(fc.boolean(), returns).map(([answers, back]) => [go("SETTINGS"), act("CREATE_TOKEN"), ...(answers ? [ANSWER_ALL] : []), ...back]) },
+  // Create token of a Settings that was left, handed over in the turn of the click that left it or
+  // later.
+  { weight: 2, arbitrary: fc.tuple(fc.boolean(), returns).map(([atOnce, back]) => [go("SETTINGS"), ...(atOnce ? [LEAVES_SETTINGS_WITH_CREATE_TOKEN] : [go("ASSESSMENTS"), act("CREATE_TOKEN", "LAST_OFFERED")]), ...back]) },
+  // The answer to a write of the token is lost after its handler has run, and the same write is
+  // asked for again: the store has what the handler wrote, and the section has to show it.
+  {
+    weight: 3,
+    arbitrary: fc
+      .tuple(fc.boolean(), returns)
+      .map(([revokes, back]) =>
+        revokes
+          ? [...REVOKE_MODAL.opens, act("REVOKE"), { do: "lose" as const, handler: "revokeCiToken" as const, nth: 0 }, act("REVOKE"), ...back]
+          : [go("SETTINGS"), act("CREATE_TOKEN"), { do: "lose" as const, handler: "createCiToken" as const, nth: 0 }, act("CREATE_TOKEN"), ...back],
+      ),
+  },
 );
 // How a run opens: the first reading of the screen is answered, or it is left to the steps.
 const opening = fc.oneof({ weight: 7, arbitrary: fc.constant<Step[]>([ANSWER_ALL]) }, { weight: 1, arbitrary: fc.constant<Step[]>([]) });
@@ -1425,8 +1538,9 @@ const scenario: fc.Arbitrary<Scenario> = fc.record({
 // The first four cover the original guard, with the confirmation of Create anyway again in an order that has one operation at a time.
 // A click on a button that was enabled is LAST_OFFERED here: on a screen that still offers the
 // button that is the document of now, and on a screen that no longer offers it, it is a click that
-// arrives late. The next eight cover reopening a screen. The last eleven cover concurrent writes, among them a modal that is
-// open when its screen is left, and the order in which a modal went while its session stayed.
+// arrives late. The next eight cover reopening a screen. The next eleven cover concurrent writes, among them a modal that is
+// open when its screen is left, and the order in which a modal went while its session stayed. The
+// last two cover the CI gate.
 const FIXED_ORDERS: { name: string; scenario: Scenario }[] = [
   {
     // The reading after Create work item fails while a revalidation and a Run check are under way,
@@ -1714,6 +1828,17 @@ const FIXED_ORDERS: { name: string; scenario: Scenario }[] = [
     // close.
     name: "D-53: a revalidation that is refused after the user lost ADMINISTER_PROJECTS",
     scenario: { beginning: "REVALIDATION_REQUIRED", steps: [ANSWER_ALL, { do: "revoke", permission: "ADMINISTER_PROJECTS" }, act("OPEN_REVALIDATION"), act("REVALIDATE"), ANSWER_ALL, act("CANCEL_REVALIDATION"), act("CREATE"), ANSWER_ALL] },
+  },  {
+    // The answer to a revocation is lost after its handler has run, so the store has no
+    // token, and the user confirms again in the modal that is still open. A section that showed the
+    // token of before would send a revocation of a token that is not there.
+    name: "D-57: a revocation whose answer was lost, confirmed again in its modal",
+    scenario: { beginning: "REVALIDATION_REQUIRED", steps: [ANSWER_ALL, ...REVOKE_MODAL.opens, act("REVOKE"), { do: "lose", handler: "revokeCiToken", nth: 0 }, act("REVOKE"), ANSWER_ALL] },
+  },
+  {
+    // Create token of Settings, handed over in the turn in which Settings was left.
+    name: "D-57: Create token of a Settings that was left, in the turn in which it was left",
+    scenario: { beginning: "CONFLICT", steps: [ANSWER_ALL, go("SETTINGS"), LEAVES_SETTINGS_WITH_CREATE_TOKEN, ANSWER_ALL] },
   },
 ];
 
@@ -1723,9 +1848,9 @@ function usesTheClockOfTheRun(): void {
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
 }
 
-const LINE_OF_A_HANDLER = /^{"handler":"(getFinding|runCheck|createRemediation|loadSample|importBundle|resetDemo|listAssessments|getAssessment)",/;
+const LINE_OF_A_HANDLER = /^{"handler":"(getFinding|runCheck|createRemediation|loadSample|importBundle|resetDemo|createCiToken|revokeCiToken|listAssessments|getAssessment|getCiGate)",/;
 // What the screen writes when the bridge rejects a call, before the reason.
-const LINE_OF_A_LOST_ANSWER = /^invoke (getFinding|runCheck|createRemediation|loadSample|importBundle|resetDemo) was rejected:$/;
+const LINE_OF_A_LOST_ANSWER = /^invoke (getFinding|runCheck|createRemediation|loadSample|importBundle|resetDemo|createCiToken|revokeCiToken) was rejected:$/;
 
 // The runs make handlers fail, and a handler logs each failure in one line.
 // They lose answers, and the screen writes the reason of each. Those lines are
@@ -1755,40 +1880,43 @@ const RUNS = { numRuns: 1000, seed: 20261214 };
 
 // A change that takes the runs away from what the rules are about, such as a button that the host
 // no longer finds by its text, shows here: each of these is the least number of runs that have to
-// come to it. Of the runs of that seed, about twice as many do (17 Dec, in the order below: 193,
-// 402, 188, 93, 142, 264, 642, 39, 788, 742, 872, 493, 189, 342, 342, 75, 83, 34, 469, 348, 389,
-// 454, 693, 243, 312, 168, 95, 138, 134 and 128).
+// come to it. Of the runs of that seed, about twice as many do (20 Dec, in the order below: 223,
+// 400, 198, 97, 157, 254, 676, 31, 710, 834, 870, 458, 186, 388, 364, 74, 80, 43, 391, 242, 331,
+// 513, 695, 188, 210, 153, 100, 241, 143, 161, 395, 237 and 207).
 const RUNS_THAT_REACH_AT_LEAST: Record<Reach, number> = {
-  "a check was sent": 96,
-  "a revalidation was sent": 201,
-  "a call for a work item was sent": 94,
-  "the question of Create anyway was asked": 46,
-  "the modal of a revalidation was closed while its check was under way": 71,
-  "a callback of the past was handed over while a write was under way": 132,
-  "a callback of the past was handed over while nothing was under way": 321,
-  "a reading failed": 19,
-  "the finding was left for Assessments": 394,
-  "the finding was left for Settings": 371,
-  "the finding was opened again": 436,
-  "the finding was opened again while a write was under way": 246,
-  "the finding was opened again after its permissions changed": 94,
-  "a callback of a screen that was left was handed over while no finding is shown": 171,
-  "a callback of an earlier mounting was handed over while the finding is shown again": 171,
+  "a check was sent": 111,
+  "a revalidation was sent": 200,
+  "a call for a work item was sent": 99,
+  "the question of Create anyway was asked": 48,
+  "the modal of a revalidation was closed while its check was under way": 78,
+  "a callback of the past was handed over while a write was under way": 127,
+  "a callback of the past was handed over while nothing was under way": 338,
+  "a reading failed": 15,
+  "the finding was left for Assessments": 355,
+  "the finding was left for Settings": 417,
+  "the finding was opened again": 435,
+  "the finding was opened again while a write was under way": 229,
+  "the finding was opened again after its permissions changed": 93,
+  "a callback of a screen that was left was handed over while no finding is shown": 194,
+  "a callback of an earlier mounting was handed over while the finding is shown again": 182,
   "a click of a document that a modal or a write has replaced was handed over": 37,
-  "Revalidate of an earlier modal was handed over while another one is open": 41,
-  "the confirmation of an earlier question was handed over while another one is open": 17,
-  "a reset was sent": 234,
-  "an import was sent": 174,
-  "the sample was loaded from Onboarding": 194,
-  "Settings was opened while a write was under way": 227,
-  "the assessments were opened while a write was under way": 346,
-  "a finding was opened while a write of another screen was under way": 121,
-  "the confirmation of an import or a reset was handed over after its modal was cancelled or its screen was left": 156,
-  "Cancel or Esc of an earlier modal was handed over while another one is open": 84,
-  "the field of an earlier modal was handed over while another one is open": 47,
-  "the answer to a write was lost after its handler had run": 69,
-  "the answer to a write was lost while a finding was shown": 67,
-  "a callback was handed over in the turn in which its screen was left": 64,
+  "Revalidate of an earlier modal was handed over while another one is open": 40,
+  "the confirmation of an earlier question was handed over while another one is open": 21,
+  "a reset was sent": 195,
+  "an import was sent": 121,
+  "the sample was loaded from Onboarding": 165,
+  "Settings was opened while a write was under way": 256,
+  "the assessments were opened while a write was under way": 347,
+  "a finding was opened while a write of another screen was under way": 94,
+  "the confirmation of an import or a reset was handed over after its modal was cancelled or its screen was left": 105,
+  "Cancel or Esc of an earlier modal was handed over while another one is open": 76,
+  "the field of an earlier modal was handed over while another one is open": 50,
+  "the answer to a write was lost after its handler had run": 120,
+  "the answer to a write was lost while a finding was shown": 71,
+  "a callback was handed over in the turn in which its screen was left": 80,
+  "Create token was sent": 197,
+  "a revocation was sent": 118,
+  "Create token or the confirmation of a revocation was handed over after its modal was cancelled or its screen was left": 103,
 };
 
 test(

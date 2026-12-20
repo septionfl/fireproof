@@ -1,0 +1,251 @@
+import { Button, Code, Heading, Inline, Modal, ModalBody, ModalFooter, ModalHeader, ModalTitle, ModalTransition, SectionMessage, Spinner, Stack, Text } from "@forge/react";
+import { useEffect, useRef, useState } from "react";
+
+import type { AssessmentListItem, CiGateView, CreatedCiToken } from "../../resolvers/views";
+import { load, type Loaded } from "../api";
+import { assessmentOptions, formatTime } from "../labels";
+import { useIsThere, useWriteModal, type Write, type Writes } from "../writes";
+
+// A token that the section shows as active, to one who may revoke it.
+function isActive(gate: Loaded<CiGateView>): boolean {
+  return gate.status === "loaded" && gate.data.canManage && gate.data.token.state === "ACTIVE";
+}
+
+type Props = {
+  // The one write of the app, as Settings has it.
+  writes: Writes;
+  writeUnderWay: Write | undefined;
+};
+
+// The section of the CI gate in Settings, with the copy of the spec (section 8).
+// T2: the assessments of the active generation with their ids, which
+// a pipeline names in its query.
+export function CiGate({ writes, writeUnderWay }: Props) {
+  const [gate, setGate] = useState<Loaded<CiGateView>>({ status: "loading" });
+  const [list, setList] = useState<Loaded<AssessmentListItem[]>>({ status: "loading" });
+  const [readings, setReadings] = useState(0);
+  const [failure, setFailure] = useState<string | undefined>(undefined);
+  // The token is kept only while its modal is open (it is shown once).
+  const [shownToken, setShownToken] = useState<string | undefined>(undefined);
+  // What a callback asks: the state of the token now, not the one of the document of its click.
+  const gateNow = useRef<Loaded<CiGateView>>(gate);
+  const isThere = useIsThere();
+  const revoke = useWriteModal(writes);
+
+  useEffect(() => {
+    let isCurrent = true;
+    load<CiGateView>("getCiGate", undefined, (settled) => {
+      if (isCurrent) {
+        gateNow.current = settled;
+        setGate(settled);
+      }
+    });
+    return () => {
+      isCurrent = false;
+    };
+  }, [readings]);
+
+  useEffect(() => {
+    let isCurrent = true;
+    load<AssessmentListItem[]>("listAssessments", undefined, (settled) => {
+      if (isCurrent) {
+        setList(settled);
+      }
+    });
+    return () => {
+      isCurrent = false;
+    };
+  }, []);
+
+  // After the answer to a write of the token, the state is read again, and no button
+  // of the token is offered until it has come.
+  function readAgain(): void {
+    gateNow.current = { status: "loading" };
+    setGate({ status: "loading" });
+    setReadings((count) => count + 1);
+  }
+
+  // For every write: a click that arrives late does what the section offers now,
+  // or nothing.
+  function create(): void {
+    const now = gateNow.current;
+    if (!isThere() || writes.underWay !== undefined || now.status !== "loaded" || !now.data.canManage || now.data.token.state !== "NONE") {
+      return;
+    }
+    setFailure(undefined);
+    writes.begin("CREATE_TOKEN");
+    load<CreatedCiToken>("createCiToken", {}, (settled) => {
+      // When Settings was left before the answer came, the token is never shown, and
+      // an admin revokes it and creates another.
+      if (isThere()) {
+        if (settled.status === "loaded") {
+          setShownToken(settled.data.token);
+        } else {
+          setFailure(settled.message);
+        }
+        readAgain();
+      } else if (settled.status === "failed") {
+        writes.failedUnseen(settled.message);
+      }
+      writes.end();
+    });
+  }
+
+  const { session, failure: revokeFailure } = revoke.drawn;
+  const isRevoking = writeUnderWay?.kind === "REVOKE_TOKEN";
+
+  return (
+    <Stack space="space.100">
+      <Heading size="small">CI gate</Heading>
+      <Text>A CI pipeline can ask whether an assessment of this project passes. Only a passing check resolves a finding.</Text>
+      {gate.status === "loading" && <Spinner />}
+      {gate.status === "failed" && (
+        <SectionMessage appearance="error">
+          <Text>{gate.message}</Text>
+        </SectionMessage>
+      )}
+      {gate.status === "loaded" && (
+        <>
+          {gate.data.canManage && (
+            <Inline space="space.100" alignBlock="center">
+              <Text>Gate URL</Text>
+              <Code>{gate.data.url}</Code>
+            </Inline>
+          )}
+          <Text>{gate.data.token.state === "NONE" ? "No token." : `Token active since ${formatTime(gate.data.token.createdAt)}`}</Text>
+          {gate.data.canManage && (
+            <Inline>
+              {gate.data.token.state === "NONE" ? (
+                <Button appearance="primary" isDisabled={writeUnderWay !== undefined} onClick={create}>
+                  Create token
+                </Button>
+              ) : (
+                <Button
+                  isDisabled={writeUnderWay !== undefined}
+                  onClick={() => {
+                    revoke.open();
+                  }}
+                >
+                  Revoke token
+                </Button>
+              )}
+            </Inline>
+          )}
+        </>
+      )}
+      {failure !== undefined && (
+        <SectionMessage appearance="error">
+          <Text>{failure}</Text>
+        </SectionMessage>
+      )}
+      {list.status === "failed" && (
+        <SectionMessage appearance="error">
+          <Text>{list.message}</Text>
+        </SectionMessage>
+      )}
+      {list.status === "loaded" &&
+        assessmentOptions(list.data).map(({ label, value }) => (
+          <Inline key={value} space="space.100" alignBlock="center">
+            <Text>{label}</Text>
+            <Code>{value}</Code>
+          </Inline>
+        ))}
+      <ModalTransition>
+        {shownToken !== undefined && (
+          <Modal
+            onClose={() => {
+              setShownToken(undefined);
+            }}
+          >
+            <ModalHeader>
+              <ModalTitle>Copy the token now</ModalTitle>
+            </ModalHeader>
+            <ModalBody>
+              <Stack space="space.100">
+                <SectionMessage appearance="warning">
+                  <Text>ContextGuard shows this token only once.</Text>
+                </SectionMessage>
+                <Code>{shownToken}</Code>
+              </Stack>
+            </ModalBody>
+            <ModalFooter>
+              <Button
+                appearance="primary"
+                onClick={() => {
+                  setShownToken(undefined);
+                }}
+              >
+                Done
+              </Button>
+            </ModalFooter>
+          </Modal>
+        )}
+      </ModalTransition>
+      <ModalTransition>
+        {session !== undefined && (
+          <Modal
+            onClose={() => {
+              revoke.close(session);
+            }}
+          >
+            <ModalHeader>
+              <ModalTitle>Revoke token</ModalTitle>
+            </ModalHeader>
+            <ModalBody>
+              <Stack space="space.100">
+                <Text>Pipelines that use this token will fail until you create a new one.</Text>
+                {revokeFailure !== undefined && (
+                  <SectionMessage appearance="error">
+                    <Text>{revokeFailure}</Text>
+                  </SectionMessage>
+                )}
+              </Stack>
+            </ModalBody>
+            <ModalFooter>
+              {isRevoking && <Spinner />}
+              {/* As the modal of a reset: a revocation under way cannot be called back. */}
+              <Button
+                appearance="subtle"
+                isDisabled={isRevoking}
+                onClick={() => {
+                  revoke.close(session);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                appearance="danger"
+                isDisabled={writeUnderWay !== undefined || !isActive(gate)}
+                onClick={() => {
+                  // A confirmation that arrives when the section no longer shows a
+                  // token, such as after an answer that the bridge lost, sends nothing.
+                  if (!isActive(gateNow.current)) {
+                    return;
+                  }
+                  revoke.send<unknown>(
+                    session,
+                    "REVOKE_TOKEN",
+                    (onSettled) => {
+                      // The resolver takes this payload and no other.
+                      load<unknown>("revokeCiToken", { confirm: true }, (settled) => {
+                        onSettled(settled);
+                        // The state is read again after a refusal or a lost answer
+                        // too, because the handler may have revoked the token.
+                        if (settled.status === "failed" && isThere()) {
+                          readAgain();
+                        }
+                      });
+                    },
+                    readAgain,
+                  );
+                }}
+              >
+                Revoke token
+              </Button>
+            </ModalFooter>
+          </Modal>
+        )}
+      </ModalTransition>
+    </Stack>
+  );
+}

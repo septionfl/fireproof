@@ -8,7 +8,8 @@ import type { Settled } from "./api";
 // confirmation of a modal that was cancelled reset the data under a check. So App keeps the write
 // that is under way, above the screens, and while there is one no screen begins another.
 // Two tabs remain a limitation.
-export type Write = { kind: "CHECK" | "REVALIDATION" | "WORK_ITEM" | "SAMPLE" | "IMPORT" | "RESET" };
+// Creating and revoking the token of the CI gate are writes too.
+export type Write = { kind: "CHECK" | "REVALIDATION" | "WORK_ITEM" | "SAMPLE" | "IMPORT" | "RESET" | "CREATE_TOKEN" | "REVOKE_TOKEN" };
 
 // What the resolver refused of a write whose screen can
 // no longer show it. It has an id, so that its Dismiss takes away this message and not the

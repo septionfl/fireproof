@@ -13,7 +13,7 @@ import { FindingDetail } from "../../src/frontend/screens/FindingDetail";
 import { useWrites } from "../../src/frontend/writes";
 import { HANDLERS, type HandlerDeps } from "../../src/resolvers/handlers";
 import { CASE_T } from "../../src/sample/case-t";
-import { ciDeps } from "../helpers/ci-deps";
+import { SYNTHETIC_GATE_URL, ciDeps } from "../helpers/ci-deps";
 import { buildMaxBundle } from "../helpers/max-bundle";
 import syntheticV1 from "../../src/sample/specs/synthetic/synthetic-v1.json";
 import syntheticV2 from "../../src/sample/specs/synthetic/synthetic-v2.json";
@@ -273,8 +273,8 @@ async function shows(page: Page, text: string): Promise<void> {
   );
 }
 
-// Settings.
-const SETTINGS_HEADINGS = ["Settings", "Supported claims", "Not evaluated", "Versions"];
+// Settings, and the section of the CI gate.
+const SETTINGS_HEADINGS = ["Settings", "Supported claims", "Not evaluated", "Versions", "CI gate"];
 
 // The UI pass: Onboarding has no heading with the name of the
 // app, which the page of Jira has above it.
@@ -2742,10 +2742,7 @@ const AFTER_THE_FINDING: { was: string; leave: (page: Page, permissions: Permiss
   {
     was: "left for Settings",
     leave: async (page) => {
-      press(page, "Settings");
-      await vi.waitFor(() => {
-        expect(textsOf(page.doc(), "Heading")).toEqual(SETTINGS_HEADINGS);
-      });
+      await showsSettings(page);
     },
   },
   {
@@ -2935,17 +2932,23 @@ test("Settings shows the supported claims, what is not evaluated, and the versio
   await vi.waitFor(() => {
     expect(textsOf(page.doc(), "Heading")).toEqual(SETTINGS_HEADINGS);
   });
-  const texts = textsOf(page.doc(), "Text");
-  expect(texts).toEqual([
-    "MedicationRequest.requester",
-    "MedicationRequest.dosageInstruction",
-    "us-core-21 (exact published expression)",
-    "Slicing, choice elements, terminology bindings, Must Support, general FHIRPath",
-    "Engine 0.1.0 · Evaluator 1.0.0 · Normalization 1.0.0 · Registry 1.0.0",
-  ]);
+  // The section of the CI gate comes after the versions, and a project without an assessment
+  // has none to list.
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc(), "Text")).toEqual([
+      "MedicationRequest.requester",
+      "MedicationRequest.dosageInstruction",
+      "us-core-21 (exact published expression)",
+      "Slicing, choice elements, terminology bindings, Must Support, general FHIRPath",
+      "Engine 0.1.0 · Evaluator 1.0.0 · Normalization 1.0.0 · Registry 1.0.0",
+      "A CI pipeline can ask whether an assessment of this project passes. Only a passing check resolves a finding.",
+      "Gate URL",
+      "No token.",
+    ]);
+  });
   expect(buttonOf(page, "Reset demo data").props.appearance).toBe("danger");
-  // Settings reads nothing from the resolver.
-  expect(page.invoked).toEqual(["listAssessments"]);
+  // Settings reads the token of the CI gate and the assessments (T2), and nothing else.
+  expect([...page.invoked].sort()).toEqual(["getCiGate", "listAssessments", "listAssessments"]);
 });
 
 // resetDemo takes { confirm: true } and nothing else, and the screen sends it only
@@ -3079,12 +3082,18 @@ async function hasNoModal(page: Page): Promise<void> {
   });
 }
 
+// Settings reads the token of the CI gate and the assessments when it is opened. It is shown
+// when the state of the token is there, so the calls that a test counts after it are none of its
+// own.
 async function showsSettings(page: Page): Promise<void> {
   press(page, "Settings");
   await vi.waitFor(() => {
     expect(textsOf(page.doc(), "Heading")).toEqual(SETTINGS_HEADINGS);
+    expect(textsOf(page.doc(), "Text").filter((text) => text === "No token." || text.startsWith("Token active since"))).toHaveLength(1);
   });
 }
+
+const READINGS_OF_SETTINGS = ["getCiGate", "listAssessments"];
 
 async function loadsTheSample(page: Page): Promise<void> {
   await shows(page, "Import assessment bundle");
@@ -3409,7 +3418,7 @@ test("Cancel and Esc of a reset modal that was cancelled leave the modal that wa
   await callsOfThisTurnAreSent();
 
   expect(textsOf(page.doc())).toContain(RESET_QUESTION);
-  expect(page.invoked).toEqual(["listAssessments"]);
+  expect(page.invoked).toEqual(["listAssessments", ...READINGS_OF_SETTINGS]);
 });
 
 // The second click is made on the document of the first, before the modal is drawn with its
@@ -3461,7 +3470,7 @@ test("Load sample of an Onboarding that was left sends nothing", async () => {
   loadSample();
   await callsOfThisTurnAreSent();
 
-  expect(page.invoked).toEqual(["listAssessments"]);
+  expect(page.invoked).toEqual(["listAssessments", ...READINGS_OF_SETTINGS]);
   expect(textsOf(page.doc(), "Heading")).toEqual(SETTINGS_HEADINGS);
 });
 
@@ -4485,4 +4494,169 @@ test("the panel of a finding whose claim has no name has the path in its heading
   expect(elementsOf(panel, "Heading").map((heading) => [heading.props.size, ownText(heading)])).toEqual([["medium", "MedicationRequest.intent in x"]]);
   expect(elementsOf(panel, "Text").filter((text) => text.props.size === "small")).toEqual([]);
   expect(textsOf(panel, "Text")).not.toContain("MedicationRequest.intent");
+});
+
+// The section of the CI gate in Settings, with the copy of the spec (section 8).
+const CI_GATE_INTRO = "A CI pipeline can ask whether an assessment of this project passes. Only a passing check resolves a finding.";
+const REVOKE_QUESTION = "Pipelines that use this token will fail until you create a new one.";
+// The first token that tests/helpers/ci-deps.ts draws.
+const FIRST_CI_TOKEN = `cg1_${"1".padStart(43, "0")}`;
+
+// The label of the sample in the Select of the assessments, which the section takes too.
+const SAMPLE_LABEL = `Meridian sample migration · ${shownTime("2026-12-12T03:00:00.000Z")}`;
+
+const ReadingOfAnAssessmentSchema = z.looseObject({ functionKey: z.literal("getAssessment"), payload: z.strictObject({ assessmentId: z.string() }) });
+
+// The sample is loaded from Onboarding, and the page of the assessment reads it by its id.
+async function idOfTheLoadedSample(page: Page): Promise<string> {
+  const sent = sentFromNowOn();
+  press(page, LOAD_SAMPLE);
+  await showsSummary(page, SAMPLE_SUMMARY);
+  const reading = sent.flatMap((call) => {
+    const parsed = ReadingOfAnAssessmentSchema.safeParse(call);
+    return parsed.success ? [parsed.data.payload.assessmentId] : [];
+  });
+  expect(reading).toHaveLength(1);
+  return reading.at(0) ?? "";
+}
+
+// T2: the assessments of the active generation, each with the label of the Select of the
+// assessments and its id, which a pipeline names in its query.
+test("an admin sees the URL of the gate, that there is no token, Create token, and every assessment with its id", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  const sampleId = await idOfTheLoadedSample(page);
+
+  await showsSettings(page);
+
+  await shows(page, "No token.");
+  expect(textsOf(page.doc(), "Text")).toEqual(expect.arrayContaining([CI_GATE_INTRO, "Gate URL", "No token.", SAMPLE_LABEL]));
+  expect(textsOf(page.doc(), "Code")).toEqual([SYNTHETIC_GATE_URL, sampleId]);
+  expect(buttonOf(page, "Create token").props.appearance).toBe("primary");
+  expect(textsOf(page.doc(), "Button")).not.toContain("Revoke token");
+});
+
+test("Create token shows the token once, Done takes it away, and the section then says since when a token is active", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  await showsSettings(page);
+  await shows(page, "No token.");
+  const sent = sentFromNowOn();
+
+  press(page, "Create token");
+
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc(), "ModalTitle")).toEqual(["Copy the token now"]);
+  });
+  expect(sent.at(0)).toEqual({ functionKey: "createCiToken", payload: {} });
+  const modal = modalOf(page);
+  expect(elementsOf(modal, "SectionMessage").map((message) => [message.props.appearance, textsOf(message, "Text")])).toEqual([["warning", ["ContextGuard shows this token only once."]]]);
+  expect(textsOf(modal, "Code")).toEqual([FIRST_CI_TOKEN]);
+  expect(elementsOf(page.doc(), "ModalFooter").map((footer) => textsOf(footer, "Button"))).toEqual([["Done"]]);
+
+  pressIn(modalOf(page), "Done");
+
+  await shows(page, `Token active since ${shownTime("2026-12-12T03:00:00.000Z")}`);
+  expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+  expect(JSON.stringify(page.doc())).not.toContain(FIRST_CI_TOKEN);
+  expect(buttonOf(page, "Revoke token").props.appearance).toBeUndefined();
+  expect(textsOf(page.doc(), "Button")).not.toContain("Create token");
+});
+
+test("Revoke token asks first, Cancel keeps the token, and a confirmed revocation leaves no token", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  await showsSettings(page);
+  await shows(page, "No token.");
+  press(page, "Create token");
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc(), "ModalTitle")).toEqual(["Copy the token now"]);
+  });
+  pressIn(modalOf(page), "Done");
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc(), "Button")).toContain("Revoke token");
+  });
+
+  press(page, "Revoke token");
+  await shows(page, REVOKE_QUESTION);
+  expect(textsOf(page.doc(), "ModalTitle")).toEqual(["Revoke token"]);
+  expect(elementsOf(page.doc(), "ModalFooter").map((footer) => textsOf(footer, "Button"))).toEqual([["Cancel", "Revoke token"]]);
+  pressIn(modalOf(page), "Cancel");
+  await vi.waitFor(() => {
+    expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+  });
+  expect(page.invoked).not.toContain("revokeCiToken");
+
+  press(page, "Revoke token");
+  await shows(page, REVOKE_QUESTION);
+  const sent = sentFromNowOn();
+  pressIn(elementsOf(page.doc(), "ModalFooter")[0] ?? modalOf(page), "Revoke token");
+
+  await shows(page, "No token.");
+  expect(sent.at(0)).toEqual({ functionKey: "revokeCiToken", payload: { confirm: true } });
+  expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+  expect(buttonOf(page, "Create token").props.isDisabled).not.toBe(true);
+});
+
+// The URL of the gate is for those who may manage the token (T1).
+test("a user who cannot administer the project sees whether there is a token and the assessments, without the URL and without a button of the token", async () => {
+  const permissions: Permission[] = [...ADMIN];
+  const page = openApp(permissions);
+  await shows(page, "Import assessment bundle");
+  const sampleId = await idOfTheLoadedSample(page);
+  permissions.splice(0, permissions.length, "BROWSE_PROJECTS");
+
+  await showsSettings(page);
+
+  await shows(page, "No token.");
+  expect(textsOf(page.doc(), "Text")).not.toContain("Gate URL");
+  expect(textsOf(page.doc(), "Text")).toContain(SAMPLE_LABEL);
+  expect(textsOf(page.doc(), "Code")).toEqual([sampleId]);
+  expect(textsOf(page.doc(), "Button").filter((text) => text.includes("token"))).toEqual([]);
+});
+
+// A token write is the one write of the app while it is under way.
+test("while a token is being created the other writes of the app wait, and so does the button of the token", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  await showsSettings(page);
+  await shows(page, "No token.");
+  const held = holdNext("createCiToken");
+
+  press(page, "Create token");
+
+  await vi.waitFor(() => {
+    expect(held.hasItsCall()).toBe(true);
+  });
+  await vi.waitFor(() => {
+    expect(buttonOf(page, "Reset demo data").props.isDisabled).toBe(true);
+  });
+  expect(buttonOf(page, "Create token").props.isDisabled).toBe(true);
+  held.release();
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc(), "ModalTitle")).toEqual(["Copy the token now"]);
+  });
+  expect(buttonOf(page, "Reset demo data").props.isDisabled).not.toBe(true);
+});
+
+// What the resolver refuses is shown in the section, and the state of the token is
+// read again before a button of the token is offered.
+test("a create that the resolver refuses shows its text in the section, and the section is read again", async () => {
+  const permissions: Permission[] = [...ADMIN];
+  const page = openApp(permissions);
+  await shows(page, "Import assessment bundle");
+  await showsSettings(page);
+  await shows(page, "No token.");
+  permissions.splice(0, permissions.length, "BROWSE_PROJECTS");
+
+  press(page, "Create token");
+
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual([NEEDS_ADMIN]);
+  });
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc(), "Button").filter((text) => text.includes("token"))).toEqual([]);
+  });
+  expect(textsOf(page.doc(), "Text")).not.toContain("Gate URL");
+  expect(page.invoked.slice(-2)).toEqual(["createCiToken", "getCiGate"]);
 });

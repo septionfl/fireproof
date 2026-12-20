@@ -4,6 +4,7 @@ import { SUPPORTED_CLAIMS, SUPPORTED_INVARIANTS } from "../../engine/registry-da
 import { ENGINE_VERSION, EVALUATOR_VERSION, NORMALIZATION_VERSION, REGISTRY_VERSION } from "../../engine/versions";
 import { load } from "../api";
 import { useWriteModal, type Write, type Writes } from "../writes";
+import { CiGate } from "./CiGate";
 
 type Props = {
   // The one write of the app. writeUnderWay is that write as App draws it.
@@ -33,6 +34,8 @@ export function Settings({ writes, writeUnderWay, onReset }: Props) {
       <Text>
         Engine {ENGINE_VERSION} · Evaluator {EVALUATOR_VERSION} · Normalization {NORMALIZATION_VERSION} · Registry {REGISTRY_VERSION}
       </Text>
+      {/* Below the versions and above Reset demo data. */}
+      <CiGate writes={writes} writeUnderWay={writeUnderWay} />
       <Inline>
         <ResetDemoData writes={writes} writeUnderWay={writeUnderWay} onReset={onReset} />
       </Inline>
