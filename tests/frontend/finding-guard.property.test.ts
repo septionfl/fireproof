@@ -1963,51 +1963,58 @@ test.each(FIXED_ORDERS)("I1, I2 and I3 hold in $name", async ({ scenario: fixedO
 });
 
 // The seed and the number of runs are fixed, so that a run of the suite is the same every time.
-// The generator draws the writes of the token too, so each other order comes up less often than
-// it did without them; with 1600 runs, each comes up at least as often as it did with 1000 before
-// (17 Dec: 193, 402, 188, 93, 142, 264, 642, 39, 788, 742, 872, 493, 189, 342, 342, 75, 83, 34,
-// 469, 348, 389, 454, 693, 243, 312, 168, 95, 138, 134 and 128, in the order below).
-const RUNS = { numRuns: 1600, seed: 20261214 };
+// fast-check runs the fixed orders first, within numRuns, so the random orders are counted on their
+// own: a fixed order that is added takes no random order away. The generator draws the writes of
+// the token too, so each other order comes up less often than it did without them; with 1600
+// random orders, each comes up at least as often as it did with 1000 runs before (17 Dec: 193, 402,
+// 188, 93, 142, 264, 642, 39, 788, 742, 872, 493, 189, 342, 342, 75, 83, 34, 469, 348, 389, 454,
+// 693, 243, 312, 168, 95, 138, 134 and 128, in the order below).
+const RANDOM_ORDERS = 1600;
+const RUNS = { numRuns: RANDOM_ORDERS + FIXED_ORDERS.length, seed: 20261214 };
 
 // A change that takes the runs away from what the rules are about, such as a button that the host
 // no longer finds by its text, shows here: each of these is the least number of runs that have to
-// come to it: half of the runs of that seed that do (20 Dec, in the order below: 350, 658, 304,
-// 166, 243, 399, 1090, 55, 1156, 1344, 1415, 768, 293, 630, 573, 112, 129, 71, 624, 402, 534, 809,
-// 1142, 347, 339, 274, 163, 397, 233, 270, 677, 415 and 332), and never fewer than before.
+// come to it: half of the runs of that seed that do (20 Dec, the 31 fixed orders and 1600 random
+// ones, in the order below: 354, 670, 305, 170, 246, 407, 1112, 55, 1176, 1371, 1439, 781, 299, 648,
+// 583, 112, 132, 74, 633, 411, 542, 827, 1165, 356, 343, 279, 167, 406, 238, 280, 693, 427 and
+// 342), and never fewer than before. Each of those counts is at least the one of the 1600 runs
+// before the random orders were counted on their own, 25 of them fixed orders (350, 658, 304, 166,
+// 243, 399, 1090, 55, 1156, 1344, 1415, 768, 293, 630, 573, 112, 129, 71, 624, 402, 534, 809, 1142,
+// 347, 339, 274, 163, 397, 233, 270, 677, 415 and 332).
 const RUNS_THAT_REACH_AT_LEAST: Record<Reach, number> = {
-  "a check was sent": 175,
-  "a revalidation was sent": 329,
+  "a check was sent": 177,
+  "a revalidation was sent": 335,
   "a call for a work item was sent": 152,
-  "the question of Create anyway was asked": 83,
-  "the modal of a revalidation was closed while its check was under way": 121,
-  "a callback of the past was handed over while a write was under way": 199,
-  "a callback of the past was handed over while nothing was under way": 545,
+  "the question of Create anyway was asked": 85,
+  "the modal of a revalidation was closed while its check was under way": 123,
+  "a callback of the past was handed over while a write was under way": 203,
+  "a callback of the past was handed over while nothing was under way": 556,
   "a reading failed": 27,
-  "the finding was left for Assessments": 578,
-  "the finding was left for Settings": 672,
-  "the finding was opened again": 707,
-  "the finding was opened again while a write was under way": 384,
-  "the finding was opened again after its permissions changed": 146,
-  "a callback of a screen that was left was handed over while no finding is shown": 315,
-  "a callback of an earlier mounting was handed over while the finding is shown again": 286,
+  "the finding was left for Assessments": 588,
+  "the finding was left for Settings": 685,
+  "the finding was opened again": 719,
+  "the finding was opened again while a write was under way": 390,
+  "the finding was opened again after its permissions changed": 149,
+  "a callback of a screen that was left was handed over while no finding is shown": 324,
+  "a callback of an earlier mounting was handed over while the finding is shown again": 291,
   "a click of a document that a modal or a write has replaced was handed over": 56,
-  "Revalidate of an earlier modal was handed over while another one is open": 64,
-  "the confirmation of an earlier question was handed over while another one is open": 35,
-  "a reset was sent": 312,
-  "an import was sent": 201,
-  "the sample was loaded from Onboarding": 267,
-  "Settings was opened while a write was under way": 404,
-  "the assessments were opened while a write was under way": 571,
-  "a finding was opened while a write of another screen was under way": 173,
-  "the confirmation of an import or a reset was handed over after its modal was cancelled or its screen was left": 169,
-  "Cancel or Esc of an earlier modal was handed over while another one is open": 137,
-  "the field of an earlier modal was handed over while another one is open": 81,
-  "the answer to a write was lost after its handler had run": 198,
-  "the answer to a write was lost while a finding was shown": 116,
-  "a callback was handed over in the turn in which its screen was left": 135,
-  "Create token was sent": 338,
-  "a revocation was sent": 207,
-  "Create token or the confirmation of a revocation was handed over after its modal was cancelled or its screen was left": 166,
+  "Revalidate of an earlier modal was handed over while another one is open": 66,
+  "the confirmation of an earlier question was handed over while another one is open": 37,
+  "a reset was sent": 316,
+  "an import was sent": 205,
+  "the sample was loaded from Onboarding": 271,
+  "Settings was opened while a write was under way": 413,
+  "the assessments were opened while a write was under way": 582,
+  "a finding was opened while a write of another screen was under way": 178,
+  "the confirmation of an import or a reset was handed over after its modal was cancelled or its screen was left": 171,
+  "Cancel or Esc of an earlier modal was handed over while another one is open": 139,
+  "the field of an earlier modal was handed over while another one is open": 83,
+  "the answer to a write was lost after its handler had run": 203,
+  "the answer to a write was lost while a finding was shown": 119,
+  "a callback was handed over in the turn in which its screen was left": 140,
+  "Create token was sent": 346,
+  "a revocation was sent": 213,
+  "Create token or the confirmation of a revocation was handed over after its modal was cancelled or its screen was left": 171,
 };
 
 test(
