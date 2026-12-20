@@ -6,6 +6,7 @@ import type { JiraClient, Permission, RequestJira } from "../../src/adapters/jir
 import { JiraError, createJiraClient } from "../../src/adapters/jira";
 import type { KvLike } from "../../src/adapters/kv-types";
 import { StoredValueError, openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-repo";
+import { CI_ACTOR_ID } from "../../src/app/ci-actor";
 import { ConcurrencyError, ImmutableRecordError, UnstorableValueError, type Repository } from "../../src/app/repository";
 import type { Remediation } from "../../src/app/types";
 import { hashJson } from "../../src/engine/canonical";
@@ -197,6 +198,7 @@ test.each<{ name: string; context: RequestLike["context"] }>([
   { name: "no project", context: { accountId: "synthetic-account-1", extension: {} } },
   { name: "no account", context: { extension: { project: { id: "10000" } } } },
   { name: "an empty account id", context: { accountId: "", extension: { project: { id: "10000" } } } },
+  { name: "the account id of the actor of the CI pipeline", context: { accountId: CI_ACTOR_ID, extension: { project: { id: "10000" } } } },
   { name: "a project id that is no number", context: { accountId: "synthetic-account-1", extension: { project: { id: "10 OR 1" } } } },
 ])("missing project context: $name", async ({ context }) => {
   const at = site();
@@ -204,6 +206,18 @@ test.each<{ name: string; context: RequestLike["context"] }>([
   expect(await HANDLERS.loadSample(at.as(ADMIN, jira.client), { payload: {}, context })).toEqual(failure("FORBIDDEN", NO_PROJECT));
   // Jira is not asked about a project that the context does not name.
   expect(jira.calls).toEqual([]);
+});
+
+// K7: the history and the check runs name the CI pipeline by its actor, so no user
+// acts with that account id, and what a user writes is never shown as the pipeline.
+test("a Run check whose context has the account id of the actor of the CI pipeline is refused, and writes nothing", async () => {
+  const at = site();
+  const { findingOf } = await loadedSample(at);
+  const findingId = findingOf("case-t");
+  const before = await HANDLERS.getFinding(at.as(ADMIN), request({ findingId }));
+
+  expect(await HANDLERS.runCheck(at.as(ADMIN), request({ findingId }, "10000", CI_ACTOR_ID))).toEqual(failure("FORBIDDEN", NO_PROJECT));
+  expect(await HANDLERS.getFinding(at.as(ADMIN), request({ findingId }))).toEqual(before);
 });
 
 // IMP-10
