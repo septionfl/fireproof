@@ -4760,6 +4760,40 @@ test("the assessments of the CI gate are read again after a reset whose answer i
   expect(logged).toHaveBeenCalledWith(expect.stringContaining("resetDemo"), expect.any(Error));
 });
 
+// A list that was read before the end of a
+// dataset write may name assessments that are gone. From the end of the write until the reading
+// after it has come, the section shows no id.
+test("the assessments of the CI gate that were read before a reset whose answer is lost are not shown while they are read again", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  const sampleId = await idOfTheLoadedSample(page);
+  await showsSettings(page);
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc(), "Code")).toContain(sampleId);
+  });
+  press(page, "Reset demo data");
+  await shows(page, RESET_QUESTION);
+  const resetting = holdNextAndLoseItsAnswer("resetDemo");
+  pressIn(elementsOf(page.doc(), "ModalFooter")[0] ?? modalOf(page), "Reset demo data");
+  await vi.waitFor(() => {
+    expect(resetting.hasItsCall()).toBe(true);
+  });
+  const listing = holdNext("listAssessments");
+
+  await resetting.lose();
+
+  await vi.waitFor(() => {
+    expect(listing.hasItsCall()).toBe(true);
+  });
+  expect(errorsOf(page)).toEqual([COULD_NOT_COMPLETE]);
+  expect(textsOf(page.doc(), "Code")).not.toContain(sampleId);
+  listing.release();
+  await callsOfThisTurnAreSent();
+  expect(textsOf(page.doc(), "Code")).not.toContain(sampleId);
+  expect(logged).toHaveBeenCalledWith(expect.stringContaining("resetDemo"), expect.any(Error));
+});
+
 // A token write is the one write of the app while it is under way.
 test("while a token is being created the other writes of the app wait, and so does the button of the token", async () => {
   const page = openApp(ADMIN);

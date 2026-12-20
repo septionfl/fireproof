@@ -25,14 +25,16 @@ function lineOf(token: CiTokenState): string {
   }
 }
 
-// A reading of the state of the token, and how many writes of the token had ended when it began.
-type Reading = { afterWrites: number; gate: Loaded<CiGateView> };
+// A reading, and how many writes that can change what it read had ended when it began: the writes
+// of the token for the state of the token, and the sample, an import and a reset for the list.
+type Reading<T> = { afterWrites: number; read: Loaded<T> };
 
-// A reading that began before the end of the last write of the
-// token is of a state that may be gone, also when another Settings sent that write. Until the
-// reading after it has come, the section shows no state and offers no button of the token.
-function gateOf(reading: Reading, tokenWritesEnded: number): Loaded<CiGateView> {
-  return reading.afterWrites === tokenWritesEnded ? reading.gate : { status: "loading" };
+// A reading that began before the end of the last of those writes is
+// of a state that may be gone, also when another screen sent that write. Until the reading after it
+// has come, the section shows no state and offers no button of the token, and shows
+// no id of an assessment.
+function currentOf<T>(reading: Reading<T>, writesEnded: number): Loaded<T> {
+  return reading.afterWrites === writesEnded ? reading.read : { status: "loading" };
 }
 
 type Props = {
@@ -48,28 +50,29 @@ type Props = {
 // T2: the assessments of the active generation with their ids, which
 // a pipeline names in its query.
 export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesEnded }: Props) {
-  const [reading, setReading] = useState<Reading>({ afterWrites: tokenWritesEnded, gate: { status: "loading" } });
-  const [list, setList] = useState<Loaded<AssessmentListItem[]>>({ status: "loading" });
+  const [reading, setReading] = useState<Reading<CiGateView>>({ afterWrites: tokenWritesEnded, read: { status: "loading" } });
+  const [listReading, setListReading] = useState<Reading<AssessmentListItem[]>>({ afterWrites: datasetWritesEnded, read: { status: "loading" } });
   const [failure, setFailure] = useState<string | undefined>(undefined);
   // The token is kept only while its modal is open (it is shown once).
   // As with the other modals, each opening is a session, so a Done or an Esc of an earlier one leaves it open.
   const [shownToken, setShownToken] = useState<{ session: number; token: string } | undefined>(undefined);
   const tokensShown = useRef(0);
   // What a callback asks: the state of the token now, not the one of the document of its click.
-  const readingNow = useRef<Reading>(reading);
+  const readingNow = useRef<Reading<CiGateView>>(reading);
   const isThere = useIsThere();
   const revoke = useWriteModal(writes);
-  const gate = gateOf(reading, tokenWritesEnded);
+  const gate = currentOf(reading, tokenWritesEnded);
+  const list = currentOf(listReading, datasetWritesEnded);
 
   function gateNow(): Loaded<CiGateView> {
-    return gateOf(readingNow.current, writes.tokenWritesEnded);
+    return currentOf(readingNow.current, writes.tokenWritesEnded);
   }
 
   useEffect(() => {
     let isCurrent = true;
     load<CiGateView>("getCiGate", undefined, (settled) => {
       if (isCurrent) {
-        const read = { afterWrites: tokenWritesEnded, gate: settled };
+        const read = { afterWrites: tokenWritesEnded, read: settled };
         readingNow.current = read;
         setReading(read);
       }
@@ -85,7 +88,7 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesE
     let isCurrent = true;
     load<AssessmentListItem[]>("listAssessments", undefined, (settled) => {
       if (isCurrent) {
-        setList(settled);
+        setListReading({ afterWrites: datasetWritesEnded, read: settled });
       }
     });
     return () => {
