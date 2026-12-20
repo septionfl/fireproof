@@ -189,7 +189,8 @@ const NoPayloadSchema = z.strictObject({});
 // @forge/resolver gives a handler {} in the place of a payload that is false or
 // missing, so only a payload that says so confirms a reset.
 const ConfirmedSchema = z.strictObject({ confirm: z.literal(true) });
-const AssessmentIdSchema = z.string().regex(/^a_[0-9a-f]{32}$/);
+// The CI gate takes an assessment id of the same form.
+export const AssessmentIdSchema = z.string().regex(/^a_[0-9a-f]{32}$/);
 const FindingIdSchema = z.string().regex(/^f_[0-9a-f]{32}$/);
 
 // For an envelope that is too large. The two handlers that take a document keep the

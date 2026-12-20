@@ -1,0 +1,140 @@
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+
+import { z } from "zod";
+
+import { KeyExistsError, type KvLike } from "../adapters/kv-types";
+import { StoredValueError } from "../adapters/kvs-repo";
+import type { CiTokenState } from "../resolvers/views";
+
+// The prefix lets secret scanning recognise a token; the rest is 32 random bytes.
+const TOKEN_PREFIX = "cg1_";
+const BEARER = /^Bearer (cg1_[A-Za-z0-9_-]{43})$/;
+
+// Why a token was not accepted. The gate answers every reason alike; the reason
+// goes to the log only.
+export type NotAcceptedReason = "NO_SINGLE_HEADER" | "MALFORMED" | "UNKNOWN" | "NOT_ACTIVE" | "UNREADABLE";
+
+export class TokenNotAcceptedError extends Error {
+  readonly reason: NotAcceptedReason;
+
+  constructor(reason: NotAcceptedReason) {
+    super(`The token was not accepted: ${reason}.`);
+    this.name = "TokenNotAcceptedError";
+    this.reason = reason;
+  }
+}
+
+export class TokenAlreadyActiveError extends Error {
+  constructor() {
+    super("A token is already active. Revoke it before you create a new one.");
+    this.name = "TokenAlreadyActiveError";
+  }
+}
+
+// The project of a token has the form that resolveCaller takes.
+const TokenRecordSchema = z.strictObject({ projectId: z.string().regex(/^\d+$/), createdAt: z.iso.datetime() });
+const ProjectRecordSchema = z.strictObject({ tokenHash: z.string().regex(/^[0-9a-f]{64}$/), createdAt: z.iso.datetime() });
+
+// Both keys are outside v1:p:, so the query of the connector and a reset of the
+// project leave them alone.
+function tokenKeyOf(tokenHash: string): string {
+  return `v1:ci:token:${tokenHash}`;
+}
+
+function projectKeyOf(projectId: string): string {
+  return `v1:ci:project:${projectId}`;
+}
+
+function hashOf(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+export function newCiToken(): string {
+  return `${TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
+}
+
+// Nothing is read before the header has the form of a token (T1).
+export function tokenOfHeaders(headers: Record<string, string[]>): string {
+  const values = Object.entries(headers)
+    .filter(([name]) => name.toLowerCase() === "authorization")
+    .flatMap(([, given]) => given);
+  if (values.length !== 1) {
+    throw new TokenNotAcceptedError("NO_SINGLE_HEADER");
+  }
+  const [value] = values;
+  const token = BEARER.exec(value)?.[1];
+  if (token === undefined) {
+    throw new TokenNotAcceptedError("MALFORMED");
+  }
+  return token;
+}
+
+export async function tokenStateOf(kv: KvLike, projectId: string): Promise<CiTokenState> {
+  const key = projectKeyOf(projectId);
+  const stored = await kv.get(key);
+  if (stored === undefined) {
+    return { state: "NONE" };
+  }
+  const record = ProjectRecordSchema.safeParse(stored);
+  if (!record.success) {
+    throw new StoredValueError(key);
+  }
+  return { state: "ACTIVE", createdAt: record.data.createdAt };
+}
+
+// One token a project. The key of the project is claimed first, so of two creates
+// only one stores a token.
+export async function createToken(kv: KvLike, projectId: string, token: string, createdAt: string): Promise<void> {
+  const tokenHash = hashOf(token);
+  try {
+    await kv.set(projectKeyOf(projectId), { tokenHash, createdAt }, { failIfExists: true });
+  } catch (error: unknown) {
+    if (error instanceof KeyExistsError) {
+      throw new TokenAlreadyActiveError();
+    }
+    throw error;
+  }
+  await kv.set(tokenKeyOf(tokenHash), { projectId, createdAt });
+}
+
+// The key of the project goes first, and the check needs both keys, so the token is
+// revoked from the first delete on. A record that cannot be read is deleted too; a
+// token key left behind is never accepted.
+export async function revokeToken(kv: KvLike, projectId: string): Promise<void> {
+  const key = projectKeyOf(projectId);
+  const stored = await kv.get(key);
+  if (stored === undefined) {
+    return;
+  }
+  await kv.delete(key);
+  const record = ProjectRecordSchema.safeParse(stored);
+  if (record.success) {
+    await kv.delete(tokenKeyOf(record.data.tokenHash));
+  }
+}
+
+// The lookup by hash tells nothing by its time, since a caller controls only
+// the preimage; the hashes are compared in constant time all the same.
+export async function projectOfToken(kv: KvLike, token: string): Promise<string> {
+  const tokenHash = hashOf(token);
+  const stored = await kv.get(tokenKeyOf(tokenHash));
+  if (stored === undefined) {
+    throw new TokenNotAcceptedError("UNKNOWN");
+  }
+  const record = TokenRecordSchema.safeParse(stored);
+  if (!record.success) {
+    throw new TokenNotAcceptedError("UNREADABLE");
+  }
+  const active = await kv.get(projectKeyOf(record.data.projectId));
+  if (active === undefined) {
+    throw new TokenNotAcceptedError("NOT_ACTIVE");
+  }
+  const project = ProjectRecordSchema.safeParse(active);
+  if (!project.success) {
+    throw new TokenNotAcceptedError("UNREADABLE");
+  }
+  if (!timingSafeEqual(Buffer.from(project.data.tokenHash, "hex"), Buffer.from(tokenHash, "hex"))) {
+    throw new TokenNotAcceptedError("NOT_ACTIVE");
+  }
+  return record.data.projectId;
+}

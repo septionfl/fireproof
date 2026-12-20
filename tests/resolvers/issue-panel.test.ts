@@ -51,8 +51,8 @@ test("the function of the panel is the third function of the manifest, and its k
   const end = lines.findIndex((line, index) => index > start && /^ {0,2}\S/.test(line));
   const keys = lines.slice(start + 1, end).flatMap((line) => /^ {4}- key: (\S+)$/.exec(line)?.slice(1) ?? []);
 
-  // The two functions of the connector come after it.
-  expect(keys).toEqual(["resolver", "rovo-status", "issue-panel", "connector-change", "connector-task"]);
+  // The two functions of the connector come after it: the one of the CI gate.
+  expect(keys).toEqual(["resolver", "rovo-status", "issue-panel", "connector-change", "connector-task", "ci-gate"]);
   expect(keys.filter((key) => key.length > 23)).toEqual([]);
 });
 

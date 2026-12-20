@@ -1,0 +1,163 @@
+import { z } from "zod";
+
+import type { KvLike } from "../adapters/kv-types";
+import { StoredValueError, openKvsRepository } from "../adapters/kvs-repo";
+import { NotFoundError, getAssessmentView } from "../app/assessment";
+import { RepositoryError } from "../app/repository";
+import type { Verdict } from "../engine/types";
+import { AssessmentIdSchema } from "../resolvers/handlers";
+import { TokenNotAcceptedError, projectOfToken, tokenOfHeaders, type NotAcceptedReason } from "./tokens";
+
+// The static outputs for GET, which manifest.yml names under the web trigger. The
+// letters of a failing gate are its blocking verdicts in the order CONFLICT, REVALIDATE, UNKNOWN.
+export const CI_GATE_OUTPUTS = [
+  "gate-pass",
+  "gate-fail-c",
+  "gate-fail-r",
+  "gate-fail-u",
+  "gate-fail-cr",
+  "gate-fail-cu",
+  "gate-fail-ru",
+  "gate-fail-cru",
+  "input-invalid",
+  "unauthorized",
+  "not-found",
+  "method-not-allowed",
+  "stored-data-unreadable",
+  "could-not-complete",
+] as const;
+
+export type CiGateOutput = (typeof CI_GATE_OUTPUTS)[number];
+
+// What the platform sends back for a static web trigger is the output that the key names.
+export type StaticAnswer = { outputKey: CiGateOutput };
+
+export type GateLogLine = { handler: "ciGate"; output: CiGateOutput; error?: string; reason?: NotAcceptedReason; key?: string };
+
+export type GateDeps = { kv: KvLike; now: () => string; log: (line: GateLogLine) => void };
+
+// The verdicts of the groups NEEDS_ACTION and NEEDS_CONTEXT (src/engine/group.ts),
+// in gate output order. A static output is fixed text, so every set of them has its own output.
+const BLOCKING: { verdict: Verdict; letter: string }[] = [
+  { verdict: "CONFLICT", letter: "c" },
+  { verdict: "REVALIDATE", letter: "r" },
+  { verdict: "UNKNOWN", letter: "u" },
+];
+
+const FAILING = new Map<string, CiGateOutput>([
+  ["c", "gate-fail-c"],
+  ["r", "gate-fail-r"],
+  ["u", "gate-fail-u"],
+  ["cr", "gate-fail-cr"],
+  ["cu", "gate-fail-cu"],
+  ["ru", "gate-fail-ru"],
+  ["cru", "gate-fail-cru"],
+]);
+
+export function gateOutputOf(verdicts: readonly Verdict[]): CiGateOutput {
+  const letters = BLOCKING.filter(({ verdict }) => verdicts.includes(verdict))
+    .map(({ letter }) => letter)
+    .join("");
+  return FAILING.get(letters) ?? "gate-pass";
+}
+
+// The request of a web trigger (@forge/api 8.6.1, WebTriggerRequest). Forge puts more fields on it
+// than the type names, so the schema reads the fields that the gate uses and lets the others be,
+// as the connector does for the request of the connector.
+const WebTriggerRequestSchema = z.object({
+  method: z.string(),
+  headers: z.record(z.string(), z.array(z.string())).optional(),
+  queryParameters: z.record(z.string(), z.array(z.string())).optional(),
+});
+
+// The project never comes from the query, so a query with anything but one
+// assessment fails validation.
+const QuerySchema = z.strictObject({ assessmentId: z.tuple([AssessmentIdSchema]) });
+
+class UnexpectedRequestError extends Error {
+  constructor() {
+    super("The request is not of the form of a web trigger request.");
+    this.name = "UnexpectedRequestError";
+  }
+}
+
+// "no write" is held by the storage of the gate, not by which methods it calls.
+class GateDoesNotWrite extends RepositoryError {
+  constructor(key: string) {
+    super(key, `The CI gate does not write ${key}.`);
+    this.name = "GateDoesNotWrite";
+  }
+}
+
+// The connector has the same storage (src/connector/read.ts), which is not exported, and its code
+// is frozen.
+function withoutWrites(kv: KvLike): KvLike {
+  return {
+    get: (key) => kv.get(key),
+    set: (key) => Promise.reject(new GateDoesNotWrite(key)),
+    delete: (key) => Promise.reject(new GateDoesNotWrite(key)),
+  };
+}
+
+async function gateOf(deps: GateDeps, request: unknown): Promise<CiGateOutput> {
+  const parsed = WebTriggerRequestSchema.safeParse(request);
+  if (!parsed.success) {
+    throw new UnexpectedRequestError();
+  }
+  if (parsed.data.method !== "GET") {
+    return "method-not-allowed";
+  }
+  const projectId = await projectOfToken(deps.kv, tokenOfHeaders(parsed.data.headers ?? {}));
+  const query = QuerySchema.safeParse(parsed.data.queryParameters ?? {});
+  if (!query.success) {
+    return "input-invalid";
+  }
+  const [assessmentId] = query.data.assessmentId;
+  // Only a reset draws a generation, and the gate never resets.
+  const repo = await openKvsRepository(withoutWrites(deps.kv), projectId, () => {
+    throw new GateDoesNotWrite(`v1:p:${projectId}:generation`);
+  });
+  // Plan refinement 28: the verdict that the page shows now, not the recorded one.
+  const view = await getAssessmentView({ repo, now: deps.now }, assessmentId);
+  if (view === undefined) {
+    return "not-found";
+  }
+  return gateOutputOf(view.findings.map(({ live }) => live.verdict));
+}
+
+function outputOfError(error: unknown): CiGateOutput {
+  if (error instanceof TokenNotAcceptedError) {
+    return "unauthorized";
+  }
+  if (error instanceof NotFoundError) {
+    return "not-found";
+  }
+  if (error instanceof StoredValueError) {
+    return "stored-data-unreadable";
+  }
+  return "could-not-complete";
+}
+
+// Errors are mapped to an output here and nowhere else, and every failure is logged once: its
+// output, the name of its error, and the key of an error of the repository, which is under v1:p:.
+// Nothing of the token.
+export async function answerGate(deps: GateDeps, request: unknown): Promise<StaticAnswer> {
+  let output: CiGateOutput;
+  try {
+    output = await gateOf(deps, request);
+  } catch (error: unknown) {
+    output = outputOfError(error);
+    deps.log({
+      handler: "ciGate",
+      output,
+      error: error instanceof Error ? error.name : typeof error,
+      ...(error instanceof TokenNotAcceptedError ? { reason: error.reason } : {}),
+      ...(error instanceof RepositoryError ? { key: error.key } : {}),
+    });
+    return { outputKey: output };
+  }
+  if (!output.startsWith("gate-")) {
+    deps.log({ handler: "ciGate", output });
+  }
+  return { outputKey: output };
+}

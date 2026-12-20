@@ -154,3 +154,12 @@ export function recoveryOf(remediation: Remediation | undefined, pendingTimeoutM
       return undefined;
   }
 }
+
+// Whether a project has a token for the CI gate. The token itself is never read back.
+export type CiTokenState = { state: "NONE" } | { state: "ACTIVE"; createdAt: string };
+
+// The URL of the gate is for those who may manage the token.
+export type CiGateView = { canManage: false; token: CiTokenState } | { canManage: true; url: string; token: CiTokenState };
+
+// The one answer that holds the token.
+export type CreatedCiToken = { token: string; createdAt: string };
