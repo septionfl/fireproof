@@ -66,8 +66,16 @@ export function scanKey(connectionId: string, scanId: string): string {
 // time, and not one after another.
 const KEYS_AT_A_TIME = 10;
 
+// Every key of a group is done, or
+// has failed, before the next group begins and before a failure is thrown. A delete that is still
+// under way when its function ends can go on after it (Forge, Node.js runtime), after the lease is
+// given back, and delete what a later change stored under that key.
 export async function forEachKey(keys: readonly string[], act: (key: string) => Promise<void>): Promise<void> {
   for (let start = 0; start < keys.length; start += KEYS_AT_A_TIME) {
-    await Promise.all(keys.slice(start, start + KEYS_AT_A_TIME).map(act));
+    const outcomes = await Promise.allSettled(keys.slice(start, start + KEYS_AT_A_TIME).map(act));
+    const failed = outcomes.find((outcome): outcome is PromiseRejectedResult => outcome.status === "rejected");
+    if (failed !== undefined) {
+      throw failed.reason;
+    }
   }
 }

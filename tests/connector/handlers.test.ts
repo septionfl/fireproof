@@ -934,6 +934,53 @@ test("a DELETED after 62 tombstones ends within 25 seconds at 400 ms for every o
   expect(keysOf(connector.kv).filter((key) => !key.startsWith(TOMBSTONES_OF_CONNECTION_1))).toEqual([]);
 });
 
+// A record that earlier DELETED did not
+// clear has seen none of their tombstones. Whether a DELETED came after its CREATED is known at the
+// first tombstone that counts against it, so the reads stop there. In 0bb6f1f the DELETED read
+// every tombstone first: after 62 it took 34.8 seconds, as the reviewer took 400 ms for every
+// operation.
+test("a DELETED after 62 tombstones that the dead record has not seen ends within 25 seconds at 400 ms for every operation, and clears the state", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  const start = Date.parse(START_OF_THE_SLOW_CHANGE);
+  await connector.kv.set(connectionKeyOf("connection-1"), { connectionId: "connection-1", taskId: TASK_1, generation: GENERATION_1, createdAt: start - 120 * 1000, tombstonesSeen: 0 });
+  await connector.kv.set(`v1:twg:task:${TASK_1}`, { taskId: TASK_1, connection: sha256("connection-1"), taskType: "entity_ingestion_full" });
+  await tombstonesOfEarlierDeleted(connector.kv, 62, start - 100 * 1000);
+  const slow = slowConnectorOf(connector, START_OF_THE_SLOW_CHANGE, 400);
+
+  expect(await onConnectionChange(slow.deps, change("DELETED"))).toEqual({ success: true });
+
+  expect(slow.elapsed()).toBeLessThan(25 * 1000);
+  expect(connector.kv.entries().get(tombstoneKeyOf("connection-1", 62))).toEqual({ id: "deleted-1", deletedAt: start });
+  expect(keysOf(connector.kv).filter((key) => !key.startsWith(TOMBSTONES_OF_CONNECTION_1))).toEqual([]);
+});
+
+// The same after 22 tombstones, with the lease of
+// the window before free 10 seconds after the start. The DELETED writes its tombstone, and gets
+// the lease at its third try, its last. The reviewer had it end 25.2 seconds after its start.
+test("a DELETED after 22 tombstones that the dead record has not seen, which gets the lease of the window before at its last try, ends within 25 seconds at 400 ms for every operation", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  const start = Date.parse(START_OF_THE_SLOW_CHANGE);
+  await connector.kv.set(connectionKeyOf("connection-1"), { connectionId: "connection-1", taskId: TASK_1, generation: GENERATION_1, createdAt: start - 120 * 1000, tombstonesSeen: 0 });
+  await connector.kv.set(`v1:twg:task:${TASK_1}`, { taskId: TASK_1, connection: sha256("connection-1"), taskType: "entity_ingestion_full" });
+  await tombstonesOfEarlierDeleted(connector.kv, 22, start - 100 * 1000);
+  await connector.kv.setExpiring(leaseKeyOf("connection-1", WINDOW_OF_MIDNIGHT - 1), { owner: "a run of the window before", until: start + 10 * 1000 }, { hours: 1 });
+  const slow = slowConnectorOf(connector, START_OF_THE_SLOW_CHANGE, 400);
+  const pauses: number[] = [];
+  const countsItsPauses: ConnectorDeps = {
+    ...slow.deps,
+    pause: (ms) => {
+      pauses.push(ms);
+      return slow.deps.pause(ms);
+    },
+  };
+
+  expect(await onConnectionChange(countsItsPauses, change("DELETED"))).toEqual({ success: true });
+
+  expect(pauses).toEqual([2000, 2000]);
+  expect(slow.elapsed()).toBeLessThan(25 * 1000);
+  expect(keysOf(connector.kv).filter((key) => !key.startsWith(TOMBSTONES_OF_CONNECTION_1))).toEqual([leaseKeyOf("connection-1", WINDOW_OF_MIDNIGHT - 1)]);
+});
+
 // The search for the empty place and the writes of the tombstone end
 // when the tries of the lease end, 12 seconds after the start of the DELETED. Here the storage
 // answers every operation after 3 seconds.
@@ -978,6 +1025,129 @@ test("a DELETED whose tombstone is stored after the end of the tries of the leas
   expect(triesOfTheLease).toEqual([]);
   expect(connector.lines).toEqual([{ handler: "onConnectionChange", error: "OutOfTime" }]);
   await expectNoLiveConnection(connector);
+});
+
+// The clock of a change that begins at MIDNIGHT, and moves by its pauses and by what a test has its
+// storage take. elapsed: the milliseconds since MIDNIGHT.
+function clockOfAChange(): { now: () => string; pause: (ms: number) => Promise<void>; moveTo: (elapsed: number) => void; elapsed: () => number } {
+  const start = Date.parse(MIDNIGHT);
+  let time = start;
+  return {
+    now: () => new Date(time).toISOString(),
+    pause: (ms) => {
+      time += ms;
+      return Promise.resolve();
+    },
+    moveTo: (elapsed) => {
+      time = start + elapsed;
+    },
+    elapsed: () => time - start,
+  };
+}
+
+// The time is looked at before every
+// get of the search for the empty place and of the read of a place after a refusal, also before a
+// get that tries a failed one again, and a try again ends with OutOfTime. In 0bb6f1f the first
+// read of place 0 failed 11.9 seconds after the start, and its try again began at 12.1 seconds.
+test("a DELETED whose first read of a place fails 11.9 seconds after its start begins no get after the end of its tries, and fails without its tombstone", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  const clock = clockOfAChange();
+  const getsBeginAt: number[] = [];
+  const deps: ConnectorDeps = {
+    ...connector.deps,
+    now: clock.now,
+    pause: clock.pause,
+    kv: {
+      ...connector.kv,
+      async get(key) {
+        getsBeginAt.push(clock.elapsed());
+        if (getsBeginAt.length === 1) {
+          clock.moveTo(11_900);
+          throw storageOutage(503);
+        }
+        return connector.kv.get(key);
+      },
+    },
+  };
+
+  expect(await onConnectionChange(deps, change("DELETED"))).toEqual(COULD_NOT_COMPLETE);
+
+  expect(getsBeginAt).toEqual([0]);
+  expect(clock.elapsed()).toBeLessThan(25 * 1000);
+  expect(connector.lines).toEqual([{ handler: "onConnectionChange", error: "OutOfTime" }]);
+  expect(keysOf(connector.kv).filter((key) => key.startsWith(TOMBSTONES_OF_CONNECTION_1))).toEqual([]);
+});
+
+// The write of the tombstone is stored, and its
+// answer fails 11.7 seconds after the start. The write of the same place again is refused 12.15
+// seconds after the start; in 0bb6f1f the DELETED then began to read the place.
+test("a DELETED whose stored write loses its answer and is refused again after the end of its tries does not read the place, and its connection is gone", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  const clock = clockOfAChange();
+  const getsBeginAt: number[] = [];
+  let writes = 0;
+  const deps: ConnectorDeps = {
+    ...connector.deps,
+    now: clock.now,
+    pause: clock.pause,
+    kv: {
+      ...connector.kv,
+      async get(key) {
+        getsBeginAt.push(clock.elapsed());
+        return connector.kv.get(key);
+      },
+      async set(key, value, opts) {
+        if (!key.startsWith(TOMBSTONES_OF_CONNECTION_1)) {
+          await connector.kv.set(key, value, opts);
+          return;
+        }
+        writes += 1;
+        clock.moveTo(writes === 1 ? 11_700 : 12_150);
+        await connector.kv.set(key, value, opts);
+        throw storageOutage(503);
+      },
+    },
+  };
+
+  expect(await onConnectionChange(deps, change("DELETED"))).toEqual(COULD_NOT_COMPLETE);
+
+  expect(getsBeginAt).toEqual([0]);
+  expect(clock.elapsed()).toBeLessThan(25 * 1000);
+  expect(connector.lines).toEqual([{ handler: "onConnectionChange", error: "OutOfTime" }]);
+  expect(connector.kv.entries().get(tombstoneKeyOf("connection-1"))).toEqual({ id: "deleted-1", deletedAt: Date.parse(MIDNIGHT) });
+  await expectNoLiveConnection(connector);
+});
+
+// Every read of a place fails, the first 11.9
+// seconds after the start and every other 7 seconds after it began. In 0bb6f1f the tries again
+// began at 12.1 and 19.3 seconds, and the DELETED ended 26.3 seconds after its start.
+test("a DELETED whose reads of a place stay slow and fail begins no get after the end of its tries, and ends within 25 seconds", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  const clock = clockOfAChange();
+  const getsBeginAt: number[] = [];
+  const deps: ConnectorDeps = {
+    ...connector.deps,
+    now: clock.now,
+    pause: clock.pause,
+    kv: {
+      ...connector.kv,
+      get() {
+        getsBeginAt.push(clock.elapsed());
+        clock.moveTo(getsBeginAt.length === 1 ? 11_900 : clock.elapsed() + 7000);
+        return Promise.reject(storageOutage(503));
+      },
+    },
+  };
+
+  expect(await onConnectionChange(deps, change("DELETED"))).toEqual(COULD_NOT_COMPLETE);
+
+  expect(getsBeginAt).toEqual([0]);
+  expect(clock.elapsed()).toBeLessThan(25 * 1000);
+  expect(connector.lines).toEqual([{ handler: "onConnectionChange", error: "OutOfTime" }]);
+  expect(keysOf(connector.kv).filter((key) => key.startsWith(TOMBSTONES_OF_CONNECTION_1))).toEqual([]);
 });
 
 // And after every pause. Here every pause ends 5
@@ -1157,6 +1327,109 @@ test.each([
 
   expect(keysOf(connector.kv)).toEqual([connectionKeyOf("connection-1"), scanKeyOf("connection-1", "scan-1"), `v1:twg:task:${TASK_2}`, tombstoneKeyOf("connection-1")].sort());
   expect(connector.lines.filter((line) => line.handler === "onConnectionChange")).toEqual([{ handler: "onConnectionChange", error: "ForgeKvsError" }]);
+});
+
+// Lets every step that is not held at a gate go as far as it can.
+async function afterEveryStepThatCanGoOn(): Promise<void> {
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
+// The clearing of connection-1 by a change whose delete of the number of the last run is held at
+// a gate, and whose delete of a shard of 5.0.0 in the same 10 keys fails.
+function withADeleteHeldAndOneThatFails(connector: Connector, deleteOfTheRunSequence: Gate): ConnectorDeps {
+  const failing = shardKeysOfVersion5Of("connection-1")[7];
+  return {
+    ...connector.deps,
+    kv: {
+      ...connector.kv,
+      async delete(key) {
+        if (key === runSequenceKeyOf("connection-1")) {
+          await deleteOfTheRunSequence.pass();
+        }
+        if (key === failing) {
+          throw storageOutage(503);
+        }
+        await connector.kv.delete(key);
+      },
+    },
+  };
+}
+
+// The keys of a clearing that are
+// deleted together are all done, or failed, before the clearing goes on or stops. A failure is
+// thrown after the others are done, so the lease is held until then. In 0bb6f1f the first failure
+// ended the clearing, and the change gave the lease back while the delete of the number of the
+// last run was still under way.
+test("a clearing whose delete of a shard fails while the delete of the number of the last run is held holds the lease until that delete is done", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  await taskRunner(connector.deps, run("scan-1", "execution-1"));
+  await Promise.all(shardKeysOfVersion5Of("connection-1").map((key) => connector.kv.set(key, { "a document of 5.0.0": { digest: "a digest", sequence: 1 } })));
+  const deleteOfTheRunSequence = gate();
+
+  const deleted = onConnectionChange(withADeleteHeldAndOneThatFails(connector, deleteOfTheRunSequence), change("DELETED"));
+  await deleteOfTheRunSequence.reached;
+  await afterEveryStepThatCanGoOn();
+
+  expect(await Promise.race([deleted.then(() => "answered"), afterEveryStepThatCanGoOn().then(() => "at work")])).toBe("at work");
+  expect(keysOf(connector.kv)).toContain(leaseKeyOf("connection-1", WINDOW_OF_MIDNIGHT));
+  deleteOfTheRunSequence.open();
+  expect(await deleted).toEqual(COULD_NOT_COMPLETE);
+  expect(connector.lines.filter((line) => line.handler === "onConnectionChange")).toEqual([{ handler: "onConnectionChange", error: "ForgeKvsError" }]);
+  expect(keysOf(connector.kv)).not.toContain(leaseKeyOf("connection-1", WINDOW_OF_MIDNIGHT));
+  expect(keysOf(connector.kv)).not.toContain(runSequenceKeyOf("connection-1"));
+  expect(keysOf(connector.kv)).toContain(connectionKeyOf("connection-1"));
+});
+
+// The order that the reviewer reproduced. A
+// DELETED wrote its tombstone, and its read of the record failed, so the state of the connection
+// stayed. 61 seconds later CREATED A cleared that state; its delete of the number of the last run
+// was held, and the delete of a shard failed. In 0bb6f1f A gave the lease back, CREATED B stored
+// the connection again, a run of B stored its number, and the held delete of A then removed it:
+// the next run, by a clock 500 ms behind, sent a smaller number. B now waits for the lease until
+// every delete of A is done.
+test("a CREATED that comes while the delete of the number of the last run by an earlier CREATED is held waits for it, and the number of its runs does not go back", async () => {
+  const connector = connectorOf(findingsForGraph(1));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  await taskRunner(connector.deps, run("scan-1", "execution-1"));
+  await Promise.all(shardKeysOfVersion5Of("connection-1").map((key) => connector.kv.set(key, { "a document of 5.0.0": { digest: "a digest", sequence: 1 } })));
+  const readOfTheRecordFails: ConnectorDeps = {
+    ...connector.deps,
+    kv: {
+      ...connector.kv,
+      async get(key) {
+        if (key === connectionKeyOf("connection-1")) {
+          throw storageOutage(503);
+        }
+        return connector.kv.get(key);
+      },
+    },
+  };
+  expect(await onConnectionChange(readOfTheRecordFails, change("DELETED"))).toEqual(COULD_NOT_COMPLETE);
+  connector.at("2026-12-18T00:01:01.000Z");
+  const deleteOfTheRunSequence = gate();
+  const pauseOfB = gate();
+
+  const a = onConnectionChange(withADeleteHeldAndOneThatFails(connector, deleteOfTheRunSequence), change("CREATED"));
+  await deleteOfTheRunSequence.reached;
+  await afterEveryStepThatCanGoOn();
+  const b = onConnectionChange({ ...connector.deps, pause: () => pauseOfB.pass() }, change("CREATED"));
+
+  expect(await Promise.race([pauseOfB.reached.then(() => "B waits for the lease"), b.then(() => "B is connected")])).toBe("B waits for the lease");
+  deleteOfTheRunSequence.open();
+  expect(await a).toEqual(COULD_NOT_COMPLETE);
+  pauseOfB.open();
+  expect(await b).toEqual({ success: true });
+  expect(connector.kv.entries().get(connectionKeyOf("connection-1"))).toMatchObject({ taskId: TASK_2, createdAt: Date.parse("2026-12-18T00:01:01.000Z") });
+  connector.at("2026-12-18T00:01:30.000Z");
+  expect(await taskRunner(connector.deps, run("scan-of-B-1", "execution-of-B-1", TASK_2))).toEqual({ success: true });
+  const numberOfTheFirstRun = connector.graph.requests.setObjects.at(-1)?.objects[0]?.updateSequenceNumber ?? Number.POSITIVE_INFINITY;
+  connector.at("2026-12-18T00:01:29.500Z");
+  expect(await taskRunner(connector.deps, run("scan-of-B-2", "execution-of-B-2", TASK_2))).toEqual({ success: true });
+
+  expect(connector.graph.requests.setObjects.at(-1)?.objects[0]?.updateSequenceNumber).toBe(numberOfTheFirstRun + 1);
 });
 
 // A run that is past the check of its TaskInfo when the

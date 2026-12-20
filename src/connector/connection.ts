@@ -105,19 +105,6 @@ async function tombstoneAt(kv: Readable, connectionId: string, place: number): P
   return stored === undefined ? undefined : storedAs(TombstoneSchema, key, stored);
 }
 
-// The tombstones from a place up to the first place that is empty. Every get
-// answers with what is stored at that moment (reference of kvs.get).
-async function tombstonesFrom(kv: Readable, connectionId: string, first: number): Promise<Tombstone[]> {
-  const found: Tombstone[] = [];
-  for (let place = first; ; place += 1) {
-    const tombstone = await tombstoneAt(kv, connectionId, place);
-    if (tombstone === undefined) {
-      return found;
-    }
-    found.push(tombstone);
-  }
-}
-
 // A CREATED reads every tombstone
 // of its connection, so it reads this many places at a time, and every 8 tombstones add the time
 // of one read, not of 8.
@@ -148,6 +135,8 @@ const PAUSE_AFTER_A_FAILED_WRITE_MS = 200;
 
 // What the write of a tombstone works with. checkTheTime throws once the time of the write is
 // over, and is called before every read of a place and every write.
+// Reads tries a failed read again only after a pause that
+// looks at the same time (src/connector/handlers.ts), so no get begins after it.
 export type TombstoneStorage = { reads: Readable; writes: Pick<KvLike, "set">; pause: Pause; checkTheTime: () => void };
 
 async function isFilled({ reads, checkTheTime }: TombstoneStorage, connectionId: string, place: number): Promise<boolean> {
@@ -178,6 +167,13 @@ async function firstEmptyPlace(storage: TombstoneStorage, connectionId: string, 
   return empty;
 }
 
+// The read of a place after a refusal
+// looks at the time too.
+async function holdsTheTombstone({ reads, checkTheTime }: TombstoneStorage, connectionId: string, place: number, { id }: TombstoneOfADeleted): Promise<boolean> {
+  checkTheTime();
+  return (await tombstoneAt(reads, connectionId, place))?.id === id;
+}
+
 // A DELETED writes its tombstone at the
 // first place that is empty, as a key that must be new: of two DELETED that write one place, the
 // storage takes one and refuses the other, which takes the next place (spike
@@ -197,7 +193,7 @@ export async function writeTombstone(storage: TombstoneStorage, connectionId: st
       return;
     } catch (error) {
       const refused = error instanceof KeyExistsError;
-      if (refused && failedAtThisPlace && (await tombstoneAt(storage.reads, connectionId, place))?.id === tombstone.id) {
+      if (refused && failedAtThisPlace && (await holdsTheTombstone(storage, connectionId, place, tombstone))) {
         return;
       }
       if (tried === WRITES_OF_A_TOMBSTONE) {
@@ -230,7 +226,17 @@ async function hasTombstoneOfVersion4(kv: Readable, connectionId: string): Promi
 export async function isDeletedSinceItsCreated(kv: Readable, connectionId: string, stored: StoredRecord): Promise<boolean> {
   if (stored.kind === "connection" && "createdAt" in stored.connection) {
     const { createdAt, tombstonesSeen } = stored.connection;
-    return (await tombstonesFrom(kv, connectionId, tombstonesSeen)).some((tombstone) => countsAgainst(tombstone, createdAt));
+    // The first tombstone that counts
+    // against the record answers it, so the reads stop there.
+    for (let place = tombstonesSeen; ; place += 1) {
+      const tombstone = await tombstoneAt(kv, connectionId, place);
+      if (tombstone === undefined) {
+        return false;
+      }
+      if (countsAgainst(tombstone, createdAt)) {
+        return true;
+      }
+    }
   }
   return (await hasTombstoneOfVersion4(kv, connectionId)) || (await tombstoneAt(kv, connectionId, 0)) !== undefined;
 }

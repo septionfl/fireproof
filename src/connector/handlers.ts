@@ -382,17 +382,20 @@ async function scheduleAgain(deps: ConnectorDeps, connectionId: string, startedA
 // It writes 3 times at most in all, and
 // stops when it finds its own tombstone after a write whose answer was lost. The search and the
 // writes end when the tries of the lease end, 12 seconds after the start of the function.
+// A read that failed is tried again only
+// after a pause that ends before that time, and a pause that ends after it throws OutOfTime, which
+// ends the tries of that read.
 async function forgetConnection(deps: ConnectorDeps, connectionId: string, deletedAt: number): Promise<void> {
   const triesEnd = deletedAt + LEASE_TRIES_OF_A_CHANGE_END_MS;
+  const checkTheTime = (): void => {
+    ensureBefore(deps, triesEnd);
+  };
+  const pauseBeforeTheEnd: Pause = async (ms) => {
+    await deps.pause(ms);
+    checkTheTime();
+  };
   await writeTombstone(
-    {
-      reads: retriedReads(deps.kv, deps.pause),
-      writes: deps.kv,
-      pause: deps.pause,
-      checkTheTime: () => {
-        ensureBefore(deps, triesEnd);
-      },
-    },
+    { reads: retriedReads(deps.kv, pauseBeforeTheEnd), writes: deps.kv, pause: deps.pause, checkTheTime },
     connectionId,
     { id: deps.newTombstoneId(), deletedAt },
   );
