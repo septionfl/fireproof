@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { expect, expectTypeOf, test } from "vitest";
+import { expect, expectTypeOf, test, vi } from "vitest";
 import { z } from "zod";
 
 import type { KvLike } from "../../src/adapters/kv-types";
@@ -11,6 +11,7 @@ import { runCheck } from "../../src/app/revalidate";
 import { answerGate, type GateDeps, type GateLogLine } from "../../src/ci/gate";
 import { createToken } from "../../src/ci/tokens";
 import { hashJson } from "../../src/engine/canonical";
+import { SYNTHETIC } from "../helpers/bundles";
 import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
 import { buildMaxBundle } from "../helpers/max-bundle";
@@ -515,6 +516,138 @@ test("a GET whose assessment moves during each of three reads answers saved-at-t
   expect(await askTheGate(site, kv)).toBe("saved-at-the-same-time");
   expect(moves).toBe(6);
   expect(site.logged).toEqual([{ handler: "ciGate", output: "saved-at-the-same-time", error: "ConcurrencyError", key: `assessment:${site.assessmentId}` }]);
+});
+
+// putEvidence lists the id of a record in the log of its artifact first, and writes the record
+// after it. This holds every write of a record of evidence until release, so that a read in between
+// finds the id listed and its record missing.
+const RECORD_OF_EVIDENCE = /:evidence:e_[^:]+$/;
+
+function kvThatHoldsTheRecordsOfEvidence(inner: KvLike): { kv: KvLike; held: () => number; release: () => void } {
+  let release: () => void = () => undefined;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let held = 0;
+  return {
+    kv: {
+      get: (key) => inner.get(key),
+      async set(key, value, opts) {
+        if (RECORD_OF_EVIDENCE.test(key)) {
+          held += 1;
+          await released;
+        }
+        return inner.set(key, value, opts);
+      },
+      delete: (key) => inner.delete(key),
+    },
+    held: () => held,
+    release: () => {
+      release();
+    },
+  };
+}
+
+// A check of stable-order and then one of release-order are each held after the id of their
+// evidence is listed and before its record is written. The call reads the log of stable-order and
+// finds the record of its check missing; both checks then end, and the call reads the log of
+// release-order after them.
+async function kvWhereTwoChecksEndAfterAMissingRecord(site: Site): Promise<KvLike> {
+  const checks = kvThatHoldsTheRecordsOfEvidence(site.kv);
+  const checked: Promise<unknown>[] = [];
+  for (const artifactName of ["stable-order", "release-order"]) {
+    const findingId = await site.findingOf(artifactName);
+    checked.push(runCheck({ repo: await openKvsRepository(checks.kv, "10000", seqGen()), now: () => NOW }, findingId, ADMIN));
+    await vi.waitFor(() => {
+      expect(checks.held()).toBe(checked.length);
+    });
+  }
+  let recordWasMissing: () => void = () => undefined;
+  const aRecordWasMissing = new Promise<void>((resolve) => {
+    recordWasMissing = resolve;
+  });
+  let held = false;
+  return {
+    async get(key) {
+      if (!held && key.endsWith(`:log:evidence:${site.assessmentId}:release-order:head`)) {
+        held = true;
+        await aRecordWasMissing;
+        checks.release();
+        await Promise.all(checked);
+      }
+      const value = await site.kv.get(key);
+      if (value === undefined && RECORD_OF_EVIDENCE.test(key)) {
+        recordWasMissing();
+      }
+      return value;
+    },
+    set: (key, value, opts) => site.kv.set(key, value, opts),
+    delete: (key) => site.kv.delete(key),
+  };
+}
+
+const SourceSpecSchema = z.looseObject({ structureDefinition: z.looseObject({ snapshot: z.looseObject({ element: z.array(z.looseObject({ id: z.string() })) }) }) });
+const SpecPairsSchema = z.looseObject({ specPairs: z.array(z.looseObject({ source: SourceSpecSchema })) });
+
+// The source of the demo asks here for at least one dosage instruction, as the target does. An
+// evaluator outside ContextGuard attests, with an admin's approval, that stable-order passes it, so
+// stable-order is retained; its artifact has no dosage instruction, so a check on the server
+// contradicts the attestation, and stable-order has insufficient context. release-order has the fix
+// and no evidence. The assessment goes from fail-r to fail-ru to fail-u.
+function demoWithAnAttestationThatACheckContradicts(): unknown {
+  const demo = DemoSchema.parse(DEMO);
+  const { specPairs } = SpecPairsSchema.parse(DEMO);
+  return {
+    ...demo,
+    specPairs: specPairs.map((pair) => {
+      const { structureDefinition } = pair.source;
+      const element = structureDefinition.snapshot.element.map((candidate) => (candidate.id === DOSAGE ? { ...candidate, min: 1 } : candidate));
+      return { ...pair, source: { ...pair.source, structureDefinition: { ...structureDefinition, snapshot: { ...structureDefinition.snapshot, element } } } };
+    }),
+    artifacts: demo.artifacts.map((artifact) => ({ ...artifact, revisions: [artifact.name === "stable-order" ? STABLE_ORDER_IN_CONFLICT : FIXED] })),
+    evidence: [
+      {
+        kind: "IMPORT",
+        artifactName: "stable-order",
+        revision: 0,
+        profileCanonical: SYNTHETIC,
+        elementId: DOSAGE,
+        result: "PASS",
+        evaluator: { name: "synthetic-harness", version: "1.0" },
+        executionRef: "synthetic:run-1",
+        executedAt: NOW,
+        approved: true,
+      },
+    ],
+  };
+}
+
+// G3 and plan 5.7: a record that its log lists but that is not written yet is a key that another
+// writer can still add, as a slot of a log is. Without it, stable-order is read before its check and
+// release-order after its check: a pass, or fail-cr, that the assessment never had.
+const TWO_CHECKS_HELD = [
+  { name: "an approved attestation that the check of stable-order contradicts", bundle: demoWithAnAttestationThatACheckContradicts, sent: FIXED, after: "gate-fail-u" },
+  { name: "two findings to revalidate", bundle: () => demoWith({ seedsOf: ["release-order"] }), sent: RELEASE_ORDER, after: "gate-fail-c" },
+];
+
+test.each(TWO_CHECKS_HELD)("a GET during whose reads a record of evidence was listed and not yet written answers for the assessment after the checks, with $name", async ({ bundle, after }) => {
+  const site = await siteWith(bundle());
+  expect(await askTheGate(site, site.kv)).toBe("gate-fail-r");
+  const kv = await kvWhereTwoChecksEndAfterAMissingRecord(site);
+
+  expect(await askTheGate(site, kv)).toBe(after);
+  expect(await askTheGate(site, site.kv)).toBe(after);
+});
+
+// The POST sends the artifact of the second check as it is stored. Its finding is no longer to
+// revalidate when the call reads it, so the call runs no check of its own.
+test.each(TWO_CHECKS_HELD)("a POST of release-order during whose reads a record of evidence was listed and not yet written answers saved-at-the-same-time, with $name", async ({ bundle, sent, after }) => {
+  const site = await siteWith(bundle());
+  expect(await askTheGate(site, site.kv)).toBe("gate-fail-r");
+  const kv = await kvWhereTwoChecksEndAfterAMissingRecord(site);
+
+  expect(await site.post(bodyOf(site.assessmentId, "release-order", sent), { kv })).toBe("saved-at-the-same-time");
+  expect(await askTheGate(site, site.kv)).toBe(after);
 });
 
 // K8: after 40 seconds from the start of the handler no new check starts, the answer is
