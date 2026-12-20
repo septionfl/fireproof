@@ -70,7 +70,7 @@ test("whatever the clocks and the stored times are, every run has a greater numb
 
 // A storage with connection-1 stored, as after Connect.
 function connectedStorage(): Map<string, unknown> {
-  return new Map<string, unknown>([[connectionKeyOf("connection-1"), { connectionId: "connection-1", taskId: "00000000-0000-4000-8000-000000000001", generation: GENERATION }]]);
+  return new Map<string, unknown>([[connectionKeyOf("connection-1"), { connectionId: "connection-1", taskId: "00000000-0000-4000-8000-000000000001", generation: GENERATION, createdAt: 1797552000000, tombstonesSeen: 0 }]]);
 }
 
 test("the number of a run is stored in one record of its connection, and the next run counts up from it", async () => {
@@ -87,12 +87,12 @@ test("the number of a run is stored in one record of its connection, and the nex
 // The record is read with a get, and the connection is read again before the
 // write (review of e461949, M5). While no record is stored, the 16 shards of
 // development 5.0.0 are read too.
-test("the record is read with a get, and the tombstone and the record of the connection are read before it is written", async () => {
+test("the record is read with a get, and the record of the connection and the place of its next tombstone are read before it is written", async () => {
   const observed = observedKv(fakeKv(connectedStorage()));
 
   await reserveSequenceOfTheRun(observed.kv, CONNECTION, [content()], MIDNIGHT);
 
-  expect(observed.gets).toEqual([runSequenceKeyOf("connection-1"), ...shardKeysOfVersion5Of("connection-1"), tombstoneKeyOf("connection-1"), connectionKeyOf("connection-1")]);
+  expect(observed.gets).toEqual([runSequenceKeyOf("connection-1"), ...shardKeysOfVersion5Of("connection-1"), connectionKeyOf("connection-1"), tombstoneKeyOf("connection-1")]);
   expect(observed.sets).toEqual([runSequenceKeyOf("connection-1")]);
 });
 
@@ -105,7 +105,7 @@ test("once a record with the mark of the shards is stored, the shards of 5.0.0 a
 
   await reserveSequenceOfTheRun(observed.kv, CONNECTION, [content()], MIDNIGHT);
 
-  expect(observed.gets).toEqual([runSequenceKeyOf("connection-1"), tombstoneKeyOf("connection-1"), connectionKeyOf("connection-1")]);
+  expect(observed.gets).toEqual([runSequenceKeyOf("connection-1"), connectionKeyOf("connection-1"), tombstoneKeyOf("connection-1")]);
 });
 
 // What development 5.0.0 stored for these documents: for each the digest of what it sent and the
@@ -167,7 +167,7 @@ test("a shard of 5.0.0 that is not what that version wrote fails the run with it
 });
 
 test.each([
-  { what: "has a tombstone", change: (kv: ReturnType<typeof fakeKv>) => kv.set(tombstoneKeyOf("connection-1"), true) },
+  { what: "has a tombstone", change: (kv: ReturnType<typeof fakeKv>) => kv.set(tombstoneKeyOf("connection-1"), { deletedAt: 1797552000000 }) },
   { what: "is not stored", change: (kv: ReturnType<typeof fakeKv>) => kv.delete(connectionKeyOf("connection-1")) },
   {
     what: "is stored with another generation",

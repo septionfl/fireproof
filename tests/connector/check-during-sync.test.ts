@@ -71,7 +71,6 @@ async function connectedSiteWithTheSample(): Promise<Site> {
     now,
     newTaskId: () => TASK,
     newGeneration: () => "00000000-0000-4000-9000-000000000001",
-    newTombstoneId: () => "00000000-0000-4000-a000-000000000001",
     newLeaseOwner: () => {
       owners += 1;
       return `owner-${String(owners)}`;
@@ -113,6 +112,21 @@ async function connectedSiteWithTheSample(): Promise<Site> {
   };
 }
 
+// A run waits for a lease that another run holds until
+// a minute after its start. This run has a clock of its own, which goes on with its pauses, so its
+// wait ends and the clock of the site stays where the test set it.
+function withAClockOfItsOwn(deps: ConnectorDeps, startsAt: string): ConnectorDeps {
+  let time = Date.parse(startsAt);
+  return {
+    ...deps,
+    now: () => new Date(time).toISOString(),
+    pause: (ms) => {
+      time += ms;
+      return Promise.resolve();
+    },
+  };
+}
+
 function statusesOf(graph: FakeGraph): unknown[] {
   return graph.requests.updateTaskStatus.map((request) => [request.scanId, request.taskExecutionId, request.status, request.failureReason]);
 }
@@ -130,7 +144,7 @@ test("a run that read between the run and the evidence of a check does not leave
   const a = taskRunner({ ...site.deps, findings: () => readOfA.pass().then(site.deps.findings) }, run("scan-a", "execution-a"));
   await readOfA.reached;
   site.at(ONE_SECOND_PAST);
-  const b = taskRunner({ ...site.deps, findings: () => readOfB.pass().then(site.deps.findings) }, run("scan-b", "execution-b"));
+  const b = taskRunner({ ...withAClockOfItsOwn(site.deps, ONE_SECOND_PAST), findings: () => readOfB.pass().then(site.deps.findings) }, run("scan-b", "execution-b"));
   await Promise.race([readOfB.reached, b]);
 
   site.at(TWO_SECONDS_PAST);
@@ -145,8 +159,9 @@ test("a run that read between the run and the evidence of a check does not leave
   await taskRunner(site.deps, run("scan-b", "execution-b-2"));
 
   expect(site.verdictOfCaseT()).toBe("Verdict: Confirmed conflict");
-  // B found the lease of A and reported that it did not sync. Its second delivery
-  // sent the changed document with the number after the one that A sent, at the same clock.
+  // B found the lease of A, waited for it until a minute after its start,
+  // and reported that it did not sync. Its second delivery sent the changed document with the
+  // number after the one that A sent, at the same clock.
   expect(statusesOf(site.graph)).toEqual([
     ["scan-b", "execution-b", "failure", "RETRYABLE_ERROR"],
     ["scan-a", "execution-a", "success", undefined],
@@ -172,7 +187,7 @@ test("a run that started later and read before the evidence of a check does not 
   await readOfA.reached;
   site.at(TWO_SECONDS_PAST);
   const b = taskRunner(
-    { ...site.deps, graph: { ...site.graph.port, setObjects: (request) => sendOfB.pass().then(() => site.graph.port.setObjects(request)) } },
+    { ...withAClockOfItsOwn(site.deps, TWO_SECONDS_PAST), graph: { ...site.graph.port, setObjects: (request) => sendOfB.pass().then(() => site.graph.port.setObjects(request)) } },
     run("scan-b", "execution-b"),
   );
   await Promise.race([sendOfB.reached, b]);
@@ -186,8 +201,9 @@ test("a run that started later and read before the evidence of a check does not 
   await taskRunner(site.deps, run("scan-b", "execution-b-2"));
 
   expect(site.verdictOfCaseT()).toBe("Verdict: Confirmed conflict");
-  // B found the lease of A and read nothing. Its second delivery read what A had
-  // read, and sent it with the number of its own run.
+  // B found the lease of A, waited for it until a minute after its start,
+  // and read nothing. Its second delivery read what A had read, and sent it with the number of
+  // its own run.
   expect(statusesOf(site.graph)).toEqual([
     ["scan-b", "execution-b", "failure", "RETRYABLE_ERROR"],
     ["scan-a", "execution-a", "success", undefined],

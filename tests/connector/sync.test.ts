@@ -27,7 +27,7 @@ const CONNECTION_10 = { connectionId: "connection-10", generation: GENERATION };
 function siteWith(findings: FindingForGraph[], unreadableProjects = 0, unreadableFindings = 0): Site {
   const unreadable: Unreadable = { unreadableProjects, unreadableFindings };
   const graph = fakeGraph();
-  const kv = fakeKv(new Map(["connection-1", "connection-10"].map((connectionId) => [connectionKeyOf(connectionId), { connectionId, taskId: "00000000-0000-4000-8000-000000000001", generation: GENERATION }])));
+  const kv = fakeKv(new Map(["connection-1", "connection-10"].map((connectionId) => [connectionKeyOf(connectionId), { connectionId, taskId: "00000000-0000-4000-8000-000000000001", generation: GENERATION, createdAt: 1797552000000, tombstonesSeen: 0 }])));
   let held = findings;
   let time = MIDNIGHT;
   return {
@@ -181,7 +181,7 @@ test("a sync of a connection that is not stored sends nothing", async () => {
 // tombstone first, and a CREATED after it stores the connection with another generation.
 test("a sync of a connection that has a tombstone sends nothing", async () => {
   const { deps, graph, kv } = siteWith(findingsForGraph(3));
-  await kv.set(tombstoneKeyOf("connection-1"), true);
+  await kv.set(tombstoneKeyOf("connection-1"), { deletedAt: 1797552000000 });
 
   const { cause } = await failureOf(syncFindings(deps, CONNECTION_1));
 
@@ -253,7 +253,7 @@ test("the tombstone and the record of the connection are read before every batch
   expect(guarded.filter(([, , step]) => step === "setObjects")).toHaveLength(3);
   expect(guarded.filter(([, , step]) => step === "set")).toHaveLength(1);
   expect(new Set(guarded.map(([first, second]) => `${first}, ${second}`))).toEqual(
-    new Set([`get ${tombstoneKeyOf("connection-1")}, get ${connectionKeyOf("connection-1")}`]),
+    new Set([`get ${connectionKeyOf("connection-1")}, get ${tombstoneKeyOf("connection-1")}`]),
   );
 });
 
@@ -416,7 +416,7 @@ test("a sync whose connection gets a tombstone while a batch is sent sends no fu
         graph: {
           async setObjects(request) {
             const answer = await site.graph.port.setObjects(request);
-            await site.kv.set(tombstoneKeyOf("connection-1"), true);
+            await site.kv.set(tombstoneKeyOf("connection-1"), { deletedAt: 1797552000000 });
             return answer;
           },
         },

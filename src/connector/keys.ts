@@ -17,9 +17,17 @@ export function connectionKey(connectionId: string): string {
   return `${CONNECTOR}connection:${digestOf(connectionId)}`;
 }
 
-// What DELETED leaves of a connection, until a CREATED of the same id.
-export function tombstoneKey(connectionId: string): string {
+// What DELETED of development 4.0.0 to 5.2.0 left of a connection, true.
+// No version writes it any more, and it is read only beside a record of those versions.
+export function tombstoneKeyOfVersion4(connectionId: string): string {
   return `${CONNECTOR}tombstone:${digestOf(connectionId)}`;
+}
+
+// The tombstone of one DELETED, at its place among the tombstones of the connection:
+// 0, 1, 2 and so on. Each is written as a key that must be new, and is never written again or
+// deleted (src/connector/connection.ts).
+export function tombstoneKey(connectionId: string, place: number): string {
+  return `${CONNECTOR}tombstone:${digestOf(connectionId)}:${String(place)}`;
 }
 
 // The TaskInfo of a root task, which the task runner reads. A task id is a UUID

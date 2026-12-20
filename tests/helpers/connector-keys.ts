@@ -24,8 +24,14 @@ export function leaseKeyOf(connectionId: string, window: number): string {
   return `v1:twg:lease:${sha256(connectionId)}:${String(window)}`;
 }
 
-// What DELETED leaves of a connection.
-export function tombstoneKeyOf(connectionId: string): string {
+// The tombstone of one DELETED, at its place among the tombstones of the
+// connection. The first DELETED of a connection writes place 0.
+export function tombstoneKeyOf(connectionId: string, place = 0): string {
+  return `v1:twg:tombstone:${sha256(connectionId)}:${String(place)}`;
+}
+
+// What DELETED of development 4.0.0 to 5.2.0 left of a connection, true.
+export function tombstoneKeyOfVersion4Of(connectionId: string): string {
   return `v1:twg:tombstone:${sha256(connectionId)}`;
 }
 

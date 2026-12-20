@@ -8,7 +8,9 @@ import { storedAs } from "./stored";
 // One writer for each connection. A run of the task works only while it holds the
 // lease of its connection, so no two runs read the findings and send them at the same time.
 // So does every change of the connection (src/connector/handlers.ts); the function of
-// a change has 25 seconds, less than a lease lasts.
+// a change has 25 seconds, less than a lease lasts. A change or a run that finds
+// the lease held tries again until a time after its start, 12 seconds for a change and a minute
+// for a run.
 //
 // Forge storage has no write that depends on the value that is stored, only one that fails when
 // the key is stored, and it deletes a value that expires up to 48 hours after its time (reference
@@ -28,7 +30,7 @@ import { storedAs } from "./stored";
 //   never written again, because the number of a window does not come back, and the storage
 //   deletes it later.
 //
-// This rests on the clocks of two runs at the same time being less than half a minute apart.
+// This rests on the clocks of two runs at the same time being less than 30 seconds apart.
 export const LEASE_MS = 16 * 60 * 1000;
 
 // More than the two windows in which a run reads the key.

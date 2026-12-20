@@ -48,7 +48,6 @@ const deps: ConnectorDeps = {
   // The id of a root task is a UUID v4.
   newTaskId: randomUUID,
   newGeneration: randomUUID,
-  newTombstoneId: randomUUID,
   newLeaseOwner: randomUUID,
   pause: (ms) =>
     new Promise<void>((resolve) => {
