@@ -6,8 +6,8 @@ import { load, type Loaded } from "../api";
 import { assessmentOptions, formatTime } from "../labels";
 import { useIsThere, useWriteModal, type Write, type Writes } from "../writes";
 
-// A token that the section shows, to one who may revoke it: an active one, or one
-// that was not stored completely, which only a revocation clears.
+// A token that the section shows, to one who may revoke it: an active one, or one that only a
+// revocation clears (not stored completely; points 8 and 9: not readable).
 function offersRevocation(gate: Loaded<CiGateView>): boolean {
   return gate.status === "loaded" && gate.data.canManage && gate.data.token.state !== "NONE";
 }
@@ -20,6 +20,8 @@ function lineOf(token: CiTokenState): string {
       return `Token active since ${formatTime(token.createdAt)}`;
     case "INCOMPLETE":
       return "The last token was not stored completely. Revoke it before you create a new one.";
+    case "UNREADABLE":
+      return "The stored token could not be read. Revoke it before you create a new one.";
   }
 }
 

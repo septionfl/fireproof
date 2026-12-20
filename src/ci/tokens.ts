@@ -3,7 +3,6 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 
 import { KeyExistsError, type KvLike } from "../adapters/kv-types";
-import { StoredValueError } from "../adapters/kvs-repo";
 import type { CiTokenState } from "../resolvers/views";
 
 // The prefix lets secret scanning recognise a token; the rest is 32 random bytes.
@@ -47,6 +46,15 @@ export class TokenIncompleteError extends Error {
   }
 }
 
+// A record of the token that this version does not write. A reset leaves it
+// (K6), so the text names the revocation, which deletes it.
+export class TokenUnreadableError extends Error {
+  constructor() {
+    super("The stored token could not be read. Revoke it before you create a new one.");
+    this.name = "TokenUnreadableError";
+  }
+}
+
 // The project of a token has the form that resolveCaller takes.
 const TokenRecordSchema = z.strictObject({ projectId: z.string().regex(/^\d+$/), createdAt: z.iso.datetime() });
 const ProjectRecordSchema = z.strictObject({ tokenHash: z.string().regex(/^[0-9a-f]{64}$/), createdAt: z.iso.datetime() });
@@ -87,19 +95,26 @@ export function tokenOfHeaders(headers: Record<string, string[]>): string {
 
 // The two keys are written one after the other, without a transaction, so a token is
 // active only when both are there and name each other, as the gate needs them (point 5). A project
-// record without such a token record is a create that stopped after its first write.
+// record without such a token record is a create that stopped after its first write. A record that
+// this version does not write is a state of its own (points 8 and 9), which a revocation clears.
 export async function tokenStateOf(kv: KvLike, projectId: string): Promise<CiTokenState> {
-  const key = projectKeyOf(projectId);
-  const stored = await kv.get(key);
+  const stored = await kv.get(projectKeyOf(projectId));
   if (stored === undefined) {
     return { state: "NONE" };
   }
   const record = ProjectRecordSchema.safeParse(stored);
   if (!record.success) {
-    throw new StoredValueError(key);
+    return { state: "UNREADABLE" };
   }
-  const token = TokenRecordSchema.safeParse(await kv.get(tokenKeyOf(record.data.tokenHash)));
-  if (!token.success || token.data.projectId !== projectId) {
+  const storedToken = await kv.get(tokenKeyOf(record.data.tokenHash));
+  if (storedToken === undefined) {
+    return { state: "INCOMPLETE" };
+  }
+  const token = TokenRecordSchema.safeParse(storedToken);
+  if (!token.success) {
+    return { state: "UNREADABLE" };
+  }
+  if (token.data.projectId !== projectId) {
     return { state: "INCOMPLETE" };
   }
   return { state: "ACTIVE", createdAt: record.data.createdAt };
@@ -108,8 +123,12 @@ export async function tokenStateOf(kv: KvLike, projectId: string): Promise<CiTok
 // One token a project. The key of the project is claimed first, so of two creates
 // only one stores a token.
 export async function createToken(kv: KvLike, projectId: string, token: string, createdAt: string): Promise<void> {
-  if ((await tokenStateOf(kv, projectId)).state === "INCOMPLETE") {
+  const { state } = await tokenStateOf(kv, projectId);
+  if (state === "INCOMPLETE") {
     throw new TokenIncompleteError();
+  }
+  if (state === "UNREADABLE") {
+    throw new TokenUnreadableError();
   }
   const tokenHash = hashOf(token);
   try {

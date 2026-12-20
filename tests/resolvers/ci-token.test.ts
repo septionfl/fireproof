@@ -26,6 +26,8 @@ const INPUT_FAILED = "The input failed validation.";
 const COULD_NOT_COMPLETE = "ContextGuard could not complete this request. Try again.";
 // A project record without its token record.
 const NOT_STORED_COMPLETELY = "The last token was not stored completely. Revoke it before you create a new one.";
+// A record of the token that this version does not write.
+const NOT_READABLE = "The stored token could not be read. Revoke it before you create a new one.";
 
 type Site = { store: Map<string, unknown>; as: (permissions: Permission[]) => HandlerDeps & { gateUrlCalls: () => number } };
 
@@ -157,6 +159,23 @@ test("a create that stops after its first write leaves a token that is not activ
   expect(at.store.size).toBe(0);
   expect(await HANDLERS.createCiToken(admin, request({}))).toMatchObject({ ok: true });
   expect(await HANDLERS.getCiGate(admin, request({}))).toMatchObject({ ok: true, data: { token: { state: "ACTIVE", createdAt: NOW } } });
+});
+
+// A reset leaves the records of the token (K6), so the text of an unreadable
+// record names the revocation, and not the reset.
+test("an unreadable project record of the token is answered as such, a create is refused, and a revocation clears it", async () => {
+  const at = site();
+  at.store.set("v1:ci:project:10000", { tokenHash: 7 });
+  const admin = at.as(ADMIN);
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+  expect(await HANDLERS.getCiGate(admin, request({}))).toEqual({ ok: true, data: { canManage: true, url: SYNTHETIC_GATE_URL, token: { state: "UNREADABLE" } } });
+  expect(await HANDLERS.getCiGate(at.as(BROWSER), request({}))).toEqual({ ok: true, data: { canManage: false, token: { state: "UNREADABLE" } } });
+  expect(await HANDLERS.createCiToken(admin, request({}))).toEqual({ ok: false, error: { code: "CONFLICT", message: NOT_READABLE } });
+
+  expect(await HANDLERS.revokeCiToken(admin, request({ confirm: true }))).toEqual({ ok: true, data: { revoked: true } });
+  expect(at.store.size).toBe(0);
+  expect(await HANDLERS.getCiGate(admin, request({}))).toMatchObject({ ok: true, data: { token: { state: "NONE" } } });
 });
 
 // Revoking asks for the confirmation that a reset asks for, and the project comes

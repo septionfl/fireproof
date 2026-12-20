@@ -3113,7 +3113,7 @@ async function showsSettings(page: Page): Promise<void> {
   press(page, "Settings");
   await vi.waitFor(() => {
     expect(textsOf(page.doc(), "Heading")).toEqual(SETTINGS_HEADINGS);
-    expect(textsOf(page.doc(), "Text").filter((text) => text === "No token." || text.startsWith("Token active since"))).toHaveLength(1);
+    expect(textsOf(page.doc(), "Text").filter((text) => text === "No token." || text.startsWith("Token active since") || text === NOT_STORED_COMPLETELY || text === NOT_READABLE)).toHaveLength(1);
   });
 }
 
@@ -4525,6 +4525,8 @@ const CI_GATE_INTRO = "A CI pipeline can ask whether an assessment of this proje
 const REVOKE_QUESTION = "Pipelines that use this token will fail until you create a new one.";
 // The line of a token whose create stopped after its first write.
 const NOT_STORED_COMPLETELY = "The last token was not stored completely. Revoke it before you create a new one.";
+// The line of a record of the token that this version does not write.
+const NOT_READABLE = "The stored token could not be read. Revoke it before you create a new one.";
 // The first token that tests/helpers/ci-deps.ts draws.
 const FIRST_CI_TOKEN = `cg1_${"1".padStart(43, "0")}`;
 
@@ -4659,6 +4661,26 @@ test("a token whose create stopped after its first write is shown as not stored 
   expect(textsOf(page.doc(), "Button").filter((text) => text.includes("token"))).toEqual(["Revoke token"]);
   expect(textsOf(page.doc(), "Text").filter((text) => text.startsWith("Token active"))).toEqual([]);
 
+  press(page, "Revoke token");
+  await shows(page, REVOKE_QUESTION);
+  pressIn(elementsOf(page.doc(), "ModalFooter")[0] ?? modalOf(page), "Revoke token");
+
+  await shows(page, "No token.");
+  expect(buttonOf(page, "Create token").props.isDisabled).not.toBe(true);
+});
+
+// A reset leaves the records of the token (K6), so an unreadable one is not
+// shown with the text that names the reset. An admin revokes it.
+test("an unreadable record of the token is shown as such, with Revoke token, and revoking it offers Create token", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  await page.kv.set("v1:ci:project:10000", { tokenHash: 7 });
+
+  await showsSettings(page);
+
+  await shows(page, NOT_READABLE);
+  expect(errorsOf(page)).toEqual([]);
+  expect(textsOf(page.doc(), "Button").filter((text) => text.includes("token"))).toEqual(["Revoke token"]);
   press(page, "Revoke token");
   await shows(page, REVOKE_QUESTION);
   pressIn(elementsOf(page.doc(), "ModalFooter")[0] ?? modalOf(page), "Revoke token");

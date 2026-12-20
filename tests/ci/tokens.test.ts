@@ -3,8 +3,7 @@ import { createHash } from "node:crypto";
 import { expect, test } from "vitest";
 
 import type { KvLike } from "../../src/adapters/kv-types";
-import { StoredValueError } from "../../src/adapters/kvs-repo";
-import { TokenAlreadyActiveError, TokenIncompleteError, TokenNotAcceptedError, createToken, newCiToken, projectOfToken, revokeToken, tokenOfHeaders, tokenStateOf } from "../../src/ci/tokens";
+import { TokenAlreadyActiveError, TokenIncompleteError, TokenNotAcceptedError, TokenUnreadableError, createToken, newCiToken, projectOfToken, revokeToken, tokenOfHeaders, tokenStateOf } from "../../src/ci/tokens";
 import { fakeKv } from "../helpers/fake-kv";
 import { observedKv } from "../helpers/observed-kv";
 
@@ -109,7 +108,28 @@ test("a stored token record or project record that this version does not write i
 
   expect(await reasonOf(projectOfToken(kv, TOKEN_A))).toBe("UNREADABLE");
   expect(await reasonOf(projectOfToken(kv, TOKEN_B))).toBe("UNREADABLE");
-  await expect(tokenStateOf(kv, "10001")).rejects.toThrow(StoredValueError);
+  expect(await tokenStateOf(kv, "10001")).toEqual({ state: "UNREADABLE" });
+});
+
+// A record that cannot be read is no state that a reset changes (K6). Settings
+// offers its revocation, and a create is refused until then.
+test("an unreadable record of a token is a state of its own, which a create refuses and a revocation clears", async () => {
+  const store = new Map<string, unknown>([
+    ["v1:ci:project:10000", { tokenHash: sha256Of(TOKEN_A), createdAt: CREATED_AT }],
+    [`v1:ci:token:${sha256Of(TOKEN_A)}`, { projectId: 10000 }],
+    ["v1:ci:project:10001", { tokenHash: 7 }],
+  ]);
+  const kv = fakeKv(store);
+
+  expect(await tokenStateOf(kv, "10000")).toEqual({ state: "UNREADABLE" });
+  expect(await tokenStateOf(kv, "10001")).toEqual({ state: "UNREADABLE" });
+  await expect(createToken(kv, "10000", TOKEN_B, CREATED_AT)).rejects.toBeInstanceOf(TokenUnreadableError);
+  await expect(createToken(kv, "10001", TOKEN_B, CREATED_AT)).rejects.toBeInstanceOf(TokenUnreadableError);
+
+  await revokeToken(kv, "10000");
+  await revokeToken(kv, "10001");
+
+  expect(store.size).toBe(0);
 });
 
 // An unreadable project record is deleted all the same, so the project can have a

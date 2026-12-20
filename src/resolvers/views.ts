@@ -156,8 +156,9 @@ export function recoveryOf(remediation: Remediation | undefined, pendingTimeoutM
 }
 
 // Whether a project has a token for the CI gate. The token itself is never read back.
-// INCOMPLETE is a project record without the token record that it names.
-export type CiTokenState = { state: "NONE" } | { state: "ACTIVE"; createdAt: string } | { state: "INCOMPLETE" };
+// INCOMPLETE is a project record without the token record that it names. Points 8
+// and 9: UNREADABLE is a record of the token that this version does not write.
+export type CiTokenState = { state: "NONE" } | { state: "ACTIVE"; createdAt: string } | { state: "INCOMPLETE" } | { state: "UNREADABLE" };
 
 // The URL of the gate is for those who may manage the token.
 export type CiGateView = { canManage: false; token: CiTokenState } | { canManage: true; url: string; token: CiTokenState };
