@@ -21,7 +21,7 @@ import { knownNameOf } from "./error-name";
 import { connectionKey, digestOf, forEachKey, runSequenceKey, scanKey, sequenceShardKeysOfVersion5, taskKey } from "./keys";
 import { SyncInProgress, withLease, type LeaseDeps } from "./lease";
 import type { ConnectorKv, GraphPort } from "./ports";
-import { retriedReads, type Pause } from "./retried-reads";
+import { retriedReads, retriedWrites, type Pause } from "./retried-reads";
 import { SiteUrlUnavailable, textOf } from "./site-url";
 import { ConnectorStateUnreadable, storedAs } from "./stored";
 import { EveryDocumentRejected, GraphRefused, refusalOf, SyncFailed, syncFindings, type GraphOperation, type SyncCounts, type SyncDeps } from "./sync";
@@ -324,8 +324,14 @@ async function scheduleAgain(deps: ConnectorDeps, connectionId: string, startedA
 // write on, whatever happens to this DELETED after it: a lease that it does not get, a read that
 // fails, or the end of its time. Under the lease it clears the state of a record that a DELETED
 // came after. The record of a CREATED that began 30 seconds or more after this DELETED stays.
+//
+// DELETED is the one guard of I4, so each write of its
+// tombstone is tried 3 times, as a read of the storage is. A write that was stored though its
+// answer failed sends the tombstone to the next place as well; the log only grows. The tries come
+// before the lease, and the tries of the lease end 12 seconds after the start of the function
+// whatever they took.
 async function forgetConnection(deps: ConnectorDeps, connectionId: string, deletedAt: number): Promise<void> {
-  await writeTombstone(deps.kv, connectionId, { deletedAt });
+  await writeTombstone(retriedWrites(deps.kv, deps.pause), connectionId, { deletedAt });
   await underTheLease(deps, connectionId, deletedAt, async () => {
     const stored = await storedRecord(deps.kv, connectionId);
     if (stored !== undefined && !(await isDeletedSinceItsCreated(deps.kv, connectionId, stored))) {

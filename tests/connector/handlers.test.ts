@@ -1165,6 +1165,92 @@ test("of two DELETED whose tombstones are written out of order, the newer still 
   expect(await onConnectionChange({ ...connector.deps, now: () => "2026-12-18T00:00:50.000Z" }, change("CREATED"))).toEqual({ success: true });
 });
 
+type TombstoneWrite = "fails" | "is stored, and its answer fails";
+
+// The connector with a storage whose writes of a tombstone of connection-1 go as given, one after
+// the other, each with HTTP 503; the writes after them pass. The keys that were tried and every
+// pause are kept.
+function withTombstoneWrites(connector: Connector, writes: TombstoneWrite[]): { deps: ConnectorDeps; tried: string[]; pauses: number[] } {
+  const tried: string[] = [];
+  const pauses: number[] = [];
+  const deps: ConnectorDeps = {
+    ...connector.deps,
+    kv: {
+      ...connector.kv,
+      async set(key, value, opts) {
+        if (!key.startsWith(TOMBSTONES_OF_CONNECTION_1)) {
+          await connector.kv.set(key, value, opts);
+          return;
+        }
+        const write = writes.at(tried.length);
+        tried.push(key);
+        if (write === "is stored, and its answer fails") {
+          await connector.kv.set(key, value, opts);
+        }
+        if (write !== undefined) {
+          throw storageOutage(503);
+        }
+        await connector.kv.set(key, value, opts);
+      },
+    },
+    pause: (ms) => {
+      pauses.push(ms);
+      return connector.deps.pause(ms);
+    },
+  };
+  return { deps, tried, pauses };
+}
+
+// DELETED is the one guard of I4, so the write of its tombstone is
+// tried again as a read of the storage is (src/connector/retried-reads.ts).
+test("a DELETED whose write of its tombstone fails twice and then passes reports success, and its connection is gone", async () => {
+  const connector = connectorOf(findingsForGraph(7));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  const writes = withTombstoneWrites(connector, ["fails", "fails"]);
+
+  expect(await onConnectionChange(writes.deps, change("DELETED"))).toEqual({ success: true });
+  expect(writes.tried).toEqual([tombstoneKeyOf("connection-1"), tombstoneKeyOf("connection-1"), tombstoneKeyOf("connection-1")]);
+  expect(writes.pauses).toEqual([200, 200]);
+  expect(connector.lines).toEqual([]);
+  expect(connector.kv.entries()).toEqual(new Map([[tombstoneKeyOf("connection-1"), { deletedAt: 1797552000000 }]]));
+  await expectNoLiveConnection(connector);
+});
+
+// A write of the tombstone that fails at every try fails the DELETED,
+// with its line in the log, as before.
+test("a DELETED whose write of its tombstone fails at every try reports a failure with its line in the log", async () => {
+  const connector = connectorOf(findingsForGraph(7));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  const writes = withTombstoneWrites(connector, ["fails", "fails", "fails", "fails", "fails"]);
+
+  expect(await onConnectionChange(writes.deps, change("DELETED"))).toEqual(COULD_NOT_COMPLETE);
+  expect(writes.tried).toEqual([tombstoneKeyOf("connection-1"), tombstoneKeyOf("connection-1"), tombstoneKeyOf("connection-1")]);
+  expect(writes.pauses).toEqual([200, 200]);
+  expect(connector.lines).toEqual([{ handler: "onConnectionChange", error: "ForgeKvsError" }]);
+  expect(keysOf(connector.kv).filter((key) => key.startsWith(TOMBSTONES_OF_CONNECTION_1))).toEqual([]);
+});
+
+// A write that was stored though its answer failed is refused at its
+// next try, as its key must be new, so the tombstone goes to the next place as well. The log of
+// tombstones only grows, and a second tombstone of one DELETED changes nothing.
+test("a DELETED whose tombstone is stored though the answer of its write fails writes a second tombstone, and its connection is gone", async () => {
+  const connector = connectorOf(findingsForGraph(7));
+  await onConnectionChange(connector.deps, change("CREATED"));
+  const writes = withTombstoneWrites(connector, ["is stored, and its answer fails"]);
+
+  expect(await onConnectionChange(writes.deps, change("DELETED"))).toEqual({ success: true });
+  expect(writes.tried).toEqual([tombstoneKeyOf("connection-1"), tombstoneKeyOf("connection-1"), tombstoneKeyOf("connection-1", 1)]);
+  expect(writes.pauses).toEqual([200]);
+  expect(connector.lines).toEqual([]);
+  expect(connector.kv.entries()).toEqual(
+    new Map([
+      [tombstoneKeyOf("connection-1"), { deletedAt: 1797552000000 }],
+      [tombstoneKeyOf("connection-1", 1), { deletedAt: 1797552000000 }],
+    ]),
+  );
+  await expectNoLiveConnection(connector);
+});
+
 test("DELETED of a connection that is not stored succeeds, and leaves its tombstone", async () => {
   const { deps, kv } = connectorOf([]);
 
