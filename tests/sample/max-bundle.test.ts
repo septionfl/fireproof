@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { openKvsRepository } from "../../src/adapters/kvs-repo";
 import { LIMITS } from "../../src/app/repository";
 import { HANDLERS, type HandlerDeps, type RequestLike } from "../../src/resolvers/handlers";
-import { buildMaxBundle } from "../../src/sample/max-bundle";
+import { buildMaxBundle } from "../helpers/max-bundle";
 import { fakeJira } from "../helpers/fake-jira";
 import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";

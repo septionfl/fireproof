@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
 
-import { buildMaxBundle } from "../src/sample/max-bundle";
+import { buildMaxBundle } from "../tests/helpers/max-bundle";
 
 // D-42, R13: the bundle at the limits of an import, as a file for the import on the tenant.
 export function writeMaxBundle(outputPath: string): void {

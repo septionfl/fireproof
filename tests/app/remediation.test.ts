@@ -4,7 +4,7 @@ import { JiraError, type JiraClient } from "../../src/adapters/jira";
 import { openKvsRepository } from "../../src/adapters/kvs-repo";
 import { InputError, NotFoundError, importBundle, type Actor } from "../../src/app/assessment";
 import { CURRENT_VERSIONS } from "../../src/app/evaluate";
-import { MemoryRepository } from "../../src/app/memory-repo";
+import { MemoryRepository } from "../helpers/memory-repo";
 import { MultipleMatchesError, PENDING_TIMEOUT_MS, RETRY_NOT_BEFORE_MS, UncertainOutcomeError, createRemediation, type RemediationDeps } from "../../src/app/remediation";
 import { ConcurrencyError, LimitError, type Repository } from "../../src/app/repository";
 import { closedByCheckAfterWorkItem, getFindingState, runCheck } from "../../src/app/revalidate";

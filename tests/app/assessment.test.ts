@@ -14,7 +14,7 @@ import {
 } from "../../src/app/assessment";
 import { CURRENT_VERSIONS } from "../../src/app/evaluate";
 import { assessmentIdFor, evidenceIdFor } from "../../src/app/ids";
-import { MemoryRepository } from "../../src/app/memory-repo";
+import { MemoryRepository } from "../helpers/memory-repo";
 import { LimitError, UnstorableValueError, type Repository } from "../../src/app/repository";
 import { KNOWN_EVALUATOR } from "../../src/app/trust";
 import type { AssessmentView, EvidenceRecord, FindingState } from "../../src/app/types";

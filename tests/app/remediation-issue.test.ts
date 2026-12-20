@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import { InputError, getAssessmentView, importBundle, type AppDeps } from "../../src/app/assessment";
-import { MemoryRepository } from "../../src/app/memory-repo";
+import { MemoryRepository } from "../helpers/memory-repo";
 import { buildRemediationIssue } from "../../src/app/remediation";
 import { remediationLabel } from "../../src/app/remediation-label";
 import { runCheck } from "../../src/app/revalidate";

@@ -1,4 +1,4 @@
-import { CASE_T } from "./case-t";
+import { CASE_T } from "../../src/sample/case-t";
 
 // The profile of the synthetic pair of Case T, and the one element of it that the engine checks.
 const SYNTHETIC_PROFILE = "https://example.org/fhir/StructureDefinition/meridian-synthetic-medicationrequest";
@@ -8,7 +8,7 @@ function twoDigits(count: number): string {
   return String(count).padStart(2, "0");
 }
 
-// D-42: a bundle at the limits of an import, for the measurement of getAssessment on the tenant: 8
+// A bundle at the limits of an import, for the measurement of getAssessment on the tenant: 8
 // artifacts, 16 mappings and 32 evidence seeds, 4 for each artifact. Every artifact and every seed
 // is one of its own, so that none is stored once for two. The bundle is what a user pastes
 // (scripts/make-max-bundle.ts writes it to a file), so the module imports the sample of Case T and

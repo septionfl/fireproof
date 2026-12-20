@@ -1,4 +1,4 @@
-import type { SpecSnapshot } from "../engine/types";
+import type { SpecSnapshot } from "../../src/engine/types";
 import {
   KEYS,
   LIMITS,
@@ -12,7 +12,7 @@ import {
   nextRevision,
   storedFormOf,
   type Repository,
-} from "./repository";
+} from "../../src/app/repository";
 import {
   ArtifactRevisionSchema,
   AssessmentSchema,
@@ -25,7 +25,7 @@ import {
   type CheckRun,
   type EvidenceRecord,
   type Finding,
-} from "./types";
+} from "../../src/app/types";
 
 // The work of every method runs at once and without an await, so no two calls interleave. An
 // error that the work throws has to reject the promise, as it does in the KVS repository, and a

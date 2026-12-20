@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import { openKvsRepository } from "../../src/adapters/kvs-repo";
-import { MemoryRepository } from "../../src/app/memory-repo";
+import { MemoryRepository } from "../helpers/memory-repo";
 import { LIMITS } from "../../src/app/repository";
 import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";

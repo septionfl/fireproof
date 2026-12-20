@@ -13,7 +13,7 @@ import { FindingDetail } from "../../src/frontend/screens/FindingDetail";
 import { useWrites } from "../../src/frontend/writes";
 import { HANDLERS, type HandlerDeps } from "../../src/resolvers/handlers";
 import { CASE_T } from "../../src/sample/case-t";
-import { buildMaxBundle } from "../../src/sample/max-bundle";
+import { buildMaxBundle } from "../helpers/max-bundle";
 import syntheticV1 from "../../src/sample/specs/synthetic/synthetic-v1.json";
 import syntheticV2 from "../../src/sample/specs/synthetic/synthetic-v2.json";
 import { DOSAGE, SYNTHETIC, checkSeed, mapping, medicationRequest } from "../helpers/bundles";

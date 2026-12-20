@@ -4,7 +4,7 @@ import type { KvLike } from "../../src/adapters/kv-types";
 import { openKvsRepository } from "../../src/adapters/kvs-repo";
 import { InputError, NotFoundError, getAssessmentView, importBundle, runAssessment, type Actor, type AppDeps } from "../../src/app/assessment";
 import { CURRENT_VERSIONS } from "../../src/app/evaluate";
-import { MemoryRepository } from "../../src/app/memory-repo";
+import { MemoryRepository } from "../helpers/memory-repo";
 import { LimitError, UnstorableValueError, type Repository } from "../../src/app/repository";
 import { closedByCheckAfterWorkItem, getFindingState, runCheck } from "../../src/app/revalidate";
 import { KNOWN_EVALUATOR } from "../../src/app/trust";
