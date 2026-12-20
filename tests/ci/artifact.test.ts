@@ -1,0 +1,326 @@
+import { readFileSync } from "node:fs";
+
+import { expect, expectTypeOf, test } from "vitest";
+
+import type { KvLike } from "../../src/adapters/kv-types";
+import { openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-repo";
+import { importBundle } from "../../src/app/assessment";
+import { CURRENT_VERSIONS } from "../../src/app/evaluate";
+import { runCheck } from "../../src/app/revalidate";
+import { answerGate, type GateDeps, type GateLogLine } from "../../src/ci/gate";
+import { createToken } from "../../src/ci/tokens";
+import { fakeKv } from "../helpers/fake-kv";
+import { seqGen } from "../helpers/generation-ids";
+import { buildMaxBundle } from "../helpers/max-bundle";
+import { observedKv } from "../helpers/observed-kv";
+
+// Stage B of the CI gate: a pipeline sends one artifact of an assessment that a
+// project admin imported, ContextGuard checks it on the server as "Update artifact and revalidate"
+// does, and answers with the gate of the assessment after the checks.
+
+const TOKEN = `cg1_${"P".repeat(43)}`;
+const NOW = "2026-12-20T14:00:00.000Z";
+const ADMIN = { accountId: "synthetic-account-1" };
+const CI = "ci";
+const DOSAGE = "MedicationRequest.dosageInstruction";
+
+const DEMO: unknown = JSON.parse(readFileSync(new URL("../../examples/pipeline-demo/bundle.json", import.meta.url), "utf8"));
+const FIXED: unknown = JSON.parse(readFileSync(new URL("../../examples/pipeline-demo/release-order.fixed.json", import.meta.url), "utf8"));
+
+// The artifacts of the demo as the bundle has them.
+const STABLE_ORDER = {
+  resourceType: "MedicationRequest",
+  id: "stable-order",
+  status: "active",
+  intent: "order",
+  medicationCodeableConcept: { text: "Synthetic drug" },
+  subject: { reference: "Patient/synthetic-1" },
+  dosageInstruction: [{ text: "Synthetic: once daily" }],
+};
+const RELEASE_ORDER = {
+  resourceType: "MedicationRequest",
+  id: "release-order",
+  status: "active",
+  intent: "order",
+  medicationCodeableConcept: { text: "Synthetic drug" },
+  subject: { reference: "Patient/synthetic-1" },
+};
+
+function fixedWith(dose: string): unknown {
+  return { ...RELEASE_ORDER, dosageInstruction: [{ text: `Synthetic: ${dose}` }] };
+}
+
+type Site = {
+  store: Map<string, unknown>;
+  kv: KvLike;
+  assessmentId: string;
+  logged: GateLogLine[];
+  findingOf: (artifactName: string, elementId?: string) => Promise<string>;
+  post: (body: string, over?: { kv?: KvLike; now?: () => string; request?: Record<string, unknown> }) => Promise<string>;
+};
+
+async function siteWith(bundle: unknown, versions = CURRENT_VERSIONS): Promise<Site> {
+  const store = new Map<string, unknown>();
+  const kv = fakeKv(store);
+  const repo = await openKvsRepository(kv, "10000", seqGen());
+  const { assessmentId } = await importBundle({ repo, now: () => NOW, versions }, bundle, ADMIN, "CUSTOM");
+  await createToken(kv, "10000", TOKEN, NOW);
+  const logged: GateLogLine[] = [];
+  return {
+    store,
+    kv,
+    assessmentId,
+    logged,
+    findingOf: async (artifactName, elementId) => {
+      const assessment = await (await openKvsRepository(kv, "10000", seqGen())).getAssessment(assessmentId);
+      const mapping = assessment?.mappings.find((candidate) => candidate.artifactName === artifactName && (elementId === undefined || candidate.elementId === elementId));
+      if (mapping === undefined) {
+        throw new Error(`no finding of ${artifactName}`);
+      }
+      return mapping.findingId;
+    },
+    post: async (body, over = {}) =>
+      (
+        await answerGate(
+          { kv: over.kv ?? kv, now: over.now ?? (() => NOW), log: (line) => logged.push(line) },
+          {
+            method: "POST",
+            body,
+            path: "/",
+            headers: { authorization: [`Bearer ${TOKEN}`], "content-type": ["application/json"] },
+            queryParameters: {},
+            ...over.request,
+          },
+        )
+      ).outputKey,
+  };
+}
+
+function bodyOf(assessmentId: string, name: string, resource: unknown): string {
+  return JSON.stringify({ assessmentId, artifacts: [{ name, resource }] });
+}
+
+async function repoOf(site: Site) {
+  return openKvsRepository(site.kv, "10000", seqGen());
+}
+
+// K7: what the pipeline records is recorded as the CI pipeline: the check runs on the
+// server, so the evidence is a server check of this evaluator.
+test("a changed artifact is checked on the server as the CI pipeline, and the answer is the gate after the check", async () => {
+  const site = await siteWith(DEMO);
+  const releaseOrder = await site.findingOf("release-order");
+
+  expect(await site.post(bodyOf(site.assessmentId, "release-order", FIXED))).toBe("gate-pass");
+
+  const repo = await repoOf(site);
+  const runs = await repo.listCheckRuns(releaseOrder);
+  expect(runs.map((run) => [run.actor, run.result])).toEqual([[CI, "ENTAILS"]]);
+  const evidence = await repo.listEvidence(site.assessmentId, "release-order");
+  expect(evidence.filter((record) => runs.some((run) => run.evidenceId === record.id)).map((record) => [record.provenance.origin, record.createdBy])).toEqual([["SERVER_CHECK", CI]]);
+  expect((await repo.getFinding(releaseOrder))?.history.at(-1)).toMatchObject({ actor: CI, verdict: "VERIFIED", trigger: "CHECK" });
+});
+
+// The largest bundle with the claims on the intent first: the first claim of each artifact is one
+// whose rule the engine does not evaluate, so its finding is "Insufficient context" (UNKNOWN) and
+// no check resolves it.
+function maxBundleWithTheIntentFirst() {
+  const bundle = buildMaxBundle();
+  return { ...bundle, mappings: [...bundle.mappings.filter(({ elementId }) => elementId !== DOSAGE), ...bundle.mappings.filter(({ elementId }) => elementId === DOSAGE)] };
+}
+
+async function changedMax01(site: Site): Promise<{ intent: string; dosage: string; body: string }> {
+  const intent = await site.findingOf("max-01", "MedicationRequest.intent");
+  const dosage = await site.findingOf("max-01", DOSAGE);
+  const repo = await repoOf(site);
+  const stored = await repo.getArtifact((await repo.getAssessment(site.assessmentId))?.mappings.find((mapping) => mapping.findingId === dosage)?.artifactHash ?? "");
+  return { intent, dosage, body: bodyOf(site.assessmentId, "max-01", { ...(stored?.resource ?? {}), dosageInstruction: [{ text: "Synthetic: changed in CI" }] }) };
+}
+
+// Plan 5.2: a new revision goes with the first finding of the artifact. When the rule of that one
+// is not evaluated, the revision still becomes the revision of the artifact (runCheck), which
+// leaves the other finding to revalidate, and that finding is then checked with its own selected
+// check.
+test("a changed artifact whose first claim is not evaluated moves to the revision, and its finding to revalidate is then checked as the CI pipeline", async () => {
+  const site = await siteWith(maxBundleWithTheIntentFirst());
+  const { intent, dosage, body } = await changedMax01(site);
+
+  expect(await site.post(body)).toBe("gate-fail-cu");
+
+  const repo = await repoOf(site);
+  expect(await repo.listCheckRuns(intent)).toEqual([]);
+  expect((await repo.listCheckRuns(dosage)).map((run) => [run.actor, run.result])).toEqual([[CI, "ENTAILS"]]);
+});
+
+// Plan 5.2 point 3: only a finding that needs revalidation is checked. With the dosage claim first,
+// its check is the one of the new revision, and the claim on the intent, which no check resolves,
+// gets none.
+test("a changed artifact whose first claim is evaluated gets that check only, as the CI pipeline", async () => {
+  const site = await siteWith(buildMaxBundle());
+  const { intent, dosage, body } = await changedMax01(site);
+
+  expect(await site.post(body)).toBe("gate-fail-cu");
+
+  const repo = await repoOf(site);
+  expect((await repo.listCheckRuns(dosage)).map((run) => [run.actor, run.result])).toEqual([[CI, "ENTAILS"]]);
+  expect(await repo.listCheckRuns(intent)).toEqual([]);
+});
+
+test("an unchanged artifact runs no check when none of its findings needs revalidation, and the answer is the gate of the whole assessment", async () => {
+  const site = await siteWith(DEMO);
+  const repo = await repoOf(site);
+  const findings = [await site.findingOf("stable-order"), await site.findingOf("release-order")];
+  const observed = observedKv(site.kv);
+
+  expect(await site.post(bodyOf(site.assessmentId, "stable-order", STABLE_ORDER), { kv: observed.kv })).toBe("gate-fail-r");
+
+  expect(observed.sets).toEqual([]);
+  for (const findingId of findings) {
+    expect(await repo.listCheckRuns(findingId)).toEqual([]);
+  }
+});
+
+test("an unchanged artifact whose finding needs revalidation gets that check", async () => {
+  const site = await siteWith(DEMO);
+  const releaseOrder = await site.findingOf("release-order");
+
+  expect(await site.post(bodyOf(site.assessmentId, "release-order", RELEASE_ORDER))).toBe("gate-fail-c");
+  expect((await (await repoOf(site)).listCheckRuns(releaseOrder)).map((run) => [run.actor, run.result])).toEqual([[CI, "DISJOINT"]]);
+});
+
+// The whole request is validated before the first write. Strict schemas: a pipeline
+// sends the content of an artifact and nothing that would stand for a result.
+test.each<{ name: string; body: (assessmentId: string) => string; request?: Record<string, unknown>; output: string }>([
+  { name: "a body that is not JSON", body: () => "{", output: "input-invalid" },
+  { name: "a verdict next to the artifacts", body: (id) => JSON.stringify({ assessmentId: id, artifacts: [{ name: "release-order", resource: FIXED }], verdict: "VERIFIED" }), output: "input-invalid" },
+  { name: "evidence in the artifact", body: (id) => JSON.stringify({ assessmentId: id, artifacts: [{ name: "release-order", resource: FIXED, evidence: [] }] }), output: "input-invalid" },
+  { name: "two artifacts", body: (id) => JSON.stringify({ assessmentId: id, artifacts: [{ name: "release-order", resource: FIXED }, { name: "stable-order", resource: STABLE_ORDER }] }), output: "input-invalid" },
+  { name: "no artifact", body: (id) => JSON.stringify({ assessmentId: id, artifacts: [] }), output: "input-invalid" },
+  { name: "an artifact that the assessment does not have", body: (id) => bodyOf(id, "other-order", FIXED), output: "input-invalid" },
+  { name: "a resource of another type", body: (id) => bodyOf(id, "release-order", { resourceType: "Patient", id: "synthetic-1" }), output: "input-invalid" },
+  { name: "a resource that is no object", body: (id) => bodyOf(id, "release-order", [FIXED]), output: "input-invalid" },
+  { name: "an assessment id in the query", body: (id) => bodyOf(id, "release-order", FIXED), request: { queryParameters: { assessmentId: ["a_00000000000000000000000000000000"] } }, output: "input-invalid" },
+  { name: "an assessment that the project does not have", body: () => bodyOf(`a_${"0".repeat(32)}`, "release-order", FIXED), output: "not-found" },
+  { name: "a body of more than 110 000 bytes", body: (id) => bodyOf(id, "release-order", { ...RELEASE_ORDER, note: [{ text: "x".repeat(110_000) }] }), output: "too-large" },
+  { name: "a resource of more than 100 000 bytes", body: (id) => bodyOf(id, "release-order", { ...RELEASE_ORDER, note: [{ text: "x".repeat(100_000) }] }), output: "too-large" },
+])("$name answers $output and writes nothing", async ({ body, request, output }) => {
+  const site = await siteWith(DEMO);
+  const observed = observedKv(site.kv);
+
+  expect(await site.post(body(site.assessmentId), { kv: observed.kv, request })).toBe(output);
+  expect(observed.sets).toEqual([]);
+});
+
+// A check would be recorded under rules that the assessment was not made with.
+test("an assessment made under other rules answers rules-changed and writes nothing", async () => {
+  const site = await siteWith(DEMO, { ...CURRENT_VERSIONS, registry: "registry-of-an-earlier-version" });
+  const observed = observedKv(site.kv);
+
+  expect(await site.post(bodyOf(site.assessmentId, "release-order", FIXED), { kv: observed.kv })).toBe("rules-changed");
+  expect(observed.sets).toEqual([]);
+});
+
+test("a POST without a token of the right form is refused before a read", async () => {
+  const site = await siteWith(DEMO);
+  const observed = observedKv(site.kv);
+
+  expect(await site.post(bodyOf(site.assessmentId, "release-order", FIXED), { kv: observed.kv, request: { headers: { authorization: ["Bearer not-a-token"] } } })).toBe("unauthorized");
+  expect(observed.gets).toEqual([]);
+});
+
+// Passes every call on, and once, right after the first write of a key that isTrigger picks, lets
+// another writer write.
+function kvWithAWriteAfter(inner: KvLike, isTrigger: (key: string) => boolean, between: () => Promise<void>): KvLike {
+  let done = false;
+  return {
+    get: (key) => inner.get(key),
+    async set(key, value, opts) {
+      await inner.set(key, value, opts);
+      if (!done && isTrigger(key)) {
+        done = true;
+        await between();
+      }
+    },
+    delete: (key) => inner.delete(key),
+  };
+}
+
+// Plan 5.7: the gate only ever judges the artifact that its call sent (G3). Here a check from the
+// page with another revision lands between the check of the pipeline and the reading of the gate.
+test("a POST answers saved-at-the-same-time when the artifact moved to another revision during the call", async () => {
+  const site = await siteWith(DEMO);
+  const releaseOrder = await site.findingOf("release-order");
+  const kv = kvWithAWriteAfter(
+    site.kv,
+    (key) => key.includes(`finding:${releaseOrder}`),
+    async () => {
+      await runCheck({ repo: await repoOf(site), now: () => NOW }, releaseOrder, ADMIN, fixedWith("twice daily"));
+    },
+  );
+
+  expect(await site.post(bodyOf(site.assessmentId, "release-order", FIXED), { kv })).toBe("saved-at-the-same-time");
+  expect(site.logged).toEqual([expect.objectContaining({ output: "saved-at-the-same-time", error: "ConcurrencyError" })]);
+});
+
+// What the call read is of the generation that it began in.
+test("a POST answers saved-at-the-same-time when the project was reset during the call", async () => {
+  const site = await siteWith(DEMO);
+  let reset = false;
+  const kv: KvLike = {
+    async get(key) {
+      if (!reset && key.includes(":spec:")) {
+        reset = true;
+        await resetKvsRepository(site.kv, "10000", () => "f".repeat(32));
+      }
+      return site.kv.get(key);
+    },
+    set: (key, value, opts) => site.kv.set(key, value, opts),
+    delete: (key) => site.kv.delete(key),
+  };
+
+  expect(await site.post(bodyOf(site.assessmentId, "stable-order", STABLE_ORDER), { kv })).toBe("saved-at-the-same-time");
+});
+
+// K8: after 40 seconds from the start of the handler no new check starts, the answer is
+// could-not-complete, and what finished stays stored. The clock moves when the first step of the
+// call, the new revision with the claim on the intent, has moved the assessment.
+test.each<{ after: number; output: string; runsOfTheDosage: number }>([
+  { after: 39_999, output: "gate-fail-cu", runsOfTheDosage: 1 },
+  { after: 40_000, output: "could-not-complete", runsOfTheDosage: 0 },
+])("a check that would start $after ms after the start answers $output", async ({ after, output, runsOfTheDosage }) => {
+  const site = await siteWith(maxBundleWithTheIntentFirst());
+  const { dosage, body } = await changedMax01(site);
+  const repo = await repoOf(site);
+  const revisionBefore = (await repo.getAssessment(site.assessmentId))?.revision ?? 0;
+  let at = Date.parse(NOW);
+  const kv = kvWithAWriteAfter(
+    site.kv,
+    (key) => key.includes(`assessment:${site.assessmentId}`),
+    () => {
+      at += after;
+      return Promise.resolve();
+    },
+  );
+
+  expect(await site.post(body, { kv, now: () => new Date(at).toISOString() })).toBe(output);
+  expect((await repo.getAssessment(site.assessmentId))?.revision).toBe(revisionBefore + 1);
+  expect(await repo.listCheckRuns(dosage)).toHaveLength(runsOfTheDosage);
+});
+
+// An artifact keeps 10 evidence records, its seeds and the results of its checks together.
+// release-order has one seed, and each new revision adds the result of one check.
+test("the tenth new revision of release-order answers limit-reached and writes nothing", async () => {
+  const site = await siteWith(DEMO);
+  for (let revision = 1; revision <= 9; revision += 1) {
+    expect(await site.post(bodyOf(site.assessmentId, "release-order", fixedWith(`dose ${String(revision)}`)))).toBe("gate-pass");
+  }
+  const observed = observedKv(site.kv);
+
+  expect(await site.post(bodyOf(site.assessmentId, "release-order", fixedWith("dose 10")), { kv: observed.kv })).toBe("limit-reached");
+  expect(observed.sets).toEqual([]);
+});
+
+// Plan 5.5: the web trigger is given storage, a clock and the log, and no port of Jira, so no call
+// of Jira compiles.
+test("the gate is given no port of Jira", () => {
+  expectTypeOf<GateDeps>().toEqualTypeOf<{ kv: KvLike; now: () => string; log: (line: GateLogLine) => void }>();
+});

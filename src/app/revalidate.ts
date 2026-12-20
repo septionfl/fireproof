@@ -95,8 +95,9 @@ function ownCopyOfRevision(input: unknown): unknown {
 }
 
 // The text is the plan's, and the type in it is the one that the element id of the claim begins
-// with, so it holds nothing of the revision.
-function revisionOfType(copy: unknown, resourceType: string): ArtifactRevision {
+// with, so it holds nothing of the revision. The CI gate validates what it is sent with it before
+// its first write.
+export function revisionOfType(copy: unknown, resourceType: string): ArtifactRevision {
   if (!isPlainObject(copy) || copy.resourceType !== resourceType || new TextEncoder().encode(JSON.stringify(copy)).length > MAX_REVISION_BYTES) {
     throw new InputError(`Revision must be a ${resourceType} resource.`);
   }

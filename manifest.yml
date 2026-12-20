@@ -170,6 +170,10 @@ modules:
             statusCode: 400
             contentType: application/json
             body: '{"error":"The input failed validation."}'
+          - key: rules-changed
+            statusCode: 400
+            contentType: application/json
+            body: '{"error":"Re-import this assessment to use the current rules."}'
           - key: unauthorized
             statusCode: 401
             contentType: application/json
@@ -181,7 +185,19 @@ modules:
           - key: method-not-allowed
             statusCode: 405
             contentType: application/json
-            body: '{"error":"Use GET."}'
+            body: '{"error":"Use GET for the gate or POST for an artifact."}'
+          - key: saved-at-the-same-time
+            statusCode: 409
+            contentType: application/json
+            body: '{"error":"Another change was saved at the same time. Refresh and try again."}'
+          - key: too-large
+            statusCode: 413
+            contentType: application/json
+            body: '{"error":"Too large. The limit is 100 KB."}'
+          - key: limit-reached
+            statusCode: 422
+            contentType: application/json
+            body: '{"error":"Limit reached. Reset demo data to continue."}'
           - key: stored-data-unreadable
             statusCode: 500
             contentType: application/json

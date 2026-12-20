@@ -91,11 +91,11 @@ test("a project that holds nothing answers not-found and writes nothing", async 
   expect(site.logged).toEqual([{ handler: "ciGate", output: "not-found" }]);
 });
 
-test("a method other than GET is refused before anything is read", async () => {
+test("a method other than GET or POST is refused before anything is read", async () => {
   const site = siteWithStore();
   const observed = observedKv(site.kv);
 
-  for (const method of ["POST", "PUT", "DELETE", "PATCH", "HEAD"]) {
+  for (const method of ["PUT", "DELETE", "PATCH", "HEAD"]) {
     expect(await site.observedOver(observed.kv)(gateRequest({ method }))).toBe("method-not-allowed");
   }
   expect(observed.gets).toEqual([]);

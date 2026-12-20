@@ -2,14 +2,19 @@ import { z } from "zod";
 
 import type { KvLike } from "../adapters/kv-types";
 import { StoredValueError, openKvsRepository } from "../adapters/kvs-repo";
-import { NotFoundError, getAssessmentView } from "../app/assessment";
-import { RepositoryError } from "../app/repository";
+import { InputError, NotFoundError, getAssessmentView } from "../app/assessment";
+import { ConcurrencyError, LimitError, RepositoryError } from "../app/repository";
+import { CheckInputError } from "../engine/check";
+import { SpecValidationError } from "../engine/snapshot";
 import type { Verdict } from "../engine/types";
-import { AssessmentIdSchema } from "../resolvers/handlers";
+import { AssessmentIdSchema, JsonTextError } from "../resolvers/handlers";
+import { verdictsAfterArtifact } from "./artifact";
 import { TokenNotAcceptedError, projectOfToken, tokenOfHeaders, type NotAcceptedReason, type UnreadableRecord } from "./tokens";
 
-// The static outputs for GET, which manifest.yml names under the web trigger. The
-// letters of a failing gate are its blocking verdicts in the order CONFLICT, REVALIDATE, UNKNOWN.
+// The static outputs of stages A and B, which manifest.yml names under the
+// web trigger. The letters of a failing gate are its blocking verdicts in the order CONFLICT,
+// REVALIDATE, UNKNOWN. Four outputs come only from the POST of an artifact: rules-changed,
+// saved-at-the-same-time, too-large and limit-reached.
 export const CI_GATE_OUTPUTS = [
   "gate-pass",
   "gate-fail-c",
@@ -20,9 +25,13 @@ export const CI_GATE_OUTPUTS = [
   "gate-fail-ru",
   "gate-fail-cru",
   "input-invalid",
+  "rules-changed",
   "unauthorized",
   "not-found",
   "method-not-allowed",
+  "saved-at-the-same-time",
+  "too-large",
+  "limit-reached",
   "stored-data-unreadable",
   "could-not-complete",
 ] as const;
@@ -73,6 +82,7 @@ export function gateOutputOf(verdicts: readonly Verdict[]): CiGateOutput {
 // as the connector does for the request of the connector.
 const WebTriggerRequestSchema = z.object({
   method: z.string(),
+  body: z.string().optional(),
   headers: z.record(z.string(), z.array(z.string())).optional(),
   queryParameters: z.record(z.string(), z.array(z.string())).optional(),
 });
@@ -80,6 +90,8 @@ const WebTriggerRequestSchema = z.object({
 // The project never comes from the query, so a query with anything but one
 // assessment fails validation.
 const QuerySchema = z.strictObject({ assessmentId: z.tuple([AssessmentIdSchema]) });
+// A POST names its assessment in its body, and nothing in the query.
+const NoQuerySchema = z.strictObject({});
 
 class UnexpectedRequestError extends Error {
   constructor() {
@@ -106,15 +118,23 @@ function withoutWrites(kv: KvLike): KvLike {
   };
 }
 
-async function gateOf(deps: GateDeps, request: unknown): Promise<CiGateOutput> {
+async function gateOf(deps: GateDeps, request: unknown, startedAt: string): Promise<CiGateOutput> {
   const parsed = WebTriggerRequestSchema.safeParse(request);
   if (!parsed.success) {
     throw new UnexpectedRequestError();
   }
-  if (parsed.data.method !== "GET") {
+  const { method } = parsed.data;
+  if (method !== "GET" && method !== "POST") {
     return "method-not-allowed";
   }
   const projectId = await projectOfToken(deps.kv, tokenOfHeaders(parsed.data.headers ?? {}));
+  if (method === "POST") {
+    if (!NoQuerySchema.safeParse(parsed.data.queryParameters ?? {}).success) {
+      return "input-invalid";
+    }
+    const after = await verdictsAfterArtifact(deps, projectId, parsed.data.body ?? "", startedAt);
+    return "refused" in after ? after.refused : gateOutputOf(after.verdicts);
+  }
   const query = QuerySchema.safeParse(parsed.data.queryParameters ?? {});
   if (!query.success) {
     return "input-invalid";
@@ -139,6 +159,17 @@ function outputOfError(error: unknown): CiGateOutput {
   if (error instanceof NotFoundError) {
     return "not-found";
   }
+  // What a POST sends; the message of each of these holds nothing of the body, and
+  // a static output has none of it anyway.
+  if (error instanceof JsonTextError || error instanceof InputError || error instanceof SpecValidationError || error instanceof CheckInputError) {
+    return "input-invalid";
+  }
+  if (error instanceof LimitError) {
+    return "limit-reached";
+  }
+  if (error instanceof ConcurrencyError) {
+    return "saved-at-the-same-time";
+  }
   if (error instanceof StoredValueError) {
     return "stored-data-unreadable";
   }
@@ -149,9 +180,11 @@ function outputOfError(error: unknown): CiGateOutput {
 // output, the name of its error, and the key of an error of the repository, which is under v1:p:,
 // or of a project record of a token that could not be read. Nothing of the token.
 export async function answerGate(deps: GateDeps, request: unknown): Promise<StaticAnswer> {
+  // K8: the time from which no new check starts after 40 seconds.
+  const startedAt = deps.now();
   let output: CiGateOutput;
   try {
-    output = await gateOf(deps, request);
+    output = await gateOf(deps, request, startedAt);
   } catch (error: unknown) {
     output = outputOfError(error);
     deps.log({

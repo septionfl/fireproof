@@ -9,9 +9,9 @@ import * as entry from "../../src/ci/index";
 const manifest = readFileSync(new URL("../../manifest.yml", import.meta.url), "utf8");
 const lines = manifest.split("\n");
 
-// Static GET outputs: the texts of the app that
-// the resolvers answer with (src/resolvers/handlers.ts), the verdict labels of VERDICT_LABELS, and
-// the copy of K9.
+// Static GET and POST outputs: the texts of
+// the app that the resolvers answer with (src/resolvers/handlers.ts and src/app/repository.ts), the
+// verdict labels of VERDICT_LABELS, the copy of K9, and the body of method-not-allowed for artifact submissions.
 const OUTPUTS: { key: string; statusCode: number; body: string }[] = [
   { key: "gate-pass", statusCode: 200, body: '{"gate":"pass"}' },
   { key: "gate-fail-c", statusCode: 200, body: '{"gate":"fail","blocking":["Confirmed conflict"]}' },
@@ -22,9 +22,13 @@ const OUTPUTS: { key: string; statusCode: number; body: string }[] = [
   { key: "gate-fail-ru", statusCode: 200, body: '{"gate":"fail","blocking":["Revalidation required","Insufficient context"]}' },
   { key: "gate-fail-cru", statusCode: 200, body: '{"gate":"fail","blocking":["Confirmed conflict","Revalidation required","Insufficient context"]}' },
   { key: "input-invalid", statusCode: 400, body: '{"error":"The input failed validation."}' },
+  { key: "rules-changed", statusCode: 400, body: '{"error":"Re-import this assessment to use the current rules."}' },
   { key: "unauthorized", statusCode: 401, body: '{"error":"The token is missing or not valid."}' },
   { key: "not-found", statusCode: 404, body: '{"error":"This item could not be found."}' },
-  { key: "method-not-allowed", statusCode: 405, body: '{"error":"Use GET."}' },
+  { key: "method-not-allowed", statusCode: 405, body: '{"error":"Use GET for the gate or POST for an artifact."}' },
+  { key: "saved-at-the-same-time", statusCode: 409, body: '{"error":"Another change was saved at the same time. Refresh and try again."}' },
+  { key: "too-large", statusCode: 413, body: '{"error":"Too large. The limit is 100 KB."}' },
+  { key: "limit-reached", statusCode: 422, body: '{"error":"Limit reached. Reset demo data to continue."}' },
   { key: "stored-data-unreadable", statusCode: 500, body: '{"error":"Stored data could not be read. A project admin can reset the demo data in Settings."}' },
   { key: "could-not-complete", statusCode: 500, body: '{"error":"ContextGuard could not complete this request. Try again."}' },
 ];

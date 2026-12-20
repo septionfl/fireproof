@@ -86,7 +86,7 @@ const INPUT_FAILED = "The input failed validation.";
 const NOT_FOUND = "This item could not be found.";
 
 // The message of the SyntaxError of JSON.parse quotes the text, so it is not kept.
-class JsonTextError extends Error {
+export class JsonTextError extends Error {
   constructor() {
     super("The text is not JSON.");
     this.name = "JsonTextError";
@@ -94,8 +94,9 @@ class JsonTextError extends Error {
 }
 
 // A bundle and a revision arrive as text. The complexity check also refuses a number that
-// JSON.parse read as Infinity, before anything is hashed.
-function parsedJsonOf(text: string): unknown {
+// JSON.parse read as Infinity, before anything is hashed. The CI gate reads the body of a POST
+// with it.
+export function parsedJsonOf(text: string): unknown {
   let value: unknown;
   try {
     value = JSON.parse(text);

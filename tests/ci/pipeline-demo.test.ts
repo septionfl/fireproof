@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import type { Permission } from "../../src/adapters/jira";
 import { openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-repo";
+import type { CheckRun } from "../../src/app/types";
 import { answerGate } from "../../src/ci/gate";
 import { HANDLERS, type HandlerDeps, type RequestLike } from "../../src/resolvers/handlers";
 import { ciDeps } from "../helpers/ci-deps";
@@ -17,6 +18,12 @@ import { seqGen } from "../helpers/generation-ids";
 // sends the same artifact with a POST.
 const BUNDLE = readFileSync(new URL("../../examples/pipeline-demo/bundle.json", import.meta.url), "utf8");
 const FIXED_ARTIFACT = readFileSync(new URL("../../examples/pipeline-demo/release-order.fixed.json", import.meta.url), "utf8");
+// The artifact of release-order as the bundle has it, which the pipeline of the demo sends again.
+const STORED_RELEASE_ORDER = z
+  .looseObject({ artifacts: z.array(z.looseObject({ name: z.string(), revisions: z.array(z.unknown()) })) })
+  .parse(JSON.parse(BUNDLE))
+  .artifacts.find((artifact) => artifact.name === "release-order")
+  ?.revisions.at(-1);
 
 const ADMIN: Permission[] = ["BROWSE_PROJECTS", "ADMINISTER_PROJECTS", "CREATE_ISSUES"];
 
@@ -31,7 +38,16 @@ const PageSchema = z.looseObject({
 const ListSchema = z.looseObject({ ok: z.literal(true), data: z.array(z.looseObject({ id: z.string() })) });
 const TokenSchema = z.looseObject({ ok: z.literal(true), data: z.looseObject({ token: z.string() }) });
 
-type Demo = { deps: HandlerDeps; token: string; assessmentId: string; releaseOrder: string; gate: () => Promise<string> };
+type Demo = {
+  deps: HandlerDeps;
+  token: string;
+  assessmentId: string;
+  releaseOrder: string;
+  gate: () => Promise<string>;
+  // Stage B: what the pipeline sends, and what is stored of the checks of a finding.
+  post: (artifactName: string, resource: unknown) => Promise<string>;
+  checkRunsOf: (findingId: string) => Promise<CheckRun[]>;
+};
 
 function request(payload: unknown): RequestLike {
   return { payload, context: { accountId: "synthetic-account-1", extension: { project: { id: "10000" } } } };
@@ -66,7 +82,21 @@ async function importedDemo(): Promise<Demo> {
         { method: "GET", body: "", path: "/", headers: { authorization: [`Bearer ${token}`] }, queryParameters: { assessmentId: [page.assessment.id] } },
       )
     ).outputKey;
-  return { deps, token, assessmentId: page.assessment.id, releaseOrder, gate };
+  const post = async (artifactName: string, resource: unknown): Promise<string> =>
+    (
+      await answerGate(
+        { kv, now: deps.now, log: () => undefined },
+        {
+          method: "POST",
+          body: JSON.stringify({ assessmentId: page.assessment.id, artifacts: [{ name: artifactName, resource }] }),
+          path: "/",
+          headers: { authorization: [`Bearer ${token}`], "content-type": ["application/json"] },
+          queryParameters: {},
+        },
+      )
+    ).outputKey;
+  const checkRunsOf = async (findingId: string): Promise<CheckRun[]> => (await deps.repoFor("10000")).listCheckRuns(findingId);
+  return { deps, token, assessmentId: page.assessment.id, releaseOrder, gate, post, checkRunsOf };
 }
 
 test("after the import the demo has one finding to revalidate, none that needs context, and the gate fails on it alone", async () => {
@@ -101,6 +131,28 @@ test("Run check on the stored artifact confirms the conflict, and the fixed arti
   expect(await demo.gate()).toBe("gate-fail-c");
   expect(await HANDLERS.runCheck(demo.deps, request({ findingId: demo.releaseOrder, revisionJson: FIXED_ARTIFACT }))).toMatchObject({ ok: true, data: { verdict: "VERIFIED" } });
   expect(await demo.gate()).toBe("gate-pass");
+});
+
+// Stage B: the pipeline sends the fixed artifact with a POST in place of the revalidation on the
+// page, and the answer is the gate after its check.
+test("the fixed artifact, sent by the pipeline, passes its check as the CI pipeline and the gate", async () => {
+  const demo = await importedDemo();
+
+  expect(await demo.post("release-order", JSON.parse(FIXED_ARTIFACT))).toBe("gate-pass");
+  expect(await demo.gate()).toBe("gate-pass");
+  expect((await demo.checkRunsOf(demo.releaseOrder)).map((run) => [run.actor, run.result])).toEqual([["ci", "ENTAILS"]]);
+});
+
+// Plan 5.2: an artifact that did not change is not checked again for a finding whose check it
+// already failed, so a pipeline that runs on every push adds no run to a confirmed conflict.
+test("the stored artifact of a confirmed conflict, sent again by the pipeline, adds no check", async () => {
+  const demo = await importedDemo();
+  expect(await HANDLERS.runCheck(demo.deps, request({ findingId: demo.releaseOrder }))).toMatchObject({ ok: true, data: { verdict: "CONFLICT" } });
+  const runsBefore = await demo.checkRunsOf(demo.releaseOrder);
+
+  expect(await demo.post("release-order", STORED_RELEASE_ORDER)).toBe("gate-fail-c");
+  expect(await demo.checkRunsOf(demo.releaseOrder)).toEqual(runsBefore);
+  expect(runsBefore).toHaveLength(1);
 });
 
 // Butir 8: what the demo holds is synthetic.
