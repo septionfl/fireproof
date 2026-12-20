@@ -6,7 +6,7 @@ import { NotFoundError, getAssessmentView } from "../app/assessment";
 import { RepositoryError } from "../app/repository";
 import type { Verdict } from "../engine/types";
 import { AssessmentIdSchema } from "../resolvers/handlers";
-import { TokenNotAcceptedError, projectOfToken, tokenOfHeaders, type NotAcceptedReason } from "./tokens";
+import { TokenNotAcceptedError, projectOfToken, tokenOfHeaders, type NotAcceptedReason, type UnreadableRecord } from "./tokens";
 
 // The static outputs for GET, which manifest.yml names under the web trigger. The
 // letters of a failing gate are its blocking verdicts in the order CONFLICT, REVALIDATE, UNKNOWN.
@@ -32,7 +32,14 @@ export type CiGateOutput = (typeof CI_GATE_OUTPUTS)[number];
 // What the platform sends back for a static web trigger is the output that the key names.
 export type StaticAnswer = { outputKey: CiGateOutput };
 
-export type GateLogLine = { handler: "ciGate"; output: CiGateOutput; error?: string; reason?: NotAcceptedReason; key?: string };
+export type GateLogLine = {
+  handler: "ciGate";
+  output: CiGateOutput;
+  error?: string;
+  reason?: NotAcceptedReason;
+  record?: UnreadableRecord["record"];
+  key?: string;
+};
 
 export type GateDeps = { kv: KvLike; now: () => string; log: (line: GateLogLine) => void };
 
@@ -139,8 +146,8 @@ function outputOfError(error: unknown): CiGateOutput {
 }
 
 // Errors are mapped to an output here and nowhere else, and every failure is logged once: its
-// output, the name of its error, and the key of an error of the repository, which is under v1:p:.
-// Nothing of the token.
+// output, the name of its error, and the key of an error of the repository, which is under v1:p:,
+// or of a project record of a token that could not be read. Nothing of the token.
 export async function answerGate(deps: GateDeps, request: unknown): Promise<StaticAnswer> {
   let output: CiGateOutput;
   try {
@@ -151,7 +158,7 @@ export async function answerGate(deps: GateDeps, request: unknown): Promise<Stat
       handler: "ciGate",
       output,
       error: error instanceof Error ? error.name : typeof error,
-      ...(error instanceof TokenNotAcceptedError ? { reason: error.reason } : {}),
+      ...(error instanceof TokenNotAcceptedError ? { reason: error.reason, ...error.unreadable } : {}),
       ...(error instanceof RepositoryError ? { key: error.key } : {}),
     });
     return { outputKey: output };

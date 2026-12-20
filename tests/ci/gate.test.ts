@@ -195,6 +195,30 @@ test.each([undefined, null, "GET", { method: 7 }, { method: "GET", headers: { au
   expect(site.logged.map((line) => line.error)).toEqual(["UnexpectedRequestError"]);
 });
 
+// An unreadable record is answered as any token that is not accepted, and its line
+// names the record that an admin replaces by a revocation in Settings, without the token or its
+// hash. The key of a token record holds the hash, so only the key of a project record is named.
+test("an unreadable token record answers unauthorized, and its line names the record without the token or its hash", async () => {
+  const site = siteWithStore();
+  const assessmentId = await importedSample(site.kv);
+  const [tokenHash, otherHash] = [TOKEN, OTHER_TOKEN].map((token) => createHash("sha256").update(token).digest("hex"));
+  site.store.set(`v1:ci:token:${tokenHash}`, { projectId: "10000", createdAt: NOW });
+  site.store.set("v1:ci:project:10000", { tokenHash: "not a hash", createdAt: NOW });
+  site.store.set(`v1:ci:token:${otherHash}`, { projectId: "10000", createdAt: "not a time" });
+
+  expect(await site.ask(gateRequest({}, assessmentId, TOKEN))).toBe("unauthorized");
+  expect(await site.ask(gateRequest({}, assessmentId, OTHER_TOKEN))).toBe("unauthorized");
+
+  expect(site.logged).toEqual([
+    { handler: "ciGate", output: "unauthorized", error: "TokenNotAcceptedError", reason: "UNREADABLE", record: "PROJECT", key: "v1:ci:project:10000" },
+    { handler: "ciGate", output: "unauthorized", error: "TokenNotAcceptedError", reason: "UNREADABLE", record: "TOKEN" },
+  ]);
+  const written = JSON.stringify(site.logged);
+  for (const secret of [TOKEN, OTHER_TOKEN, tokenHash, otherHash]) {
+    expect(written).not.toContain(secret);
+  }
+});
+
 // The token and its hash are never in the log.
 test("no log line holds a token or its hash", async () => {
   const site = siteWithStore();

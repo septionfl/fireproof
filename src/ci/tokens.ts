@@ -14,13 +14,20 @@ const BEARER = /^Bearer (cg1_[A-Za-z0-9_-]{43})$/;
 // goes to the log only.
 export type NotAcceptedReason = "NO_SINGLE_HEADER" | "MALFORMED" | "UNKNOWN" | "NOT_ACTIVE" | "UNREADABLE";
 
+// The record that could not be read, for the log: an admin replaces it by revoking the token in
+// Settings. The key of a token record holds the hash, so only the key of a project
+// record is named.
+export type UnreadableRecord = { record: "TOKEN" } | { record: "PROJECT"; key: string };
+
 export class TokenNotAcceptedError extends Error {
   readonly reason: NotAcceptedReason;
+  readonly unreadable: UnreadableRecord | undefined;
 
-  constructor(reason: NotAcceptedReason) {
+  constructor(reason: NotAcceptedReason, unreadable?: UnreadableRecord) {
     super(`The token was not accepted: ${reason}.`);
     this.name = "TokenNotAcceptedError";
     this.reason = reason;
+    this.unreadable = unreadable;
   }
 }
 
@@ -123,15 +130,16 @@ export async function projectOfToken(kv: KvLike, token: string): Promise<string>
   }
   const record = TokenRecordSchema.safeParse(stored);
   if (!record.success) {
-    throw new TokenNotAcceptedError("UNREADABLE");
+    throw new TokenNotAcceptedError("UNREADABLE", { record: "TOKEN" });
   }
-  const active = await kv.get(projectKeyOf(record.data.projectId));
+  const projectKey = projectKeyOf(record.data.projectId);
+  const active = await kv.get(projectKey);
   if (active === undefined) {
     throw new TokenNotAcceptedError("NOT_ACTIVE");
   }
   const project = ProjectRecordSchema.safeParse(active);
   if (!project.success) {
-    throw new TokenNotAcceptedError("UNREADABLE");
+    throw new TokenNotAcceptedError("UNREADABLE", { record: "PROJECT", key: projectKey });
   }
   if (!timingSafeEqual(Buffer.from(project.data.tokenHash, "hex"), Buffer.from(tokenHash, "hex"))) {
     throw new TokenNotAcceptedError("NOT_ACTIVE");
