@@ -18,7 +18,7 @@ import {
   type Created,
 } from "./connection";
 import { knownNameOf } from "./error-name";
-import { connectionKey, digestOf, forEachKey, runSequenceKey, scanKey, sequenceShardKeysOfVersion5, taskKey } from "./keys";
+import { connectionKey, digestOf, runSequenceKey, scanKey, taskKey } from "./keys";
 import { SyncInProgress, withLease, type LeaseDeps } from "./lease";
 import type { ConnectorKv, GraphPort } from "./ports";
 import { retriedReads, type Pause } from "./retried-reads";
@@ -249,12 +249,13 @@ async function underTheLease(deps: ConnectorDeps, connectionId: string, startedA
 // Atlassian deletes the graph data of a deleted connection, so only the connector's own state goes.
 // Scan markers are left: they hold the generation, and expire. Tombstones stay (I3, I4). The record
 // goes last, so a clearing that stops early leaves a dead record, by which the next CREATED or
-// DELETED clears the rest.
+// DELETED clears the rest. One delete at a time: a delete still under way when the function ends
+// can go on after the lease is given back, and remove what a later change stored.
 async function clearTheState(kv: ConnectorKv, connectionId: string, stored: Connection | undefined): Promise<void> {
   if (stored !== undefined) {
     await kv.delete(taskKey(stored.taskId));
   }
-  await forEachKey([runSequenceKey(connectionId), ...sequenceShardKeysOfVersion5(connectionId)], (key) => kv.delete(key));
+  await kv.delete(runSequenceKey(connectionId));
   await kv.delete(connectionKey(connectionId));
 }
 

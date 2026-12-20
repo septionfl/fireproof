@@ -454,7 +454,7 @@ test("a run stores its number in the record of its connection before it sends it
 
   await syncFindings(noted, CONNECTION_1);
 
-  expect(steps).toEqual([`set ${runSequenceKeyOf("connection-1")} {"lastRunSequence":1797552000000,"shardsChecked":true}`, "setObjects", "setObjects"]);
+  expect(steps).toEqual([`set ${runSequenceKeyOf("connection-1")} {"lastRunSequence":1797552000000}`, "setObjects", "setObjects"]);
 });
 
 // A run that could not store its number sends nothing, so no number that Teamwork

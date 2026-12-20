@@ -6,7 +6,7 @@ import { onConnectionChange, taskRunner, type ConnectorAnswer, type ConnectorDep
 import type { FindingForGraph } from "../../src/connector/map";
 import { SiteUrlUnavailable } from "../../src/connector/site-url";
 import type { ConnectorKv } from "../../src/connector/ports";
-import { connectionKeyOf, leaseKeyOf, runSequenceKeyOf, scanKeyOf, sha256, shardKeysOfVersion5Of, tombstoneKeyOf } from "../helpers/connector-keys";
+import { connectionKeyOf, leaseKeyOf, runSequenceKeyOf, scanKeyOf, sha256, tombstoneKeyOf } from "../helpers/connector-keys";
 import { fakeGraph, type FakeGraph } from "../helpers/fake-graph";
 import { fakePrefixKv, type FakePrefixKv } from "../helpers/fake-prefix-kv";
 import { gate, type Gate } from "../helpers/gate";
@@ -1218,7 +1218,7 @@ test("a run of the task stores the marker of its scan and the number of the run,
 // DELETED writes the tombstone before it clears the state. A run that is
 // under way reads the tombstone and the record before every batch.
 // The record of the connection goes last.
-test("DELETED writes the tombstone first, then deletes the TaskInfo, the number of its last run and the shards of 5.0.0, and the record of the connection last", async () => {
+test("DELETED writes the tombstone first, then deletes the TaskInfo, the number of its last run, and the record of the connection last", async () => {
   const { deps, kv } = connectorOf(findingsForGraph(1));
   await onConnectionChange(deps, change("CREATED"));
   await taskRunner(deps, run("scan-1", "execution-1"));
@@ -1242,21 +1242,11 @@ test("DELETED writes the tombstone first, then deletes the TaskInfo, the number 
     change("DELETED"),
   );
 
-  expect(changes.slice(0, 2)).toEqual([
+  // The state is cleared under the lease, which DELETED gives back at its end.
+  expect(changes).toEqual([
     ["set", tombstoneKeyOf("connection-1")],
     ["delete", `v1:twg:task:${TASK_1}`],
-  ]);
-  // The record of the number of its last run, and the 16 shards that development
-  // 5.0.0 stored, whichever of them are stored.
-  expect(new Set(changes.slice(2, -2).map(([change]) => change))).toEqual(new Set(["delete"]));
-  expect(
-    changes
-      .slice(2, -2)
-      .map(([, key]) => key)
-      .sort(),
-  ).toEqual([runSequenceKeyOf("connection-1"), ...shardKeysOfVersion5Of("connection-1")].sort());
-  // The state is cleared under the lease, which DELETED gives back at its end.
-  expect(changes.slice(-2)).toEqual([
+    ["delete", runSequenceKeyOf("connection-1")],
     ["delete", connectionKeyOf("connection-1")],
     ["delete", leaseKeyOf("connection-1", WINDOW_OF_MIDNIGHT)],
   ]);
@@ -1265,18 +1255,16 @@ test("DELETED writes the tombstone first, then deletes the TaskInfo, the number 
 // A clearing that stops at any step leaves the
 // record of the connection, and with it the next CREATED finds the dead record and clears what is
 // left. A delete of the record that was stored though its answer failed came after every other
-// step. In 2758a31 the record went second, and the number of the last run and the shards stayed
-// when a later step failed.
+// step. In 2758a31 the record went second, and the number of the last run stayed when a later
+// step failed.
 test.each([
   { step: "the delete of the TaskInfo fails", failsAt: `v1:twg:task:${TASK_1}`, stored: false },
   { step: "the delete of the number of the last run fails", failsAt: runSequenceKeyOf("connection-1"), stored: false },
-  { step: "the delete of a shard of 5.0.0 fails", failsAt: shardKeysOfVersion5Of("connection-1")[7] ?? "", stored: false },
   { step: "the delete of the record is stored, and its answer fails", failsAt: connectionKeyOf("connection-1"), stored: true },
 ])("a DELETED whose clearing stops where $step leaves nothing that the next CREATED does not clear", async ({ failsAt, stored }) => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
   await taskRunner(connector.deps, run("scan-1", "execution-1"));
-  await Promise.all(shardKeysOfVersion5Of("connection-1").map((key) => connector.kv.set(key, { "a document of 5.0.0": { digest: "a digest", sequence: 1 } })));
   const deps: ConnectorDeps = {
     ...connector.deps,
     kv: {
@@ -1307,65 +1295,15 @@ async function afterEveryStepThatCanGoOn(): Promise<void> {
   });
 }
 
-// The clearing of connection-1 by a change whose delete of the number of the last run is held at
-// a gate, and whose delete of a shard of 5.0.0 in the same 10 keys fails.
-function withADeleteHeldAndOneThatFails(connector: Connector, deleteOfTheRunSequence: Gate): ConnectorDeps {
-  const failing = shardKeysOfVersion5Of("connection-1")[7];
-  return {
-    ...connector.deps,
-    kv: {
-      ...connector.kv,
-      async delete(key) {
-        if (key === runSequenceKeyOf("connection-1")) {
-          await deleteOfTheRunSequence.pass();
-        }
-        if (key === failing) {
-          throw storageOutage(503);
-        }
-        await connector.kv.delete(key);
-      },
-    },
-  };
-}
-
-// The keys of a clearing that are
-// deleted together are all done, or failed, before the clearing goes on or stops. A failure is
-// thrown after the others are done, so the lease is held until then. In 0bb6f1f the first failure
-// ended the clearing, and the change gave the lease back while the delete of the number of the
-// last run was still under way.
-test("a clearing whose delete of a shard fails while the delete of the number of the last run is held holds the lease until that delete is done", async () => {
-  const connector = connectorOf(findingsForGraph(1));
-  await onConnectionChange(connector.deps, change("CREATED"));
-  await taskRunner(connector.deps, run("scan-1", "execution-1"));
-  await Promise.all(shardKeysOfVersion5Of("connection-1").map((key) => connector.kv.set(key, { "a document of 5.0.0": { digest: "a digest", sequence: 1 } })));
-  const deleteOfTheRunSequence = gate();
-
-  const deleted = onConnectionChange(withADeleteHeldAndOneThatFails(connector, deleteOfTheRunSequence), change("DELETED"));
-  await deleteOfTheRunSequence.reached;
-  await afterEveryStepThatCanGoOn();
-
-  expect(await Promise.race([deleted.then(() => "answered"), afterEveryStepThatCanGoOn().then(() => "at work")])).toBe("at work");
-  expect(keysOf(connector.kv)).toContain(leaseKeyOf("connection-1", WINDOW_OF_MIDNIGHT));
-  deleteOfTheRunSequence.open();
-  expect(await deleted).toEqual(COULD_NOT_COMPLETE);
-  expect(connector.lines.filter((line) => line.handler === "onConnectionChange")).toEqual([{ handler: "onConnectionChange", error: "ForgeKvsError" }]);
-  expect(keysOf(connector.kv)).not.toContain(leaseKeyOf("connection-1", WINDOW_OF_MIDNIGHT));
-  expect(keysOf(connector.kv)).not.toContain(runSequenceKeyOf("connection-1"));
-  expect(keysOf(connector.kv)).toContain(connectionKeyOf("connection-1"));
-});
-
-// The order that the reviewer reproduced. A
-// DELETED wrote its tombstone, and its read of the record failed, so the state of the connection
-// stayed. 61 seconds later CREATED A cleared that state; its delete of the number of the last run
-// was held, and the delete of a shard failed. In 0bb6f1f A gave the lease back, CREATED B stored
-// the connection again, a run of B stored its number, and the held delete of A then removed it:
-// the next run, by a clock 500 ms behind, sent a smaller number. B now waits for the lease until
-// every delete of A is done.
+// A DELETED wrote its tombstone, and its read of
+// the record failed, so the state of the connection stayed. 61 seconds later CREATED A clears
+// that state; its delete of the number of the last run is held, and its delete of the record then
+// fails. B waits for the lease until A is done, so no delete of A removes the number that a run
+// of B stores, and the next run, by a clock 500 ms behind, does not send a smaller number.
 test("a CREATED that comes while the delete of the number of the last run by an earlier CREATED is held waits for it, and the number of its runs does not go back", async () => {
   const connector = connectorOf(findingsForGraph(1));
   await onConnectionChange(connector.deps, change("CREATED"));
   await taskRunner(connector.deps, run("scan-1", "execution-1"));
-  await Promise.all(shardKeysOfVersion5Of("connection-1").map((key) => connector.kv.set(key, { "a document of 5.0.0": { digest: "a digest", sequence: 1 } })));
   const readOfTheRecordFails: ConnectorDeps = {
     ...connector.deps,
     kv: {
@@ -1382,8 +1320,23 @@ test("a CREATED that comes while the delete of the number of the last run by an 
   connector.at("2026-12-18T00:01:01.000Z");
   const deleteOfTheRunSequence = gate();
   const pauseOfB = gate();
+  const heldThenFailing: ConnectorDeps = {
+    ...connector.deps,
+    kv: {
+      ...connector.kv,
+      async delete(key) {
+        if (key === runSequenceKeyOf("connection-1")) {
+          await deleteOfTheRunSequence.pass();
+        }
+        if (key === connectionKeyOf("connection-1")) {
+          throw storageOutage(503);
+        }
+        await connector.kv.delete(key);
+      },
+    },
+  };
 
-  const a = onConnectionChange(withADeleteHeldAndOneThatFails(connector, deleteOfTheRunSequence), change("CREATED"));
+  const a = onConnectionChange(heldThenFailing, change("CREATED"));
   await deleteOfTheRunSequence.reached;
   await afterEveryStepThatCanGoOn();
   const b = onConnectionChange({ ...connector.deps, pause: () => pauseOfB.pass() }, change("CREATED"));

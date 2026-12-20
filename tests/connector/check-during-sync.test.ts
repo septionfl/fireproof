@@ -9,7 +9,6 @@ import { graphObjectId } from "../../src/connector/map";
 import { findingsOfEveryProject } from "../../src/connector/read";
 import { buildSampleBundle } from "../../src/sample/sample-bundle";
 import { fakeGraph, type FakeGraph } from "../helpers/fake-graph";
-import { runSequenceKeyOf, shardKeyOfVersion5Of } from "../helpers/connector-keys";
 import { fakePrefixKv, type FakePrefixKv } from "../helpers/fake-prefix-kv";
 import { gate } from "../helpers/gate";
 import { seqGen } from "../helpers/generation-ids";
@@ -211,72 +210,4 @@ test("a run that started later and read before the evidence of a check does not 
     ["scan-b", "execution-b-2", "success", undefined],
   ]);
   expect(site.sequenceOfCaseT()).toBe(1797555602000);
-});
-
-// 1797552009000 and 1797552010000 in milliseconds.
-const NINE_SECONDS_PAST_MIDNIGHT = "2026-12-18T00:00:09.000Z";
-const TEN_SECONDS_PAST_MIDNIGHT = "2026-12-18T00:00:10.000Z";
-
-const SentSchema = z.array(z.object({ id: z.string(), lastUpdatedAt: z.string() }));
-
-// What development 5.0.0 (7a9eef4) stored after its first run, which sent these documents at this
-// time: no record of a run, and for each document the digest of what it sent and its number, the
-// greater of the time of the run and the last change of the document, in the shard of the
-// document.
-async function leaveWhatVersion5Stored(site: Site, sent: unknown, at: string): Promise<void> {
-  await site.kv.delete(runSequenceKeyOf("connection-1"));
-  const shards = new Map<string, Record<string, { digest: string; sequence: number }>>();
-  for (const { id, lastUpdatedAt } of SentSchema.parse(sent)) {
-    const key = shardKeyOfVersion5Of("connection-1", id);
-    shards.set(key, { ...shards.get(key), [id]: { digest: `digest of ${id}`, sequence: Math.max(Date.parse(at), Date.parse(lastUpdatedAt)) } });
-  }
-  for (const [key, shard] of shards) {
-    await site.kv.set(key, shard);
-  }
-}
-
-// Review of 796b835, Minor 1 (new): the change from development 5.0.0 to a later version, as the
-// reviewer reproduced it. The clock of the check is ahead of the clocks of the runs. The run of
-// 5.0.0 read case-t between the run and the evidence of the check, and sent REVALIDATE with the
-// time of the check, 1797552010000. The first run of the later version read CONFLICT with the same
-// time and found no record of a run: in 796b835 it sent CONFLICT with the same number, and Teamwork
-// Graph kept REVALIDATE until the run after it. That run counts up
-// from the greatest number in the shards of 5.0.0.
-test("the first run after development 5.0.0 replaces the document that 5.0.0 sent with the time of a check", async () => {
-  const site = await connectedSiteWithTheSample();
-  site.at(NINE_SECONDS_PAST_MIDNIGHT);
-  const check = site.startCheckOfCaseT(TEN_SECONDS_PAST_MIDNIGHT);
-  await check.stoppedBeforeItsEvidence;
-  expect(await taskRunner(site.deps, run("scan-1", "execution-1"))).toEqual({ success: true });
-  expect([site.verdictOfCaseT(), site.sequenceOfCaseT()]).toEqual(["Verdict: Revalidation required", 1797552010000]);
-  await leaveWhatVersion5Stored(site, site.graph.requests.setObjects.flatMap((request) => request.objects), NINE_SECONDS_PAST_MIDNIGHT);
-  await check.finish();
-
-  expect(await taskRunner(site.deps, run("scan-2", "execution-2"))).toEqual({ success: true });
-
-  expect(site.verdictOfCaseT()).toBe("Verdict: Confirmed conflict");
-  expect(site.sequenceOfCaseT()).toBe(1797552010001);
-});
-
-// Review of 8bb186e, Minor 3 (new): the change from 5.0.0 to 5.2.0 and then to this version, as the
-// reviewer reproduced it. The run of 5.2.0 had a clock that was behind: it sent its documents with
-// 1797552005000, which Teamwork Graph did not take over those of 5.0.0, and stored that number in
-// a record, without reading the shards. In 8bb186e the next run counted up from that record only,
-// sent CONFLICT with the time of the check, 1797552010000, and Teamwork Graph kept REVALIDATE.
-// A record without the mark has the shards read once more.
-test("the first run after development 5.0.0 and then 5.2.0 replaces the document that 5.0.0 sent", async () => {
-  const site = await connectedSiteWithTheSample();
-  site.at(NINE_SECONDS_PAST_MIDNIGHT);
-  const check = site.startCheckOfCaseT(TEN_SECONDS_PAST_MIDNIGHT);
-  await check.stoppedBeforeItsEvidence;
-  expect(await taskRunner(site.deps, run("scan-1", "execution-1"))).toEqual({ success: true });
-  await leaveWhatVersion5Stored(site, site.graph.requests.setObjects.flatMap((request) => request.objects), NINE_SECONDS_PAST_MIDNIGHT);
-  await site.kv.set(runSequenceKeyOf("connection-1"), { lastRunSequence: 1797552005000 });
-  await check.finish();
-  site.at("2026-12-18T00:00:07.000Z");
-
-  expect(await taskRunner(site.deps, run("scan-3", "execution-3"))).toEqual({ success: true });
-
-  expect(site.verdictOfCaseT()).toBe("Verdict: Confirmed conflict");
-  expect(site.sequenceOfCaseT()).toBe(1797552010001);
 });
