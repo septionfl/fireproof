@@ -138,6 +138,17 @@ test("the README and DECISIONS state the deployment of the gate and the run of t
   expect(decisions).not.toContain("filter `jq`-nya belum pernah dijalankan");
 });
 
+// The size of the body is checked before JSON.parse, and the complexity of the JSON
+// after it, since assertJsonComplexity takes the value that JSON.parse gives.
+test("the spec gives the checks of the body of a POST in the order in which the gate runs them", () => {
+  const spec = textOf("docs/spec/pipeline.md");
+
+  expect(spec).not.toContain("kompleksitas JSON diperiksa sebelum parse");
+  expect(spec).not.toContain("body paling besar 400.000 byte");
+  expect(spec).toContain("body paling besar 110.000 byte, dicek sebelum parse");
+  expect(spec).toContain("lalu kompleksitas JSON diperiksa sesudah parse");
+});
+
 // The reads of a GET hold right after an import, and grow with each check (tests/ci/reads-of-a-gate.test.ts).
 // A call can read a key more than once, so the README counts get operations, as Forge counts them,
 // and not keys.
