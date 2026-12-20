@@ -23,8 +23,8 @@ export type FindingsOfTheSite = { findings: FindingForGraph[]; unreadableProject
 
 type FindingsOfAProject = Pick<FindingsOfTheSite, "findings" | "unreadableFindings">;
 
-// Every key of the app begins with v1:p:<projectId>:, and a project id is digits
-// (src/resolvers/auth.ts).
+// The data of a project is under v1:p:<projectId>:, and a project id is digits
+// (src/resolvers/auth.ts). The keys of the connector and of the CI gate are outside that prefix.
 const KEYS_OF_THE_PROJECTS = "v1:p:";
 const PROJECT_OF_A_KEY = /^v1:p:(\d+):/;
 
