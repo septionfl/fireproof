@@ -238,6 +238,17 @@ test.each<{ name: string; body: (assessmentId: string) => string; request?: Reco
   expect(observed.sets).toEqual([]);
 });
 
+// A POST has no query, and the names of the query are those of the request as Forge
+// gives it, before a record of zod leaves a key "__proto__" out.
+test.each(["__proto__", "constructor", "prototype"])("a POST with a query parameter named %s answers input-invalid and writes nothing", async (name) => {
+  const site = await siteWith(DEMO);
+  const observed = observedKv(site.kv);
+  const queryParameters: unknown = JSON.parse(`{"${name}":["x"]}`);
+
+  expect(await site.post(bodyOf(site.assessmentId, "release-order", FIXED), { kv: observed.kv, request: { queryParameters } })).toBe("input-invalid");
+  expect(observed.sets).toEqual([]);
+});
+
 // A check would be recorded under rules that the assessment was not made with.
 test("an assessment made under other rules answers rules-changed and writes nothing", async () => {
   const site = await siteWith(DEMO, { ...CURRENT_VERSIONS, registry: "registry-of-an-earlier-version" });

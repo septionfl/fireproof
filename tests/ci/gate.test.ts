@@ -149,6 +149,16 @@ test.each<{ name: string; queryParameters: Record<string, string[]> }>([
   expect(await site.ask(gateRequest({ queryParameters }))).toBe("input-invalid");
 });
 
+// The names of the parameters are those of the request as Forge gives it. A
+// record of zod leaves a key "__proto__" out, so the names are not read from one.
+test.each(["__proto__", "constructor", "prototype"])("a query with a parameter named %s beside the assessment fails validation", async (name) => {
+  const site = siteWithStore();
+  await createToken(site.kv, "10000", TOKEN, NOW);
+  const queryParameters: unknown = JSON.parse(`{"assessmentId":["${UNKNOWN_ASSESSMENT}"],"${name}":["10001"]}`);
+
+  expect(await site.ask({ method: "GET", body: "", path: "/", headers: { authorization: [`Bearer ${TOKEN}`] }, queryParameters })).toBe("input-invalid");
+});
+
 // The project is the one of the token. An assessment of another project is answered
 // as one that does not exist, also when the query names that project, and nothing of it is read.
 test("an assessment of another project is not found, and no key of that project is read", async () => {

@@ -79,12 +79,14 @@ export function gateOutputOf(verdicts: readonly Verdict[]): CiGateOutput {
 
 // The request of a web trigger (@forge/api 8.6.1, WebTriggerRequest). Forge puts more fields on it
 // than the type names, so the schema reads the fields that the gate uses and lets the others be,
-// as the connector does for the request of the connector.
+// as the connector does for the request of the connector. The query goes to the strict schemas
+// below as Forge sends it: a record of zod leaves a key "__proto__" out, so a parameter of that
+// name would pass them.
 const WebTriggerRequestSchema = z.object({
   method: z.string(),
   body: z.string().optional(),
   headers: z.record(z.string(), z.array(z.string())).optional(),
-  queryParameters: z.record(z.string(), z.array(z.string())).optional(),
+  queryParameters: z.unknown(),
 });
 
 // The project never comes from the query, so a query with anything but one
