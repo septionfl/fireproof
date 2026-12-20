@@ -19,7 +19,8 @@ import { buildMaxBundle } from "../helpers/max-bundle";
 // 10 KB (reference "KVS and Custom Entity Store limits", read 20 Dec 2026). The size of a read is
 // taken as the length of the JSON of its key and value, as tests/connector/reads-of-a-sync.test.ts
 // takes it; what Forge counts as the size of an answer is not shown. A key without a value is a
-// read too.
+// read too, and so is the second read of each key that was missing, which shows that what was read
+// held at one moment.
 
 const TOKEN = `cg1_${"R".repeat(43)}`;
 const NOW = "2026-12-20T13:00:00.000Z";
@@ -60,15 +61,15 @@ async function readsOfAGateOn(bundle: unknown, origin: "BUNDLED" | "CUSTOM", aft
   return { output: outputKey, gets: sizes.length, requestsOf10Kb: requestsOf(sizes, 10_000), requestsOf10KiB: requestsOf(sizes, 10_240) };
 }
 
-test("a call of the gate for the sample reads 61 keys, in 65 requests of 10 KB", async () => {
-  expect(await readsOfAGateOn(buildSampleBundle(), "BUNDLED")).toEqual({ output: "gate-fail-cru", gets: 61, requestsOf10Kb: 65, requestsOf10KiB: 65 });
+test("a call of the gate for the sample reads 69 keys, in 73 requests of 10 KB", async () => {
+  expect(await readsOfAGateOn(buildSampleBundle(), "BUNDLED")).toEqual({ output: "gate-fail-cru", gets: 69, requestsOf10Kb: 73, requestsOf10KiB: 73 });
 });
 
 const DEMO: unknown = JSON.parse(readFileSync(new URL("../../examples/pipeline-demo/bundle.json", import.meta.url), "utf8"));
 const FIXED: unknown = JSON.parse(readFileSync(new URL("../../examples/pipeline-demo/release-order.fixed.json", import.meta.url), "utf8"));
 
-test("a call of the gate for the demo bundle reads 22 keys, in 22 requests of 10 KB", async () => {
-  expect(await readsOfAGateOn(DEMO, "CUSTOM")).toEqual({ output: "gate-fail-r", gets: 22, requestsOf10Kb: 22, requestsOf10KiB: 22 });
+test("a call of the gate for the demo bundle reads 25 keys, in 25 requests of 10 KB", async () => {
+  expect(await readsOfAGateOn(DEMO, "CUSTOM")).toEqual({ output: "gate-fail-r", gets: 25, requestsOf10Kb: 25, requestsOf10KiB: 25 });
 });
 
 // The numbers above are of an assessment that was just imported. A check stores records that the
@@ -85,13 +86,13 @@ async function checksReleaseOrder(deps: AppDeps, assessmentId: string, revision?
 test.each<{ name: string; after: After; output: string }>([
   { name: "the fix of release-order", after: (deps, assessmentId) => checksReleaseOrder(deps, assessmentId, FIXED), output: "gate-pass" },
   { name: "Run check of release-order", after: (deps, assessmentId) => checksReleaseOrder(deps, assessmentId), output: "gate-fail-c" },
-])("a call of the gate for the demo after $name reads 24 keys, in 24 requests of 10 KB", async ({ after, output }) => {
-  expect(await readsOfAGateOn(DEMO, "CUSTOM", after)).toEqual({ output, gets: 24, requestsOf10Kb: 24, requestsOf10KiB: 24 });
+])("a call of the gate for the demo after $name reads 27 keys, in 27 requests of 10 KB", async ({ after, output }) => {
+  expect(await readsOfAGateOn(DEMO, "CUSTOM", after)).toEqual({ output, gets: 27, requestsOf10Kb: 27, requestsOf10KiB: 27 });
 });
 
 // The largest bundle that an import takes, 8 artifacts, 16 mappings and 32 seeds.
-test("a call of the gate for the largest bundle reads 136 keys, in 136 requests of 10 KB", async () => {
-  expect(await readsOfAGateOn(buildMaxBundle(), "CUSTOM")).toEqual({ output: "gate-fail-cu", gets: 136, requestsOf10Kb: 136, requestsOf10KiB: 136 });
+test("a call of the gate for the largest bundle reads 145 keys, in 145 requests of 10 KB", async () => {
+  expect(await readsOfAGateOn(buildMaxBundle(), "CUSTOM")).toEqual({ output: "gate-fail-cu", gets: 145, requestsOf10Kb: 145, requestsOf10KiB: 145 });
 });
 
 // T1: a header without a token of the right form is refused before a read, and a token of the

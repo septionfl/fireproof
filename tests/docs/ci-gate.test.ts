@@ -124,6 +124,6 @@ test("the README makes the answer to the POST the result of the build, and a gat
 test("the README gives the reads of a GET right after an import, and after a check of the demo", () => {
   const readme = textOf("README.md");
 
-  expect(readme).toContain("One GET that evaluates an assessment right after its import reads 22 keys of app storage for the demo");
-  expect(readme).toContain('the demo reads 24 keys after the fix of release-order, and 24 after "Run check" of it');
+  expect(readme).toContain("One GET that evaluates an assessment right after its import reads 25 keys of app storage for the demo");
+  expect(readme).toContain('the demo reads 27 keys after the fix of release-order, and 27 after "Run check" of it');
 });

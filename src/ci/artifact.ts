@@ -10,6 +10,7 @@ import { revisionOfType, runCheck } from "../app/revalidate";
 import type { AssessmentView } from "../app/types";
 import type { Verdict } from "../engine/types";
 import { AssessmentIdSchema, parsedJsonOf } from "../resolvers/handlers";
+import { readsOfOneMoment } from "./reads-of-one-moment";
 
 // K8: one artifact a POST, so the request has the limits of "Update artifact and revalidate": the
 // envelope of the resolver runCheck (src/resolvers/handlers.ts) and the revision (MAX_REVISION_BYTES).
@@ -80,7 +81,8 @@ export async function verdictsAfterArtifact(deps: { kv: KvLike; now: () => strin
   if (bytesOf(JSON.stringify(artifact.resource)) > MAX_REVISION_BYTES) {
     return { refused: "too-large" };
   }
-  const repo = await openKvsRepository(deps.kv, projectId, () => {
+  const reads = readsOfOneMoment(deps.kv);
+  const repo = await openKvsRepository(reads.kv, projectId, () => {
     throw new GateDoesNotReset(`v1:p:${projectId}:generation`);
   });
   const app: AppDeps = { repo, now: deps.now };
@@ -109,17 +111,26 @@ export async function verdictsAfterArtifact(deps: { kv: KvLike; now: () => strin
   if (revision.hash !== first.artifactHash) {
     await check(first.findingId, revision.resource);
   }
-  const before = await viewOf(app, assessmentId);
+  const viewOfOneMoment = (): Promise<AssessmentView> => {
+    reads.begin();
+    return viewOf(app, assessmentId);
+  };
+  const before = await viewOfOneMoment();
   const ofArtifact = new Set(before.assessment.mappings.filter((mapping) => mapping.artifactName === artifact.name).map((mapping) => mapping.findingId));
   const toCheck = before.findings.filter(({ finding, live }) => ofArtifact.has(finding.id) && live.verdict === "REVALIDATE");
   for (const { finding } of toCheck) {
     await check(finding.id);
   }
-  const after = toCheck.length === 0 ? before : await viewOf(app, assessmentId);
+  const after = toCheck.length === 0 ? before : await viewOfOneMoment();
 
   const key = KEYS.assessment(assessmentId);
   if (after.assessment.mappings.some((mapping) => mapping.artifactName === artifact.name && mapping.artifactHash !== revision.hash)) {
     throw new ConcurrencyError(key, `${key} holds another revision of the artifact than the one that this call sent`);
+  }
+  // The view held at one moment after the last check, so the revision above is the
+  // one that the assessment had then.
+  if (!(await reads.heldAtOneMoment(after.assessment))) {
+    throw new ConcurrencyError(key, `${key} or the evidence of its artifacts changed while the gate read them`);
   }
   await repo.assertGenerationIsActive();
   return { verdicts: after.findings.map(({ live }) => live.verdict) };

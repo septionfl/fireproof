@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import { expect, expectTypeOf, test } from "vitest";
+import { z } from "zod";
 
 import type { KvLike } from "../../src/adapters/kv-types";
 import { openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-repo";
@@ -319,6 +320,142 @@ test("a POST answers saved-at-the-same-time when the project was reset during th
   };
 
   expect(await site.post(bodyOf(site.assessmentId, "stable-order", STABLE_ORDER), { kv })).toBe("saved-at-the-same-time");
+});
+
+const STABLE_ORDER_IN_CONFLICT = {
+  resourceType: "MedicationRequest",
+  id: "stable-order",
+  status: "active",
+  intent: "order",
+  medicationCodeableConcept: { text: "Synthetic drug" },
+  subject: { reference: "Patient/synthetic-1" },
+};
+
+const DemoSchema = z.looseObject({
+  artifacts: z.array(z.looseObject({ name: z.string(), revisions: z.array(z.unknown()) })),
+  evidence: z.array(z.looseObject({ artifactName: z.string() })),
+});
+
+// The demo with release-order at another revision, and the seeds of the named artifacts only.
+function demoWith(change: { releaseOrder?: unknown; seedsOf: string[] }): unknown {
+  const demo = DemoSchema.parse(DEMO);
+  return {
+    ...demo,
+    artifacts: demo.artifacts.map((artifact) => (artifact.name === "release-order" && change.releaseOrder !== undefined ? { ...artifact, revisions: [change.releaseOrder] } : artifact)),
+    evidence: demo.evidence.filter((seed) => change.seedsOf.includes(seed.artifactName)),
+  };
+}
+
+async function askTheGate(site: Site, kv: KvLike): Promise<string> {
+  return (
+    await answerGate(
+      { kv, now: () => NOW, log: (line) => site.logged.push(line) },
+      { method: "GET", body: "", path: "/", headers: { authorization: [`Bearer ${TOKEN}`] }, queryParameters: { assessmentId: [site.assessmentId] } },
+    )
+  ).outputKey;
+}
+
+// A view reads the evidence logs of its artifacts at the same time. This holds the first read of
+// the log of release-order until the log of stable-order has been read, and runs the writes of
+// another request then: the view reads stable-order before them and release-order after them.
+function kvThatWritesBetweenTheEvidenceReads(inner: KvLike, assessmentId: string, meanwhile: () => Promise<void>): KvLike {
+  let stableOrderRead: () => void = () => undefined;
+  const stableOrderWasRead = new Promise<void>((resolve) => {
+    stableOrderRead = resolve;
+  });
+  let held = false;
+  return {
+    async get(key) {
+      if (!held && key.endsWith(`:log:evidence:${assessmentId}:release-order:head`)) {
+        held = true;
+        await stableOrderWasRead;
+        await meanwhile();
+      }
+      const value = await inner.get(key);
+      if (key.includes(`:log:evidence:${assessmentId}:stable-order:`) && !key.endsWith(":head")) {
+        stableOrderRead();
+      }
+      return value;
+    },
+    set: (key, value, opts) => inner.set(key, value, opts),
+    delete: (key) => inner.delete(key),
+  };
+}
+
+// G3 and plan 5.7: the verdicts of an answer hold at one moment. Regression order: stable-order has
+// evidence that it is retained, and release-order the fixed artifact without evidence. The call
+// reads the assessment; another writer replaces stable-order with an artifact in conflict and a
+// check of release-order passes; the call then reads the evidence of release-order. The
+// assessment never passed: it went from fail-r to fail-cr to fail-c.
+async function siteOfTheInterleavedOrder(): Promise<{ site: Site; kv: KvLike }> {
+  const site = await siteWith(demoWith({ releaseOrder: FIXED, seedsOf: ["stable-order"] }));
+  const stableOrder = await site.findingOf("stable-order");
+  const releaseOrder = await site.findingOf("release-order");
+  expect(await askTheGate(site, site.kv)).toBe("gate-fail-r");
+  const kv = kvThatWritesBetweenTheEvidenceReads(site.kv, site.assessmentId, async () => {
+    const app = { repo: await repoOf(site), now: () => NOW };
+    await runCheck(app, stableOrder, ADMIN, STABLE_ORDER_IN_CONFLICT);
+    await runCheck(app, releaseOrder, ADMIN);
+  });
+  return { site, kv };
+}
+
+test("a GET during whose reads stable-order was replaced and release-order passed its check answers for the assessment after both", async () => {
+  const { site, kv } = await siteOfTheInterleavedOrder();
+
+  expect(await askTheGate(site, kv)).toBe("gate-fail-c");
+  expect(await askTheGate(site, site.kv)).toBe("gate-fail-c");
+});
+
+test("a POST of an unchanged artifact during whose reads stable-order was replaced and release-order passed its check answers saved-at-the-same-time", async () => {
+  const { site, kv } = await siteOfTheInterleavedOrder();
+
+  expect(await site.post(bodyOf(site.assessmentId, "stable-order", STABLE_ORDER), { kv })).toBe("saved-at-the-same-time");
+  expect(await askTheGate(site, site.kv)).toBe("gate-fail-c");
+});
+
+// A check without a new revision does not move the assessment, but it adds evidence. Here both
+// findings are to revalidate: a check of stable-order passes, then a check of release-order
+// confirms its conflict. The assessment went from fail-r to fail-r to fail-c, and never was fail-cr,
+// which is what stable-order before its check and release-order after its check would give.
+test("a GET during whose reads stable-order and then release-order were checked without a new revision answers for the assessment after both", async () => {
+  const site = await siteWith(demoWith({ seedsOf: ["release-order"] }));
+  const stableOrder = await site.findingOf("stable-order");
+  const releaseOrder = await site.findingOf("release-order");
+  expect(await askTheGate(site, site.kv)).toBe("gate-fail-r");
+  const kv = kvThatWritesBetweenTheEvidenceReads(site.kv, site.assessmentId, async () => {
+    const app = { repo: await repoOf(site), now: () => NOW };
+    await runCheck(app, stableOrder, ADMIN);
+    await runCheck(app, releaseOrder, ADMIN);
+  });
+
+  expect(await askTheGate(site, kv)).toBe("gate-fail-c");
+  expect(await askTheGate(site, site.kv)).toBe("gate-fail-c");
+});
+
+// A GET reads the assessment again twice at most, then answers as a POST does. The assessment moves
+// at each read of the free slot after the one seed of release-order: a key that is missing is read
+// in each of the three reads, which the repository does not take from what it has seen, and again
+// when the gate looks whether it is still missing.
+test("a GET whose assessment moves during each of three reads answers saved-at-the-same-time, and its line names the assessment", async () => {
+  const site = await siteWith(DEMO);
+  const stableOrder = await site.findingOf("stable-order");
+  let moves = 0;
+  const kv: KvLike = {
+    async get(key) {
+      if (key.endsWith(`:log:evidence:${site.assessmentId}:release-order:2`)) {
+        moves += 1;
+        await runCheck({ repo: await repoOf(site), now: () => NOW }, stableOrder, ADMIN, { ...STABLE_ORDER, dosageInstruction: [{ text: `Synthetic: dose ${String(moves)}` }] });
+      }
+      return site.kv.get(key);
+    },
+    set: (key, value, opts) => site.kv.set(key, value, opts),
+    delete: (key) => site.kv.delete(key),
+  };
+
+  expect(await askTheGate(site, kv)).toBe("saved-at-the-same-time");
+  expect(moves).toBe(6);
+  expect(site.logged).toEqual([{ handler: "ciGate", output: "saved-at-the-same-time", error: "ConcurrencyError", key: `assessment:${site.assessmentId}` }]);
 });
 
 // K8: after 40 seconds from the start of the handler no new check starts, the answer is

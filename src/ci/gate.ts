@@ -3,12 +3,13 @@ import { z } from "zod";
 import type { KvLike } from "../adapters/kv-types";
 import { StoredValueError, openKvsRepository } from "../adapters/kvs-repo";
 import { InputError, NotFoundError, getAssessmentView } from "../app/assessment";
-import { ConcurrencyError, LimitError, RepositoryError } from "../app/repository";
+import { ConcurrencyError, KEYS, LimitError, RepositoryError } from "../app/repository";
 import { CheckInputError } from "../engine/check";
 import { SpecValidationError } from "../engine/snapshot";
 import type { Verdict } from "../engine/types";
 import { AssessmentIdSchema, JsonTextError } from "../resolvers/handlers";
 import { verdictsAfterArtifact } from "./artifact";
+import { readsOfOneMoment } from "./reads-of-one-moment";
 import { TokenNotAcceptedError, projectOfToken, tokenOfHeaders, type NotAcceptedReason, type UnreadableRecord } from "./tokens";
 
 // The static outputs of stages A and B, which manifest.yml names under the
@@ -112,6 +113,10 @@ class GateDoesNotWrite extends RepositoryError {
 
 // The connector has the same storage (src/connector/read.ts), which is not exported, and its code
 // is frozen.
+// A GET whose reads another writer changed reads again, twice at most, and then
+// answers as a POST does.
+const MORE_READS_OF_A_CHANGED_ASSESSMENT = 2;
+
 function withoutWrites(kv: KvLike): KvLike {
   return {
     get: (key) => kv.get(key),
@@ -142,16 +147,26 @@ async function gateOf(deps: GateDeps, request: unknown, startedAt: string): Prom
     return "input-invalid";
   }
   const [assessmentId] = query.data.assessmentId;
+  const reads = readsOfOneMoment(withoutWrites(deps.kv));
   // Only a reset draws a generation, and the gate never resets.
-  const repo = await openKvsRepository(withoutWrites(deps.kv), projectId, () => {
+  const repo = await openKvsRepository(reads.kv, projectId, () => {
     throw new GateDoesNotWrite(`v1:p:${projectId}:generation`);
   });
-  // Plan refinement 28: the verdict that the page shows now, not the recorded one.
-  const view = await getAssessmentView({ repo, now: deps.now }, assessmentId);
-  if (view === undefined) {
-    return "not-found";
+  for (let read = 0; ; read += 1) {
+    reads.begin();
+    // Plan refinement 28: the verdict that the page shows now, not the recorded one.
+    const view = await getAssessmentView({ repo, now: deps.now }, assessmentId);
+    if (view === undefined) {
+      return "not-found";
+    }
+    if (await reads.heldAtOneMoment(view.assessment)) {
+      return gateOutputOf(view.findings.map(({ live }) => live.verdict));
+    }
+    if (read === MORE_READS_OF_A_CHANGED_ASSESSMENT) {
+      const key = KEYS.assessment(assessmentId);
+      throw new ConcurrencyError(key, `${key} changed during each of ${String(read + 1)} reads`);
+    }
   }
-  return gateOutputOf(view.findings.map(({ live }) => live.verdict));
 }
 
 function outputOfError(error: unknown): CiGateOutput {
