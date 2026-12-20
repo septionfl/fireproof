@@ -38,6 +38,15 @@ export class TokenAlreadyActiveError extends Error {
   }
 }
 
+// A create that stopped after its first write. Nothing rolls it back on its own; the
+// admin revokes it, which deletes what is left.
+export class TokenIncompleteError extends Error {
+  constructor() {
+    super("The last token was not stored completely. Revoke it before you create a new one.");
+    this.name = "TokenIncompleteError";
+  }
+}
+
 // The project of a token has the form that resolveCaller takes.
 const TokenRecordSchema = z.strictObject({ projectId: z.string().regex(/^\d+$/), createdAt: z.iso.datetime() });
 const ProjectRecordSchema = z.strictObject({ tokenHash: z.string().regex(/^[0-9a-f]{64}$/), createdAt: z.iso.datetime() });
@@ -76,6 +85,9 @@ export function tokenOfHeaders(headers: Record<string, string[]>): string {
   return token;
 }
 
+// The two keys are written one after the other, without a transaction, so a token is
+// active only when both are there and name each other, as the gate needs them (point 5). A project
+// record without such a token record is a create that stopped after its first write.
 export async function tokenStateOf(kv: KvLike, projectId: string): Promise<CiTokenState> {
   const key = projectKeyOf(projectId);
   const stored = await kv.get(key);
@@ -86,12 +98,19 @@ export async function tokenStateOf(kv: KvLike, projectId: string): Promise<CiTok
   if (!record.success) {
     throw new StoredValueError(key);
   }
+  const token = TokenRecordSchema.safeParse(await kv.get(tokenKeyOf(record.data.tokenHash)));
+  if (!token.success || token.data.projectId !== projectId) {
+    return { state: "INCOMPLETE" };
+  }
   return { state: "ACTIVE", createdAt: record.data.createdAt };
 }
 
 // One token a project. The key of the project is claimed first, so of two creates
 // only one stores a token.
 export async function createToken(kv: KvLike, projectId: string, token: string, createdAt: string): Promise<void> {
+  if ((await tokenStateOf(kv, projectId)).state === "INCOMPLETE") {
+    throw new TokenIncompleteError();
+  }
   const tokenHash = hashOf(token);
   try {
     await kv.set(projectKeyOf(projectId), { tokenHash, createdAt }, { failIfExists: true });

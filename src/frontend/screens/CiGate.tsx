@@ -1,14 +1,26 @@
 import { Button, Code, Heading, Inline, Modal, ModalBody, ModalFooter, ModalHeader, ModalTitle, ModalTransition, SectionMessage, Spinner, Stack, Text } from "@forge/react";
 import { useEffect, useRef, useState } from "react";
 
-import type { AssessmentListItem, CiGateView, CreatedCiToken } from "../../resolvers/views";
+import type { AssessmentListItem, CiGateView, CiTokenState, CreatedCiToken } from "../../resolvers/views";
 import { load, type Loaded } from "../api";
 import { assessmentOptions, formatTime } from "../labels";
 import { useIsThere, useWriteModal, type Write, type Writes } from "../writes";
 
-// A token that the section shows as active, to one who may revoke it.
-function isActive(gate: Loaded<CiGateView>): boolean {
-  return gate.status === "loaded" && gate.data.canManage && gate.data.token.state === "ACTIVE";
+// A token that the section shows, to one who may revoke it: an active one, or one
+// that was not stored completely, which only a revocation clears.
+function offersRevocation(gate: Loaded<CiGateView>): boolean {
+  return gate.status === "loaded" && gate.data.canManage && gate.data.token.state !== "NONE";
+}
+
+function lineOf(token: CiTokenState): string {
+  switch (token.state) {
+    case "NONE":
+      return "No token.";
+    case "ACTIVE":
+      return `Token active since ${formatTime(token.createdAt)}`;
+    case "INCOMPLETE":
+      return "The last token was not stored completely. Revoke it before you create a new one.";
+  }
 }
 
 type Props = {
@@ -114,7 +126,7 @@ export function CiGate({ writes, writeUnderWay }: Props) {
               <Code>{gate.data.url}</Code>
             </Inline>
           )}
-          <Text>{gate.data.token.state === "NONE" ? "No token." : `Token active since ${formatTime(gate.data.token.createdAt)}`}</Text>
+          <Text>{lineOf(gate.data.token)}</Text>
           {gate.data.canManage && (
             <Inline>
               {gate.data.token.state === "NONE" ? (
@@ -217,11 +229,11 @@ export function CiGate({ writes, writeUnderWay }: Props) {
               </Button>
               <Button
                 appearance="danger"
-                isDisabled={writeUnderWay !== undefined || !isActive(gate)}
+                isDisabled={writeUnderWay !== undefined || !offersRevocation(gate)}
                 onClick={() => {
                   // A confirmation that arrives when the section no longer shows a
                   // token, such as after an answer that the bridge lost, sends nothing.
-                  if (!isActive(gateNow.current)) {
+                  if (!offersRevocation(gateNow.current)) {
                     return;
                   }
                   revoke.send<unknown>(

@@ -9,6 +9,7 @@ import { HANDLERS, type HandlerDeps, type RequestLike } from "../../src/resolver
 import { SYNTHETIC_GATE_URL, ciDeps } from "../helpers/ci-deps";
 import { fakeJira } from "../helpers/fake-jira";
 import { fakeKv } from "../helpers/fake-kv";
+import { kvWithSetHook } from "../helpers/observed-kv";
 import { seqGen } from "../helpers/generation-ids";
 
 const ADMIN: Permission[] = ["BROWSE_PROJECTS", "ADMINISTER_PROJECTS", "CREATE_ISSUES"];
@@ -22,12 +23,15 @@ const UNKNOWN_ASSESSMENT = `a_${"0".repeat(32)}`;
 const ALREADY_ACTIVE = "A token is already active. Revoke it before you create a new one.";
 const NEEDS_ADMIN = "You need the ADMINISTER_PROJECTS permission in this project.";
 const INPUT_FAILED = "The input failed validation.";
+const COULD_NOT_COMPLETE = "ContextGuard could not complete this request. Try again.";
+// A project record without its token record.
+const NOT_STORED_COMPLETELY = "The last token was not stored completely. Revoke it before you create a new one.";
 
 type Site = { store: Map<string, unknown>; as: (permissions: Permission[]) => HandlerDeps & { gateUrlCalls: () => number } };
 
-function site(): Site {
+function site(beforeSet: (key: string) => Promise<void> = () => Promise.resolve()): Site {
   const store = new Map<string, unknown>();
-  const kv = fakeKv(store);
+  const kv = kvWithSetHook(fakeKv(store), beforeSet);
   const newGeneration = seqGen();
   const ci = ciDeps(kv);
   return {
@@ -122,6 +126,37 @@ test("a revoked token is refused by the gate, and a new token can then be made",
   expect(await HANDLERS.createCiToken(admin, request({}))).toEqual({ ok: true, data: { token: SECOND_TOKEN, createdAt: NOW } });
   expect(await HANDLERS.revokeCiToken(admin, request({ confirm: true }))).toEqual({ ok: true, data: { revoked: true } });
   expect(await HANDLERS.revokeCiToken(admin, request({ confirm: true }))).toEqual({ ok: true, data: { revoked: true } });
+});
+
+// The storage fails once, on the second key that a create writes.
+function failsTheFirstWriteOfATokenKey(): (key: string) => Promise<void> {
+  let hasFailed = false;
+  return (key) => {
+    if (hasFailed || !key.startsWith("v1:ci:token:")) {
+      return Promise.resolve();
+    }
+    hasFailed = true;
+    return Promise.reject(new Error("synthetic outage"));
+  };
+}
+
+// Without a transaction, a create can stop after its first write. That token is not
+// active: the section says so, a create is refused with the way out, and a revocation clears it.
+test("a create that stops after its first write leaves a token that is not active, until it is revoked", async () => {
+  const at = site(failsTheFirstWriteOfATokenKey());
+  const admin = at.as(ADMIN);
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+  expect(await HANDLERS.createCiToken(admin, request({}))).toEqual({ ok: false, error: { code: "UPSTREAM", message: COULD_NOT_COMPLETE } });
+  expect(await HANDLERS.getCiGate(admin, request({}))).toEqual({ ok: true, data: { canManage: true, url: SYNTHETIC_GATE_URL, token: { state: "INCOMPLETE" } } });
+  expect(await HANDLERS.getCiGate(at.as(BROWSER), request({}))).toEqual({ ok: true, data: { canManage: false, token: { state: "INCOMPLETE" } } });
+  expect(await gateAnswerFor(at, FIRST_TOKEN)).toBe("unauthorized");
+  expect(await HANDLERS.createCiToken(admin, request({}))).toEqual({ ok: false, error: { code: "CONFLICT", message: NOT_STORED_COMPLETELY } });
+
+  expect(await HANDLERS.revokeCiToken(admin, request({ confirm: true }))).toEqual({ ok: true, data: { revoked: true } });
+  expect(at.store.size).toBe(0);
+  expect(await HANDLERS.createCiToken(admin, request({}))).toMatchObject({ ok: true });
+  expect(await HANDLERS.getCiGate(admin, request({}))).toMatchObject({ ok: true, data: { token: { state: "ACTIVE", createdAt: NOW } } });
 });
 
 // Revoking asks for the confirmation that a reset asks for, and the project comes

@@ -4523,6 +4523,8 @@ test("the panel of a finding whose claim has no name has the path in its heading
 // The section of the CI gate in Settings, with the copy of the spec (section 8).
 const CI_GATE_INTRO = "A CI pipeline can ask whether an assessment of this project passes. Only a passing check resolves a finding. It can also send a changed artifact, which ContextGuard checks before it answers.";
 const REVOKE_QUESTION = "Pipelines that use this token will fail until you create a new one.";
+// The line of a token whose create stopped after its first write.
+const NOT_STORED_COMPLETELY = "The last token was not stored completely. Revoke it before you create a new one.";
 // The first token that tests/helpers/ci-deps.ts draws.
 const FIRST_CI_TOKEN = `cg1_${"1".padStart(43, "0")}`;
 
@@ -4637,6 +4639,32 @@ test("a user who cannot administer the project sees whether there is a token and
   expect(textsOf(page.doc(), "Text")).toContain(SAMPLE_LABEL);
   expect(textsOf(page.doc(), "Code")).toEqual([sampleId]);
   expect(textsOf(page.doc(), "Button").filter((text) => text.includes("token"))).toEqual([]);
+});
+
+// A create that stops after its first write leaves a token that is not active. The
+// section says so and offers its revocation, and after it Create token.
+test("a token whose create stopped after its first write is shown as not stored completely, with Revoke token, and revoking it offers Create token", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  await showsSettings(page);
+  await shows(page, "No token.");
+  page.failNextSet((key) => key.startsWith("v1:ci:token:"));
+
+  press(page, "Create token");
+
+  await vi.waitFor(() => {
+    expect(errorsOf(page)).toEqual([COULD_NOT_COMPLETE]);
+  });
+  await shows(page, NOT_STORED_COMPLETELY);
+  expect(textsOf(page.doc(), "Button").filter((text) => text.includes("token"))).toEqual(["Revoke token"]);
+  expect(textsOf(page.doc(), "Text").filter((text) => text.startsWith("Token active"))).toEqual([]);
+
+  press(page, "Revoke token");
+  await shows(page, REVOKE_QUESTION);
+  pressIn(elementsOf(page.doc(), "ModalFooter")[0] ?? modalOf(page), "Revoke token");
+
+  await shows(page, "No token.");
+  expect(buttonOf(page, "Create token").props.isDisabled).not.toBe(true);
 });
 
 // A token write is the one write of the app while it is under way.

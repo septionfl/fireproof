@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 
 import type { KvLike } from "../../src/adapters/kv-types";
 import { StoredValueError } from "../../src/adapters/kvs-repo";
-import { TokenAlreadyActiveError, TokenNotAcceptedError, createToken, newCiToken, projectOfToken, revokeToken, tokenOfHeaders, tokenStateOf } from "../../src/ci/tokens";
+import { TokenAlreadyActiveError, TokenIncompleteError, TokenNotAcceptedError, createToken, newCiToken, projectOfToken, revokeToken, tokenOfHeaders, tokenStateOf } from "../../src/ci/tokens";
 import { fakeKv } from "../helpers/fake-kv";
 import { observedKv } from "../helpers/observed-kv";
 
@@ -140,6 +140,42 @@ test("a failure of storage on the key of the project is passed on as it is", asy
   };
 
   await expect(createToken(failing, "10000", TOKEN_A, CREATED_AT)).rejects.toThrow("synthetic outage");
+});
+
+// The two keys are written one after the other, without a transaction. A token is
+// active only when both keys are there and name each other. A project record without its token
+// record is a token that was not stored completely: a create is refused until a revocation has
+// cleared what is left, and nothing is rolled back on its own.
+test("a create whose second write fails leaves a token that is not active, which a create refuses and a revocation clears", async () => {
+  const store = new Map<string, unknown>();
+  const kv = fakeKv(store);
+  const failsOnTheTokenKey: KvLike = {
+    get: (key) => kv.get(key),
+    set: (key, value, opts) => (key.startsWith("v1:ci:token:") ? Promise.reject(new Error("synthetic outage")) : kv.set(key, value, opts)),
+    delete: (key) => kv.delete(key),
+  };
+
+  await expect(createToken(failsOnTheTokenKey, "10000", TOKEN_A, CREATED_AT)).rejects.toThrow("synthetic outage");
+  expect([...store.keys()]).toEqual(["v1:ci:project:10000"]);
+  expect(await tokenStateOf(kv, "10000")).toEqual({ state: "INCOMPLETE" });
+  expect(await reasonOf(projectOfToken(kv, TOKEN_A))).toBe("UNKNOWN");
+  await expect(createToken(kv, "10000", TOKEN_B, CREATED_AT)).rejects.toBeInstanceOf(TokenIncompleteError);
+  expect([...store.keys()]).toEqual(["v1:ci:project:10000"]);
+
+  await revokeToken(kv, "10000");
+
+  expect(store.size).toBe(0);
+  await createToken(kv, "10000", TOKEN_B, CREATED_AT);
+  expect(await tokenStateOf(kv, "10000")).toEqual({ state: "ACTIVE", createdAt: CREATED_AT });
+});
+
+test("a project record whose token record names another project is not an active token", async () => {
+  const store = new Map<string, unknown>([
+    ["v1:ci:project:10000", { tokenHash: sha256Of(TOKEN_A), createdAt: CREATED_AT }],
+    [`v1:ci:token:${sha256Of(TOKEN_A)}`, { projectId: "10001", createdAt: CREATED_AT }],
+  ]);
+
+  expect(await tokenStateOf(fakeKv(store), "10000")).toEqual({ state: "INCOMPLETE" });
 });
 
 // The header is found by its name in any case and holds exactly one value

@@ -13,7 +13,7 @@ import { CheckInputError } from "../engine/check";
 import { verdictGroup } from "../engine/group";
 import { SpecValidationError, assertJsonComplexity } from "../engine/snapshot";
 import { nextStepText } from "../frontend/labels";
-import { TokenAlreadyActiveError, createToken, revokeToken, tokenStateOf } from "../ci/tokens";
+import { TokenAlreadyActiveError, TokenIncompleteError, createToken, revokeToken, tokenStateOf } from "../ci/tokens";
 import { buildSampleBundle } from "../sample/sample-bundle";
 import { CONTEXT_CANNOT_BE_USED, resolveCaller, type Caller } from "./auth";
 import { fail, ok, type ErrorCode, type Result } from "./result";
@@ -132,7 +132,7 @@ function failureOf(error: unknown): { code: ErrorCode; message: string } {
     return { code: "CONFLICT", message: RECORD_DOES_NOT_MATCH };
   }
   // The text says what to do and holds nothing of the token.
-  if (error instanceof TokenAlreadyActiveError) {
+  if (error instanceof TokenAlreadyActiveError || error instanceof TokenIncompleteError) {
     return { code: "CONFLICT", message: error.message };
   }
   if (error instanceof StoredValueError) {
