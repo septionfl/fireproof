@@ -382,12 +382,12 @@ function kvThatWritesBetweenTheEvidenceReads(inner: KvLike, assessmentId: string
   };
 }
 
-// G3 and plan 5.7: the verdicts of an answer hold at one moment. Regression order: stable-order has
+// G3 and plan 5.7: the verdicts of an answer hold at one moment. In this order, stable-order has
 // evidence that it is retained, and release-order the fixed artifact without evidence. The call
 // reads the assessment; another writer replaces stable-order with an artifact in conflict and a
 // check of release-order passes; the call then reads the evidence of release-order. The
 // assessment never passed: it went from fail-r to fail-cr to fail-c.
-async function siteOfTheInterleavedOrder(): Promise<{ site: Site; kv: KvLike }> {
+async function siteWhereTwoWritesComeBetweenTheReads(): Promise<{ site: Site; kv: KvLike }> {
   const site = await siteWith(demoWith({ releaseOrder: FIXED, seedsOf: ["stable-order"] }));
   const stableOrder = await site.findingOf("stable-order");
   const releaseOrder = await site.findingOf("release-order");
@@ -401,14 +401,14 @@ async function siteOfTheInterleavedOrder(): Promise<{ site: Site; kv: KvLike }> 
 }
 
 test("a GET during whose reads stable-order was replaced and release-order passed its check answers for the assessment after both", async () => {
-  const { site, kv } = await siteOfTheInterleavedOrder();
+  const { site, kv } = await siteWhereTwoWritesComeBetweenTheReads();
 
   expect(await askTheGate(site, kv)).toBe("gate-fail-c");
   expect(await askTheGate(site, site.kv)).toBe("gate-fail-c");
 });
 
 test("a POST of an unchanged artifact during whose reads stable-order was replaced and release-order passed its check answers saved-at-the-same-time", async () => {
-  const { site, kv } = await siteOfTheInterleavedOrder();
+  const { site, kv } = await siteWhereTwoWritesComeBetweenTheReads();
 
   expect(await site.post(bodyOf(site.assessmentId, "stable-order", STABLE_ORDER), { kv })).toBe("saved-at-the-same-time");
   expect(await askTheGate(site, site.kv)).toBe("gate-fail-c");
