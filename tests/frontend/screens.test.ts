@@ -4529,6 +4529,7 @@ const NOT_STORED_COMPLETELY = "The last token was not stored completely. Revoke 
 const NOT_READABLE = "The stored token could not be read. Revoke it before you create a new one.";
 // The first token that tests/helpers/ci-deps.ts draws.
 const FIRST_CI_TOKEN = `cg1_${"1".padStart(43, "0")}`;
+const SECOND_CI_TOKEN = `cg1_${"2".padStart(43, "0")}`;
 
 // The label of the sample in the Select of the assessments, which the section takes too.
 const SAMPLE_LABEL = `Meridian sample migration · ${shownTime("2026-12-12T03:00:00.000Z")}`;
@@ -4687,6 +4688,38 @@ test("an unreadable record of the token is shown as such, with Revoke token, and
 
   await shows(page, "No token.");
   expect(buttonOf(page, "Create token").props.isDisabled).not.toBe(true);
+});
+
+// The token is shown once, in its modal. As with the other modals, each opening of it is
+// a session: Done or Esc of the modal of an earlier token, handed over late, leaves the modal that
+// shows the next token open.
+test.each(["Done", "Esc"])("%s of the modal of an earlier token leaves the modal of the next token open", async (which) => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import assessment bundle");
+  await showsSettings(page);
+  await shows(page, "No token.");
+  press(page, "Create token");
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc(), "Code")).toContain(FIRST_CI_TOKEN);
+  });
+  const late = which === "Done" ? propFunctionOf(buttonOf(page, "Done"), "onClick") : propFunctionOf(modalOf(page), "onClose");
+  press(page, "Done");
+  await shows(page, "Revoke token");
+  press(page, "Revoke token");
+  await shows(page, REVOKE_QUESTION);
+  pressIn(elementsOf(page.doc(), "ModalFooter")[0] ?? modalOf(page), "Revoke token");
+  await shows(page, "No token.");
+  press(page, "Create token");
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc(), "Code")).toContain(SECOND_CI_TOKEN);
+  });
+
+  late();
+  await callsOfThisTurnAreSent();
+  await callsOfThisTurnAreSent();
+
+  expect(textsOf(page.doc(), "ModalTitle")).toEqual(["Copy the token now"]);
+  expect(textsOf(page.doc(), "Code")).toContain(SECOND_CI_TOKEN);
 });
 
 // A token write is the one write of the app while it is under way.

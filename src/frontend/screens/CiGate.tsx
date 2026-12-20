@@ -51,7 +51,9 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded }: Props) {
   const [list, setList] = useState<Loaded<AssessmentListItem[]>>({ status: "loading" });
   const [failure, setFailure] = useState<string | undefined>(undefined);
   // The token is kept only while its modal is open (it is shown once).
-  const [shownToken, setShownToken] = useState<string | undefined>(undefined);
+  // As with the other modals, each opening is a session, so a Done or an Esc of an earlier one leaves it open.
+  const [shownToken, setShownToken] = useState<{ session: number; token: string } | undefined>(undefined);
+  const tokensShown = useRef(0);
   // What a callback asks: the state of the token now, not the one of the document of its click.
   const readingNow = useRef<Reading>(reading);
   const isThere = useIsThere();
@@ -102,7 +104,8 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded }: Props) {
       // an admin revokes it and creates another.
       if (isThere()) {
         if (settled.status === "loaded") {
-          setShownToken(settled.data.token);
+          tokensShown.current += 1;
+          setShownToken({ session: tokensShown.current, token: settled.data.token });
         } else {
           setFailure(settled.message);
         }
@@ -111,6 +114,10 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded }: Props) {
       }
       writes.end();
     });
+  }
+
+  function closeToken(session: number): void {
+    setShownToken((shown) => (shown?.session === session ? undefined : shown));
   }
 
   const { session, failure: revokeFailure } = revoke.drawn;
@@ -178,7 +185,7 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded }: Props) {
         {shownToken !== undefined && (
           <Modal
             onClose={() => {
-              setShownToken(undefined);
+              closeToken(shownToken.session);
             }}
           >
             <ModalHeader>
@@ -189,14 +196,14 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded }: Props) {
                 <SectionMessage appearance="warning">
                   <Text>ContextGuard shows this token only once.</Text>
                 </SectionMessage>
-                <Code>{shownToken}</Code>
+                <Code>{shownToken.token}</Code>
               </Stack>
             </ModalBody>
             <ModalFooter>
               <Button
                 appearance="primary"
                 onClick={() => {
-                  setShownToken(undefined);
+                  closeToken(shownToken.session);
                 }}
               >
                 Done
