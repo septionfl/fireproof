@@ -43,6 +43,25 @@ class GateDoesNotReset extends RepositoryError {
   }
 }
 
+// An import writes the findings of an assessment before the assessment, so a
+// mapping without its finding is stored data that no write of the app leaves. The view leaves such
+// a mapping out (getAssessmentView), and a gate without its verdict could pass a claim that blocks.
+export class FindingNotStoredError extends Error {
+  constructor(findingId: string) {
+    super(`The assessment names the finding ${findingId}, which is not stored.`);
+    this.name = "FindingNotStoredError";
+  }
+}
+
+export function verdictsOfEveryMapping(view: AssessmentView): Verdict[] {
+  const stored = new Set(view.findings.map(({ finding }) => finding.id));
+  const missing = view.assessment.mappings.find((mapping) => !stored.has(mapping.findingId));
+  if (missing !== undefined) {
+    throw new FindingNotStoredError(missing.findingId);
+  }
+  return view.findings.map(({ live }) => live.verdict);
+}
+
 export type ArtifactRefusal = "input-invalid" | "rules-changed" | "not-found" | "too-large";
 export type AfterTheArtifact = { refused: ArtifactRefusal } | { verdicts: Verdict[] };
 
@@ -137,5 +156,5 @@ export async function verdictsAfterArtifact(deps: { kv: KvLike; now: () => strin
     throw new ConcurrencyError(key, `${key} or the evidence of its artifacts changed while the gate read them`);
   }
   await repo.assertGenerationIsActive();
-  return { verdicts: after.findings.map(({ live }) => live.verdict) };
+  return { verdicts: verdictsOfEveryMapping(after) };
 }

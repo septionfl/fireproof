@@ -7,6 +7,7 @@ import type { KvLike } from "../../src/adapters/kv-types";
 import { openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-repo";
 import { getAssessmentView, importBundle } from "../../src/app/assessment";
 import { CURRENT_VERSIONS } from "../../src/app/evaluate";
+import { KEYS } from "../../src/app/repository";
 import { runCheck } from "../../src/app/revalidate";
 import { answerGate, type GateDeps, type GateLogLine } from "../../src/ci/gate";
 import { createToken } from "../../src/ci/tokens";
@@ -718,6 +719,52 @@ test.each<{ name: string; isKey: (assessmentId: string) => (key: string) => bool
   expect(await askTheGate(site, kv)).toBe("saved-at-the-same-time");
   expect(await postAnswer).toBe("saved-at-the-same-time");
   expect(await askTheGate(site, site.kv)).toBe("not-found");
+});
+
+// An import writes the findings before the assessment, so no write of the app leaves a mapping
+// without its finding; this takes the finding of release-order out of the store.
+async function siteWithoutTheFindingOfReleaseOrder(): Promise<Site> {
+  const site = await siteWith(DEMO);
+  const findingId = await site.findingOf("release-order");
+  const keys = [...site.store.keys()].filter((key) => key.includes(`:${KEYS.finding(findingId)}:`));
+  expect(keys.length).toBeGreaterThan(0);
+  for (const key of keys) {
+    site.store.delete(key);
+  }
+  return site;
+}
+
+// An assessment that names a finding which is not stored is not judged without it.
+// Without the finding of release-order, which is to revalidate, only stable-order would be judged,
+// and the gate would pass. A new import of the same bundle writes the finding again.
+test("a GET of an assessment that names a finding which is not stored answers stored-data-unreadable, and a new import of the bundle gives it back", async () => {
+  const site = await siteWithoutTheFindingOfReleaseOrder();
+
+  expect(await askTheGate(site, site.kv)).toBe("stored-data-unreadable");
+  expect(site.logged).toEqual([{ handler: "ciGate", output: "stored-data-unreadable", error: "FindingNotStoredError" }]);
+
+  const repo = await repoOf(site);
+  await importBundle({ repo, now: () => NOW }, DEMO, ADMIN, "CUSTOM");
+  expect(await askTheGate(site, site.kv)).toBe("gate-fail-r");
+});
+
+test("a POST of release-order as it is stored, whose finding is not stored, answers stored-data-unreadable", async () => {
+  const site = await siteWithoutTheFindingOfReleaseOrder();
+
+  expect(await site.post(bodyOf(site.assessmentId, "release-order", RELEASE_ORDER))).toBe("stored-data-unreadable");
+});
+
+// gateOutputOf: an assessment without a blocking verdict passes, also one without mappings.
+test("a GET of a stored assessment without mappings answers gate-pass", async () => {
+  const site = await siteWith(DEMO);
+  const repo = await repoOf(site);
+  const assessment = await repo.getAssessment(site.assessmentId);
+  if (assessment === undefined) {
+    throw new Error("the demo is not stored");
+  }
+  await repo.putAssessment({ ...assessment, mappings: [], revision: assessment.revision + 1 }, assessment.revision);
+
+  expect(await askTheGate(site, site.kv)).toBe("gate-pass");
 });
 
 // K8: after 40 seconds from the start of the handler no new check starts, the answer is

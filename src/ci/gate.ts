@@ -8,7 +8,7 @@ import { CheckInputError } from "../engine/check";
 import { SpecValidationError } from "../engine/snapshot";
 import type { Verdict } from "../engine/types";
 import { AssessmentIdSchema, JsonTextError } from "../resolvers/handlers";
-import { verdictsAfterArtifact } from "./artifact";
+import { FindingNotStoredError, verdictsAfterArtifact, verdictsOfEveryMapping } from "./artifact";
 import { readsOfOneMoment } from "./reads-of-one-moment";
 import { TokenNotAcceptedError, projectOfToken, tokenOfHeaders, type NotAcceptedReason, type UnreadableRecord } from "./tokens";
 
@@ -163,7 +163,7 @@ async function gateOf(deps: GateDeps, request: unknown, startedAt: string): Prom
       // What was read is of the generation that the call began in, and
       // a reset during the reads dropped it. The answer is then saved-at-the-same-time, as for a POST.
       await repo.assertGenerationIsActive();
-      return gateOutputOf(view.findings.map(({ live }) => live.verdict));
+      return gateOutputOf(verdictsOfEveryMapping(view));
     }
     if (read === MORE_READS_OF_A_CHANGED_ASSESSMENT) {
       const key = KEYS.assessment(assessmentId);
@@ -190,7 +190,8 @@ function outputOfError(error: unknown): CiGateOutput {
   if (error instanceof ConcurrencyError) {
     return "saved-at-the-same-time";
   }
-  if (error instanceof StoredValueError) {
+  // Stored data that the gate needs is not there, and trying again finds the same.
+  if (error instanceof StoredValueError || error instanceof FindingNotStoredError) {
     return "stored-data-unreadable";
   }
   return "could-not-complete";
