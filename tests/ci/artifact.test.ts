@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-
 import { expect, expectTypeOf, test, vi } from "vitest";
 import { z } from "zod";
 
@@ -17,6 +15,7 @@ import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
 import { buildMaxBundle } from "../helpers/max-bundle";
 import { observedKv } from "../helpers/observed-kv";
+import { DemoSchema, PIPELINE_DEMO as DEMO, RELEASE_ORDER_FIXED as FIXED, STABLE_ORDER_IN_CONFLICT, demoWith, kvThatWritesBetweenTheEvidenceReads } from "../helpers/pipeline-demo";
 
 // The artifact gate: a pipeline sends one artifact of an assessment that a project admin
 // imported, ContextGuard checks it on the server as "Update artifact and revalidate" does, and
@@ -27,9 +26,6 @@ const NOW = "2026-12-20T14:00:00.000Z";
 const ADMIN = { accountId: "synthetic-account-1" };
 const CI = "ci";
 const DOSAGE = "MedicationRequest.dosageInstruction";
-
-const DEMO: unknown = JSON.parse(readFileSync(new URL("../../examples/pipeline-demo/bundle.json", import.meta.url), "utf8"));
-const FIXED: unknown = JSON.parse(readFileSync(new URL("../../examples/pipeline-demo/release-order.fixed.json", import.meta.url), "utf8"));
 
 // The artifacts of the demo as the bundle has them.
 const STABLE_ORDER = {
@@ -381,30 +377,6 @@ test.each<{ name: string; sent: unknown; key: (releaseOrder: string) => (key: st
   expect((await repo.getAssessment(site.assessmentId))?.mappings.find((mapping) => mapping.findingId === releaseOrder)?.artifactHash).toBe(hashJson(FIXED));
 });
 
-const STABLE_ORDER_IN_CONFLICT = {
-  resourceType: "MedicationRequest",
-  id: "stable-order",
-  status: "active",
-  intent: "order",
-  medicationCodeableConcept: { text: "Synthetic drug" },
-  subject: { reference: "Patient/synthetic-1" },
-};
-
-const DemoSchema = z.looseObject({
-  artifacts: z.array(z.looseObject({ name: z.string(), revisions: z.array(z.unknown()) })),
-  evidence: z.array(z.looseObject({ artifactName: z.string() })),
-});
-
-// The demo with release-order at another revision, and the seeds of the named artifacts only.
-function demoWith(change: { releaseOrder?: unknown; seedsOf: string[] }): unknown {
-  const demo = DemoSchema.parse(DEMO);
-  return {
-    ...demo,
-    artifacts: demo.artifacts.map((artifact) => (artifact.name === "release-order" && change.releaseOrder !== undefined ? { ...artifact, revisions: [change.releaseOrder] } : artifact)),
-    evidence: demo.evidence.filter((seed) => change.seedsOf.includes(seed.artifactName)),
-  };
-}
-
 async function askTheGate(site: Site, kv: KvLike): Promise<string> {
   return (
     await answerGate(
@@ -412,33 +384,6 @@ async function askTheGate(site: Site, kv: KvLike): Promise<string> {
       { method: "GET", body: "", path: "/", headers: { authorization: [`Bearer ${TOKEN}`] }, queryParameters: { assessmentId: [site.assessmentId] } },
     )
   ).outputKey;
-}
-
-// A view reads the evidence logs of its artifacts at the same time. This holds the first read of
-// the log of release-order until the log of stable-order has been read, and runs the writes of
-// another request then: the view reads stable-order before them and release-order after them.
-function kvThatWritesBetweenTheEvidenceReads(inner: KvLike, assessmentId: string, meanwhile: () => Promise<void>): KvLike {
-  let stableOrderRead: () => void = () => undefined;
-  const stableOrderWasRead = new Promise<void>((resolve) => {
-    stableOrderRead = resolve;
-  });
-  let held = false;
-  return {
-    async get(key) {
-      if (!held && key.endsWith(`:log:evidence:${assessmentId}:release-order:head`)) {
-        held = true;
-        await stableOrderWasRead;
-        await meanwhile();
-      }
-      const value = await inner.get(key);
-      if (key.includes(`:log:evidence:${assessmentId}:stable-order:`) && !key.endsWith(":head")) {
-        stableOrderRead();
-      }
-      return value;
-    },
-    set: (key, value, opts) => inner.set(key, value, opts),
-    delete: (key) => inner.delete(key),
-  };
 }
 
 // The verdicts of an answer hold at one moment. In this order, stable-order has evidence that it is

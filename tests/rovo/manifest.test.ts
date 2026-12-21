@@ -233,6 +233,13 @@ test("the functions of the tools are the exports of the Rovo module", () => {
   expect(rovoIndex).toContain("export function rovoGetReleaseGate(");
 });
 
+// The limit counts MedicationRequest resources, not lines (tests/rovo/check-tool.test.ts).
+test("the input of check-medication-request gives its limit in MedicationRequest resources", () => {
+  expect(descriptionsIn(actions.get("check-medication-request") ?? [])).toContain(
+    "One MedicationRequest resource as JSON text, a JSON array, a FHIR Bundle, or NDJSON containing up to eight MedicationRequest resources.\n",
+  );
+});
+
 // Forge takes at most 255 characters for an action's description. An input's description is held to
 // the same, so no text of an action is cut.
 test.each([...actions.keys()])("every description of the action %s has at most 255 characters", (key) => {

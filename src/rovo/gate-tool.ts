@@ -1,14 +1,23 @@
 import { isNeedsAuthenticationError } from "../adapters/jira";
+import type { KvLike } from "../adapters/kv-types";
+import { verdictsOfEveryMapping } from "../ci/artifact";
+import { viewOfOneMoment } from "../ci/gate";
 import { VERDICT_LABELS } from "../engine/explain";
 import { BLOCKING_VERDICTS, GROUP_LABELS, blockingVerdicts } from "../engine/group";
 import { SUPPORTED_CLAIMS } from "../engine/registry-data";
+import type { Verdict } from "../engine/types";
 import { claimName, nextStepText } from "../frontend/labels";
-import { namedOf, type CountedPage } from "../resolvers/handlers";
-import { FAILED, newestCountedPage, type RovoDeps } from "./payload";
+import { countedPageFrom, namedOf, remediationIssuesOf, type CountedPage } from "../resolvers/handlers";
+import { FAILED, NO_ASSESSMENT, newestAssessmentOf, type RovoDeps } from "./payload";
 import { logToolFailure } from "./tool-io";
 
-// The release gate of a project's newest assessment, in words. It is the CI gate's answer, read
-// from the same page that the app shows.
+// The release gate of a project's newest assessment, in words. It is the CI gate's answer: the view
+// is read at one moment, as a GET of the CI gate reads it, and the gate, the summary and the
+// findings that need attention all come from that one view.
+
+// The view is read from the storage as the CI gate reads it, beside the repository that finds the
+// newest assessment.
+export type GateToolDeps = RovoDeps & { kv: KvLike };
 
 export type GateToolResult =
   | {
@@ -28,14 +37,13 @@ const SCOPE = "Each verdict covers one selected claim on one artifact revision. 
 const MAX_NEEDS_ATTENTION = 20;
 const KNOWN_CLAIMS: ReadonlySet<string> = new Set(SUPPORTED_CLAIMS.map((claim) => claim.elementId));
 
-function gateOf({ page }: CountedPage): Extract<GateToolResult, { ok: true }>["data"] {
+function gateOf({ page }: CountedPage, blocking: Verdict[]): Extract<GateToolResult, { ok: true }>["data"] {
   const { assessment } = page;
   // As in the agent's action: the server writes every BUNDLED name, and a custom bundle's names are
   // its author's, so they are replaced by a place.
   const artifactNames = [...new Set(assessment.mappings.map((mapping) => mapping.artifactName))];
   const artifactOf = (name: string): string => (assessment.origin === "BUNDLED" ? name : `artifact-${String(artifactNames.indexOf(name) + 1)}`);
   const claimOf = (elementId: string): string => claimName(elementId) ?? (KNOWN_CLAIMS.has(elementId) ? elementId : "other");
-  const blocking = blockingVerdicts(page.findings.map((row) => row.verdict));
   return {
     assessment: assessment.origin === "BUNDLED" ? assessment.name : "the newest assessment",
     gate: blocking.length === 0 ? "pass" : "blocked",
@@ -61,13 +69,32 @@ function gateOf({ page }: CountedPage): Extract<GateToolResult, { ok: true }>["d
   };
 }
 
-// The tool's function. Every failure is answered, except the one with which Forge asks the user to
-// allow access, which leaves as it is, as it leaves the agent's action.
-export async function getReleaseGateAction(deps: RovoDeps, payload: unknown): Promise<GateToolResult> {
+// The view and the search of work items do not depend on each other. Only the work items' status
+// comes from Jira, and it decides no verdict.
+async function releaseGateFor(deps: GateToolDeps, payload: unknown): Promise<GateToolResult> {
+  const newest = await newestAssessmentOf(deps, payload);
+  if (!newest.ok) {
+    return newest;
+  }
+  const [view, issues] = await Promise.all([viewOfOneMoment(deps, newest.projectId, newest.assessmentId), remediationIssuesOf(deps.jira, newest.projectId)]);
+  if (view === undefined) {
+    return NO_ASSESSMENT;
+  }
+  // A mapping whose finding is not stored throws here, as it does for the CI gate, so the gate never
+  // passes without the verdict of every claim.
+  const blocking = blockingVerdicts(verdictsOfEveryMapping(view));
+  return { ok: true, data: gateOf(countedPageFrom(view, issues, deps.now()), blocking) };
+}
+
+// The tool's function. Every failure is answered with the fixed text and logged once: among them an
+// assessment that changed during each read and one that names a finding which is not stored, which
+// the CI gate answers with saved-at-the-same-time and stored-data-unreadable.
+export async function getReleaseGateAction(deps: GateToolDeps, payload: unknown): Promise<GateToolResult> {
   try {
-    const found = await newestCountedPage(deps, payload);
-    return found.ok ? { ok: true, data: gateOf(found.counted) } : found;
+    return await releaseGateFor(deps, payload);
   } catch (error: unknown) {
+    // The one exception, as in the agent's action (actions.ts): with this error Forge asks the user
+    // to allow access, so it leaves the function as it is, unanswered and unlogged.
     if (isNeedsAuthenticationError(error)) {
       throw error;
     }

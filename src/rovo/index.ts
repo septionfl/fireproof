@@ -5,11 +5,11 @@ import api, { assumeTrustedRoute } from "@forge/api";
 import { createJiraClient } from "../adapters/jira";
 import { kvsAsKvLike } from "../adapters/kv";
 import { openKvsRepository } from "../adapters/kvs-repo";
-import { getAssessmentStatusAction, type RovoDeps, type RovoResult } from "./actions";
+import { getAssessmentStatusAction, type RovoResult } from "./actions";
 import { checkMedicationRequestTool, type CheckToolResult } from "./check-tool";
-import { getReleaseGateAction, type GateToolResult } from "./gate-tool";
+import { getReleaseGateAction, type GateToolDeps, type GateToolResult } from "./gate-tool";
 
-const deps: RovoDeps = {
+const deps: GateToolDeps = {
   // Opening a repository writes nothing. Only a reset draws a new generation id, and the action
   // never asks for one.
   repoFor: (projectId) => openKvsRepository(kvsAsKvLike, projectId, () => randomBytes(16).toString("hex")),
@@ -24,6 +24,8 @@ const deps: RovoDeps = {
     }),
   ),
   now: () => new Date().toISOString(),
+  // The release-gate tool reads the storage as the CI gate's function does (src/ci/index.ts).
+  kv: kvsAsKvLike,
 };
 
 // The rovo-status function in manifest.yml, behind the agent's action. Rovo calls it with a payload

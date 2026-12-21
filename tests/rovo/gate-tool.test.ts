@@ -3,8 +3,11 @@ import { readFileSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 
+import type { JiraClient } from "../../src/adapters/jira";
 import type { KvLike } from "../../src/adapters/kv-types";
 import { openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-repo";
+import { KEYS } from "../../src/app/repository";
+import { runCheck } from "../../src/app/revalidate";
 import { answerGate } from "../../src/ci/gate";
 import { createToken } from "../../src/ci/tokens";
 import { BASIS_NOTES, EXPLANATIONS } from "../../src/engine/explain";
@@ -16,6 +19,8 @@ import { DOSAGE, SYNTHETIC, importSeed, mapping, medicationRequest, syntheticPai
 import { fakeJira, type FakeJira } from "../helpers/fake-jira";
 import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
+import { observedKv } from "../helpers/observed-kv";
+import { PIPELINE_DEMO, RELEASE_ORDER_FIXED, STABLE_ORDER_IN_CONFLICT, demoWith, kvThatWritesBetweenTheEvidenceReads } from "../helpers/pipeline-demo";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -33,11 +38,18 @@ const PROJECT_NEEDED = { ok: false, message: "No Jira project is known for this 
 const COULD_NOT_COMPLETE = { ok: false, message: "ContextGuard could not complete this request. Try again." };
 
 // One Jira site: the project MHI (id 10000), one storage, the handlers that fill it and the tool
-// that reads it.
-type Site = { storage: KvLike; jira: FakeJira; handlers: HandlerDeps; gateOf: (payload: unknown) => Promise<GateToolResult> };
+// that reads it. A test can give the tool another view of the storage, or another Jira.
+type Site = {
+  store: Map<string, unknown>;
+  storage: KvLike;
+  jira: FakeJira;
+  handlers: HandlerDeps;
+  gateOf: (payload: unknown, over?: { kv?: KvLike; jira?: JiraClient }) => Promise<GateToolResult>;
+};
 
 function site(): Site {
-  const storage = fakeKv();
+  const store = new Map<string, unknown>();
+  const storage = fakeKv(store);
   const newGeneration = seqGen();
   const now = (): string => NOW;
   let keysDrawn = 0;
@@ -48,10 +60,14 @@ function site(): Site {
   const jira = fakeJira({ permissions: ["BROWSE_PROJECTS", "ADMINISTER_PROJECTS", "CREATE_ISSUES"] });
   const repoFor: HandlerDeps["repoFor"] = (projectId) => openKvsRepository(storage, projectId, newGeneration);
   return {
+    store,
     storage,
     jira,
     handlers: { repoFor, resetProject: (projectId) => resetKvsRepository(storage, projectId, newGeneration), jira: jira.client, now, newKey, ci: ciDeps(storage) },
-    gateOf: (payload) => getReleaseGateAction({ repoFor, jira: jira.client, now }, payload),
+    gateOf: (payload, over = {}) => {
+      const kv = over.kv ?? storage;
+      return getReleaseGateAction({ repoFor: (projectId) => openKvsRepository(kv, projectId, newGeneration), kv, jira: over.jira ?? jira.client, now }, payload);
+    },
   };
 }
 
@@ -120,6 +136,14 @@ function gateBodyOf(outputKey: string): z.infer<typeof GateBodySchema> {
   return GateBodySchema.parse(JSON.parse(body));
 }
 
+// The CI gate's GET of the project's newest assessment, with a token made for it.
+async function ciGateOf(at: Site): Promise<string> {
+  await createToken(at.storage, "10000", TOKEN, NOW);
+  const newest = (await (await at.handlers.repoFor("10000")).listAssessments()).at(-1);
+  const gateRequest = { method: "GET", body: "", path: "/", headers: { authorization: [`Bearer ${TOKEN}`] }, queryParameters: { assessmentId: [newest?.id ?? ""] } };
+  return (await answerGate({ kv: at.storage, now: () => NOW, log: () => undefined }, gateRequest)).outputKey;
+}
+
 // The tool and the CI gate read one storage, so they agree on whether the gate passes and on what
 // blocks it.
 test.each<{ name: string; fill: (at: Site) => Promise<void> }>([
@@ -129,15 +153,119 @@ test.each<{ name: string; fill: (at: Site) => Promise<void> }>([
 ])("for $name the tool and the CI gate give one answer", async ({ fill }) => {
   const at = site();
   await fill(at);
-  await createToken(at.storage, "10000", TOKEN, NOW);
-  const newest = (await (await at.handlers.repoFor("10000")).listAssessments()).at(-1);
-  const gateRequest = { method: "GET", body: "", path: "/", headers: { authorization: [`Bearer ${TOKEN}`] }, queryParameters: { assessmentId: [newest?.id ?? ""] } };
 
-  const { outputKey } = await answerGate({ kv: at.storage, now: () => NOW, log: () => undefined }, gateRequest);
+  const outputKey = await ciGateOf(at);
   const answer = await at.gateOf({ projectKey: "MHI" });
 
   const body = gateBodyOf(outputKey);
   expect(answer.ok && [answer.data.gate === "pass", answer.data.blocking]).toEqual([outputKey === "gate-pass", body.blocking ?? []]);
+});
+
+const ADMIN = { accountId: "synthetic-account-1" };
+
+type PipelineDemo = { assessmentId: string; stableOrder: string; releaseOrder: string };
+
+// The pipeline demo as the project's one assessment, and the finding of each of its two artifacts.
+async function importsThePipelineDemo(at: Site, bundle: unknown): Promise<PipelineDemo> {
+  expect(await HANDLERS.importBundle(at.handlers, request({ bundleJson: JSON.stringify(bundle) }))).toMatchObject({ ok: true });
+  const [assessment] = await (await at.handlers.repoFor("10000")).listAssessments();
+  const findingOf = (artifactName: string): string => assessment.mappings.find((candidate) => candidate.artifactName === artifactName)?.findingId ?? "";
+  return { assessmentId: assessment.id, stableOrder: findingOf("stable-order"), releaseOrder: findingOf("release-order") };
+}
+
+// The scenario of the CI gate's test: stable-order has evidence that it is retained, and
+// release-order the fixed artifact without evidence. During the tool's reads, another writer
+// replaces stable-order with an artifact in conflict, and a check of release-order passes. The
+// assessment went from fail-r to fail-cr to fail-c, and never passed. The tool reads again, as the
+// CI gate does, and every part of its answer is the assessment after both writes.
+test("a gate read while stable-order was replaced and release-order passed its check answers for the assessment after both", async () => {
+  const at = site();
+  const demo = await importsThePipelineDemo(at, demoWith({ releaseOrder: RELEASE_ORDER_FIXED, seedsOf: ["stable-order"] }));
+  const kv = kvThatWritesBetweenTheEvidenceReads(at.storage, demo.assessmentId, async () => {
+    const app = { repo: await at.handlers.repoFor("10000"), now: () => NOW };
+    await runCheck(app, demo.stableOrder, ADMIN, STABLE_ORDER_IN_CONFLICT);
+    await runCheck(app, demo.releaseOrder, ADMIN);
+  });
+
+  const during = await at.gateOf({ projectKey: "MHI" }, { kv });
+
+  expect(during.ok && [during.data.gate, during.data.blocking, during.data.summary]).toEqual([
+    "blocked",
+    ["Confirmed conflict"],
+    { "Evidence still valid": 1, "Needs action": 1, "Needs context": 0, "Excluded by approved scope": 0 },
+  ]);
+  expect(during).toStrictEqual(await at.gateOf({ projectKey: "MHI" }));
+  expect(await ciGateOf(at)).toBe("gate-fail-c");
+});
+
+// The CI gate reads an assessment again twice at most. Here the assessment moves at each read of the
+// free slot after the one seed of release-order, so no two reads agree. The tool then answers with
+// the fixed text, where the CI gate answers saved-at-the-same-time, and never with a mixed answer.
+test("a gate whose assessment moves during each of three reads gets the fixed text, and logs the assessment's key", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const at = site();
+  const demo = await importsThePipelineDemo(at, PIPELINE_DEMO);
+  let moves = 0;
+  const kv: KvLike = {
+    async get(key) {
+      if (key.endsWith(`:log:evidence:${demo.assessmentId}:release-order:2`)) {
+        moves += 1;
+        const dosed = { ...STABLE_ORDER_IN_CONFLICT, dosageInstruction: [{ text: `Synthetic: dose ${String(moves)}` }] };
+        await runCheck({ repo: await at.handlers.repoFor("10000"), now: () => NOW }, demo.stableOrder, ADMIN, dosed);
+      }
+      return at.storage.get(key);
+    },
+    set: (key, value, opts) => at.storage.set(key, value, opts),
+    delete: (key) => at.storage.delete(key),
+  };
+
+  expect(await at.gateOf({ projectKey: "MHI" }, { kv })).toStrictEqual(COULD_NOT_COMPLETE);
+  expect(moves).toBe(6);
+  expect(logged.mock.calls).toEqual([[JSON.stringify({ handler: "rovoGetReleaseGate", code: "UPSTREAM", error: "ConcurrencyError", key: `assessment:${demo.assessmentId}` })]]);
+});
+
+// What was read belongs to the generation in which the reads began, and a reset dropped it.
+test("a gate during whose reads the project was reset gets the fixed text", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const at = site();
+  const demo = await importsThePipelineDemo(at, PIPELINE_DEMO);
+  const kv = kvThatWritesBetweenTheEvidenceReads(at.storage, demo.assessmentId, async () => {
+    await at.handlers.resetProject("10000");
+  });
+
+  expect(await at.gateOf({ projectKey: "MHI" }, { kv })).toStrictEqual(COULD_NOT_COMPLETE);
+  expect(await at.gateOf({ projectKey: "MHI" })).toStrictEqual(NO_ASSESSMENT);
+});
+
+// An import writes the findings before the assessment, so no write of the app leaves a mapping
+// without its finding. This takes the finding of release-order, which is to revalidate, out of the
+// storage. Judged without it, the gate would pass.
+test("an assessment that names a finding which is not stored gets the fixed text, where the CI gate answers stored-data-unreadable", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const at = site();
+  const demo = await importsThePipelineDemo(at, PIPELINE_DEMO);
+  const keys = [...at.store.keys()].filter((key) => key.includes(`:${KEYS.finding(demo.releaseOrder)}:`));
+  expect(keys.length).toBeGreaterThan(0);
+  for (const key of keys) {
+    at.store.delete(key);
+  }
+
+  expect(await ciGateOf(at)).toBe("stored-data-unreadable");
+  expect(await at.gateOf({ projectKey: "MHI" })).toStrictEqual(COULD_NOT_COMPLETE);
+  expect(logged.mock.calls).toEqual([[JSON.stringify({ handler: "rovoGetReleaseGate", code: "UPSTREAM", error: "FindingNotStoredError" })]]);
+});
+
+// Jira finds the project, but the user may not browse it. The answer is the one for a project that
+// Jira does not have, and the project's storage is not read.
+test("a project that the user may not browse is refused, and its repository is not opened", async () => {
+  const at = site();
+  await loadsTheSample(at);
+  const observed = observedKv(at.storage);
+  const withoutBrowse = fakeJira({ permissions: ["ADMINISTER_PROJECTS", "CREATE_ISSUES"] });
+
+  expect(await at.gateOf({ projectKey: "MHI" }, { kv: observed.kv, jira: withoutBrowse.client })).toStrictEqual(NOT_ACCESSIBLE);
+  expect(withoutBrowse.calls).toEqual(["getProjectIdByKey MHI", "myPermissions 10000"]);
+  expect(observed.gets).toEqual([]);
 });
 
 // A custom bundle's names are its author's, so neither the assessment nor an artifact is named.

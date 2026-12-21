@@ -124,7 +124,8 @@ modules:
           required: true
           description: >
             One MedicationRequest resource as JSON text, a JSON array, a FHIR
-            Bundle, or up to eight lines of NDJSON.
+            Bundle, or NDJSON containing up to eight MedicationRequest
+            resources.
     - key: get-release-gate
       name: Get release gate
       function: rovo-gate

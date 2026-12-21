@@ -4,6 +4,7 @@ import type { KvLike } from "../adapters/kv-types";
 import { StoredValueError, openKvsRepository } from "../adapters/kvs-repo";
 import { InputError, NotFoundError, getAssessmentView } from "../app/assessment";
 import { ConcurrencyError, KEYS, LimitError, RepositoryError } from "../app/repository";
+import type { AssessmentView } from "../app/types";
 import { CheckInputError } from "../engine/check";
 import { SpecValidationError } from "../engine/snapshot";
 import type { Verdict } from "../engine/types";
@@ -139,6 +140,14 @@ async function gateOf(deps: GateDeps, request: unknown, startedAt: string): Prom
     return "input-invalid";
   }
   const [assessmentId] = query.data.assessmentId;
+  const view = await viewOfOneMoment(deps, projectId, assessmentId);
+  return view === undefined ? "not-found" : gateOutputOf(verdictsOfEveryMapping(view));
+}
+
+// An assessment's view whose verdicts hold at one moment, or undefined when the assessment is not
+// stored. A GET reads it so, and so does the MCP server's release-gate tool (src/rovo/gate-tool.ts),
+// so the two never give different answers for one assessment. It writes nothing.
+export async function viewOfOneMoment(deps: { kv: KvLike; now: () => string }, projectId: string, assessmentId: string): Promise<AssessmentView | undefined> {
   const reads = readsOfOneMoment(withoutWrites(deps.kv));
   const repo = await openKvsRepository(reads.kv, projectId, () => {
     throw new GateDoesNotWrite(`v1:p:${projectId}:generation`);
@@ -148,13 +157,14 @@ async function gateOf(deps: GateDeps, request: unknown, startedAt: string): Prom
     // The verdict that the page shows now, not the recorded one.
     const view = await getAssessmentView({ repo, now: deps.now }, assessmentId);
     if (view === undefined) {
-      return "not-found";
+      return undefined;
     }
     if (await reads.heldAtOneMoment(view.assessment)) {
       // What was read belongs to the generation the call began in, and a reset during the reads
-      // dropped it. The answer is then saved-at-the-same-time, as for a POST.
+      // dropped it. That is a ConcurrencyError, which a GET answers with saved-at-the-same-time, as
+      // a POST does.
       await repo.assertGenerationIsActive();
-      return gateOutputOf(verdictsOfEveryMapping(view));
+      return view;
     }
     if (read === MORE_READS_OF_A_CHANGED_ASSESSMENT) {
       const key = KEYS.assessment(assessmentId);

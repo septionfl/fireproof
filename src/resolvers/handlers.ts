@@ -284,7 +284,7 @@ async function listOf(app: AppDeps): Promise<AssessmentListItem[]> {
 
 // One search returns the work items that Jira shows this caller. If Jira cannot be asked, the page
 // comes without them and says so. What the page shows of the assessment does not depend on Jira.
-async function remediationIssuesOf(jira: JiraClient, projectId: string): Promise<JiraLookup> {
+export async function remediationIssuesOf(jira: JiraClient, projectId: string): Promise<JiraLookup> {
   try {
     return await jira.listRemediationIssues(projectId);
   } catch (error: unknown) {
@@ -311,10 +311,12 @@ export type CountedPage = { page: AssessmentPage; doneNotVerified: ReadonlySet<s
 // The view and the search do not depend on each other.
 export async function countedPageOf(app: AppDeps, jira: JiraClient, projectId: string, assessmentId: string): Promise<CountedPage | undefined> {
   const [view, issues] = await Promise.all([getAssessmentView(app, assessmentId), remediationIssuesOf(jira, projectId)]);
-  if (view === undefined) {
-    return undefined;
-  }
-  const now = app.now();
+  return view === undefined ? undefined : countedPageFrom(view, issues, app.now());
+}
+
+// The release-gate tool reads its view at one moment, as the CI gate does (src/rovo/gate-tool.ts),
+// and builds its page from that view.
+export function countedPageFrom(view: AssessmentView, issues: JiraLookup, now: string): CountedPage {
   const rows = view.findings.map((state) => ({ state, row: toFindingRow(state, issues, now, PENDING_TIMEOUT_MS) }));
   const doneNotVerified = new Set(rows.filter(({ state, row }) => isDoneAndNotVerified(state, row)).map(({ row }) => row.id));
   return {

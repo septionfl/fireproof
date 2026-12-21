@@ -53,7 +53,7 @@ The sample, a pasted bundle and pasted MedicationRequest resources go through th
 - `src/frontend/writes.ts`: the rule that the page sends one write at a time, and what it does with a write whose screen is gone.
 - `src/rovo/actions.ts`: what the Rovo agent is given, which is codes and identifiers and no text that a bundle brought.
 - `src/rovo/check-tool.ts`: the MCP tool that checks MedicationRequest resources against both US Core versions, without reading Jira or storing anything.
-- `src/rovo/gate-tool.ts`: the MCP tool that gives the release gate of a project's newest assessment, from the same page that the app shows.
+- `src/rovo/gate-tool.ts`: the MCP tool that gives the release gate of a project's newest assessment. It reads the assessment at one moment, as a GET of the CI gate does, and builds its summary and its list of findings from that same read.
 - `src/connector/map.ts` and `src/connector/sync.ts`: what the Teamwork Graph connector sends of a finding, which is the fields of an allowlist, and how it sends them: as an upsert in batches of at most 100, each after a read of the connection, which has to be the one that the run began with.
 - `src/connector/lease.ts`, `src/connector/connection.ts` and `src/connector/sequence.ts`: why only one sync or change of a connection runs at a time, why a connection that was disconnected stays gone for a run that began before, and how a document gets its sequence number.
 - `src/frontend/screens/IssuePanel.tsx` and `src/resolvers/issue-panel.ts`: the panel on a Jira work item and its read-only resolver.

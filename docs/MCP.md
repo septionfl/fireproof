@@ -16,7 +16,7 @@ Every tool answers with `ok: true` and its data, or with `ok: false` and a `mess
 
 ### check-medication-request
 
-The input `resourceJson` is the text of one MedicationRequest resource, a JSON array, a FHIR Bundle, or up to eight lines of NDJSON: the same text that "Import your data" takes. The text is at most 400 KB, and each resource has the limits of an import ([DEMO_WALKTHROUGH.md](DEMO_WALKTHROUGH.md#check-your-own-data)).
+The input `resourceJson` is the text of one MedicationRequest resource, a JSON array, a FHIR Bundle, or NDJSON containing up to eight MedicationRequest resources: the same text that "Import your data" takes. The text is at most 400 KB, and each resource has the limits of an import ([DEMO_WALKTHROUGH.md](DEMO_WALKTHROUGH.md#check-your-own-data)).
 
 ```text
 rule        claim "MedicationRequest.requester", and the rule of US Core 3.1.1 and of 6.1.0
@@ -64,6 +64,8 @@ The input is the same `projectKey`. The answer holds ids, codes, numbers and ide
 - "Project not found or not accessible."
 - "No ContextGuard assessment in this project yet. Open ContextGuard in the project to load or import one."
 - "No Jira project is known for this request. Ask the user for the Jira project key."
+
+Any other failure gets "ContextGuard could not complete this request. Try again." `get-release-gate` reads the assessment as the CI gate does, so it gives that text where the CI gate answers `saved-at-the-same-time` or `stored-data-unreadable`: when the assessment changed during each of its reads, or names a finding that isn't stored. When Forge needs the user to allow access, the tool doesn't answer and the error goes back to Forge, as it does for the agent's action, so that Forge can ask the user for consent.
 
 ## Use it in Rovo Studio
 

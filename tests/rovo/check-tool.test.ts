@@ -90,6 +90,14 @@ test("an intent that is no FHIR code is in no part of the answer", () => {
   expect(answer).not.toContain("banana");
 });
 
+// The limit of eight counts MedicationRequest resources, as the input's description in the manifest
+// says, so a line of another resource adds none.
+test("nine lines of NDJSON, a Patient and eight orders, give eight results and one skipped resource", () => {
+  const ndjson = [JSON.stringify({ resourceType: "Patient", id: "synthetic-1" }), ...Array.from({ length: 8 }, () => JSON.stringify(axid))].join("\n");
+  const answer = checkMedicationRequestTool({ resourceJson: ndjson });
+  expect(answer.ok && [answer.data.results.length, answer.data.skipped]).toEqual([8, 1]);
+});
+
 test("lines of resources give one result each, in their order", () => {
   const ndjson = [JSON.stringify(without(axid, "requester")), JSON.stringify(without(tylenol, "requester"))].join("\n");
   const answer = checkMedicationRequestTool({ resourceJson: ndjson });
@@ -180,8 +188,9 @@ test("a refusal never quotes the input, and the tool never throws", () => {
 });
 
 // A marker that no fixed text holds, put where the input can carry it: in a field of an order, as
-// its intent, as its resource type, as a key, and as the whole text.
-test("a marker of the input is in no answer", () => {
+// its intent, as its resource type, as a key, and as the whole text. A quote of a part of it is a
+// quote too, so no 4 characters long piece of it is in the answer, and so neither is the marker.
+test("no 4 characters long piece of a marker of the input is in an answer", () => {
   const marker = fc.stringMatching(/^[jqxz]{6,12}$/);
   fc.assert(
     fc.property(marker, fc.integer({ min: 0, max: 5 }), (text, place) => {
@@ -194,7 +203,8 @@ test("a marker of the input is in no answer", () => {
         `${JSON.stringify(axid)}\n${text}`,
       ];
       const answer = JSON.stringify(checkMedicationRequestTool({ resourceJson: inputs[place] }));
-      expect(answer).not.toContain(text);
+      const pieces = Array.from({ length: text.length - 3 }, (_, at) => text.slice(at, at + 4));
+      expect(pieces.filter((piece) => answer.includes(piece))).toEqual([]);
     }),
     { numRuns: 300, seed: 20261221 },
   );

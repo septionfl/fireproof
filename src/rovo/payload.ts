@@ -54,10 +54,12 @@ export async function canBrowse(jira: JiraClient, projectId: string): Promise<bo
   }
 }
 
+export type NewestAssessment = { ok: true; app: AppDeps; projectId: string; assessmentId: string };
+
 // The project is looked up as the user, who must be allowed to browse it, however its key arrived.
-// A project id in the payload is never used. The app page, the agent and the tools count with one
-// function, so they cannot disagree.
-export async function newestCountedPage(deps: RovoDeps, payload: unknown): Promise<{ ok: true; counted: CountedPage } | Refusal> {
+// A project id in the payload is never used, and the project's repository is opened only after
+// Jira has said that the user may browse the project.
+export async function newestAssessmentOf(deps: RovoDeps, payload: unknown): Promise<NewestAssessment | Refusal> {
   const given = projectKeyIn(payload);
   if (isNotGiven(given)) {
     return PROJECT_NEEDED;
@@ -72,6 +74,15 @@ export async function newestCountedPage(deps: RovoDeps, payload: unknown): Promi
   }
   const app: AppDeps = { repo: await deps.repoFor(projectId), now: deps.now };
   const newest = newestOf(await app.repo.listAssessments());
-  const counted = newest === undefined ? undefined : await countedPageOf(app, deps.jira, projectId, newest.id);
+  return newest === undefined ? NO_ASSESSMENT : { ok: true, app, projectId, assessmentId: newest.id };
+}
+
+// The app page, the agent and the tools count with one function, so they cannot disagree.
+export async function newestCountedPage(deps: RovoDeps, payload: unknown): Promise<{ ok: true; counted: CountedPage } | Refusal> {
+  const newest = await newestAssessmentOf(deps, payload);
+  if (!newest.ok) {
+    return newest;
+  }
+  const counted = await countedPageOf(newest.app, deps.jira, newest.projectId, newest.assessmentId);
   return counted === undefined ? NO_ASSESSMENT : { ok: true, counted };
 }
