@@ -12,6 +12,7 @@ import { CI_ACTOR_ID } from "../../src/app/ci-actor";
 import { runCheck } from "../../src/app/revalidate";
 import { hashJson } from "../../src/engine/canonical";
 import { App } from "../../src/frontend/App";
+import { GATE_WORKFLOW } from "../../src/frontend/ci-workflow";
 import { FindingDetail } from "../../src/frontend/screens/FindingDetail";
 import { useWrites } from "../../src/frontend/writes";
 import { HANDLERS, type HandlerDeps } from "../../src/resolvers/handlers";
@@ -282,19 +283,20 @@ async function shows(page: Page, text: string): Promise<void> {
   );
 }
 
-// The section of the CI gate.
-const SETTINGS_HEADINGS = ["Settings", "Supported claims", "Not evaluated", "Versions", "CI gate"];
+// The CI gate comes first, in the three steps of its setup.
+const SETTINGS_HEADINGS = ["Settings", "CI gate", "1. Create a token", "2. Add two secrets", "3. Add the workflow", "What ContextGuard checks", "Versions"];
 
 // The UI pass: Onboarding has no heading with the name of the app, which the page of Jira has above
 // it.
 const ONBOARDING_HEADING = "See which evidence still holds after a FHIR upgrade";
-const ONBOARDING_HEADINGS = [ONBOARDING_HEADING, "How it works"];
+const ONBOARDING_HEADINGS = [ONBOARDING_HEADING, "Get started in three steps", "1. Try the sample", "2. Check your own MedicationRequest", "3. Gate your releases", "Terms used"];
 
-// The summary is four cards, each with its number and then its label.
+// The summary is four cards, each with its number and then its label. The hint below them has a
+// test of its own.
 const SAMPLE_SUMMARY = ["3 Evidence still valid", "3 Needs action", "1 Needs context", "0 Excluded by approved scope"];
 
 function summaryOf(page: Page): string[] {
-  return elementsOf(page.doc(), "Box").map((card) => textsOf(card, "Text").join(" "));
+  return elementsOf(page.doc(), "Box").map((card) => textsOf(card, "Text").slice(0, 2).join(" "));
 }
 
 async function showsSummary(page: Page, summary: string[]): Promise<void> {
@@ -328,7 +330,7 @@ test("a project without an assessment shows Onboarding, and the sample opens wit
   await shows(page, ONBOARDING_HEADING);
   expect(textsOf(page.doc(), "Heading")).toEqual(ONBOARDING_HEADINGS);
   expect(textsOf(page.doc())).toContain(
-    "Sample data is synthetic. Specifications are published HL7 US Core profiles, plus any synthetic specification marked as such.",
+    "The sample is synthetic. Specifications are published HL7 US Core profiles, plus one synthetic specification that is marked as such.",
   );
   expect(page.invoked).toEqual(["listAssessments"]);
 
@@ -336,7 +338,7 @@ test("a project without an assessment shows Onboarding, and the sample opens wit
   await showsSummary(page, SAMPLE_SUMMARY);
 
   const texts = textsOf(page.doc());
-  expect(textsOf(page.doc(), "Heading")).toEqual(["Meridian sample migration", "Change events"]);
+  expect(textsOf(page.doc(), "Heading")).toEqual(["Meridian sample migration", "What changed in the specification"]);
   expect(texts).toContain("US Core 3.1.1 → 6.1.0");
   expect(textsOf(page.doc(), "Lozenge")).toContain("Published HL7 US Core");
   expect(texts).toContain("Done in Jira, not verified: 0");
@@ -360,7 +362,7 @@ test("a project without an assessment shows Onboarding, and the sample opens wit
   await shows(page, "MedicationRequest.requester: 1..1 → 0..1 (relaxed)");
   expect(textsOf(page.doc()).filter((text) => text.includes("us-core-21"))).not.toEqual([]);
 
-  expect(headOf(page)).toEqual(["Artifact", "Claim", "Verdict", "Basis", "Reason", "Work item", ""]);
+  expect(headOf(page)).toEqual(["Artifact", "Claim", "Verdict", "Why", "Next step", "Work item", ""]);
   // The conflict, then what is to revalidate, then what needs context, then the rest, each by the
   // name of its artifact. The verdicts are the ones of the sample.
   expect(rowsOf(page).map((cells) => cells.slice(0, 3))).toEqual([
@@ -376,8 +378,8 @@ test("a project without an assessment shows Onboarding, and the sample opens wit
     "plan-a",
     REQUESTER_CELL,
     "Evidence retained",
-    "Server check",
     "Earlier evidence still proves the target rule for this selected claim and artifact revision. No retest required.",
+    "No action needed.",
     "—",
     "Inspect",
   ]);
@@ -394,10 +396,9 @@ test("a project without an assessment shows Onboarding, and the sample opens wit
     expect(rowsOf(page)).toHaveLength(1);
   });
   expect(rowsOf(page)[0]?.[2]).toBe("Insufficient context");
-  // A verdict without a basis has an empty cell.
-  expect(rowsOf(page)[0]?.[3]).toBe("");
+  expect(rowsOf(page)[0]?.[4]).toBe("ContextGuard cannot decide this claim. Confirm with the integration owner whether it applies.");
 
-  choose(page, "finding-filter", "All");
+  choose(page, "finding-filter", "All findings");
   await vi.waitFor(() => {
     expect(rowsOf(page)).toHaveLength(7);
   });
@@ -507,7 +508,7 @@ test("Home opens the newest assessment, and the Select opens another one", async
 
   const options = OptionsSchema.parse(selectOf(page, "assessment-shown").props.options);
   expect(options.map((option) => option.label)).toEqual([`${name} · ${shownTime("2026-12-12T03:01:00.000Z")}`, sample]);
-  expect(textsOf(page.doc(), "Label")).toEqual(["Assessments", "Verdict"]);
+  expect(textsOf(page.doc(), "Label")).toEqual(["Assessments", "Show"]);
 
   choose(page, "assessment-shown", sample);
   await showsSummary(page, SAMPLE_SUMMARY);
@@ -1231,10 +1232,10 @@ test("Cancel is disabled while an import is under way", async () => {
   await opens(page, "Synthetic tightening");
 });
 
-// A table that gives the room to the long reasons wraps "integration-f" onto two lines. The column
-// of the artifact has a width of its own, as a percentage of the table, and no column cuts its
-// text.
-test("the column of the artifact has a width of its own, and no column cuts its text", async () => {
+// A table that gives the room to the long reasons wraps "integration-f" onto two lines. Every
+// column but the one of Inspect has a width of its own, as a percentage of the table, and no column
+// cuts its text.
+test("every column but the one of Inspect has a width of its own, and no column cuts its text", async () => {
   const page = openApp(ADMIN);
   await shows(page, "Import your data");
   press(page, LOAD_SAMPLE);
@@ -1242,7 +1243,7 @@ test("the column of the artifact has a width of its own, and no column cuts its 
 
   const head = headCellsOf(page);
   expect(head.map((cell) => everyText(cell)).at(0)).toBe("Artifact");
-  expect(head.map((cell) => cell.props.width)).toEqual([15, undefined, undefined, undefined, undefined, undefined, undefined]);
+  expect(head.map((cell) => cell.props.width)).toEqual([12, 18, 12, 28, 20, 8, undefined]);
   expect(head.filter((cell) => cell.props.shouldTruncate === true)).toEqual([]);
   expect(rowsOf(page).map((cells) => cells.at(0))).toContain("integration-f");
 });
@@ -1948,9 +1949,10 @@ function workItemTextsOf(page: Page): string[] {
   return texts.slice(texts.indexOf("Work item") + 1, texts.indexOf("History"));
 }
 
+// The status of the release gate has tests of its own, so the warnings here are the other ones.
 function warningsOf(page: Page): { title: unknown; texts: string[] }[] {
   return elementsOf(page.doc(), "SectionMessage")
-    .filter((candidate) => candidate.props.appearance === "warning")
+    .filter((candidate) => candidate.props.appearance === "warning" && candidate.props.title !== "Release gate: blocked")
     .map((message) => ({ title: message.props.title, texts: textsOf(message, "Text") }));
 }
 
@@ -3458,7 +3460,7 @@ const RESET_QUESTION = "Starts a fresh dataset; previous demo records are no lon
 const NEEDS_ADMIN = "You need the ADMINISTER_PROJECTS permission in this project.";
 
 // The versions are those of src/engine/versions.ts.
-test("Settings shows the supported claims, what is not evaluated, and the versions", async () => {
+test("Settings has a danger button to reset, and reads the token of the CI gate and the assessments only", async () => {
   const page = openApp(ADMIN);
   await shows(page, "Import your data");
 
@@ -3467,20 +3469,9 @@ test("Settings shows the supported claims, what is not evaluated, and the versio
   await vi.waitFor(() => {
     expect(textsOf(page.doc(), "Heading")).toEqual(SETTINGS_HEADINGS);
   });
-  // The section of the CI gate comes after the versions, and a project without an assessment has
-  // none to list.
-  await vi.waitFor(() => {
-    expect(textsOf(page.doc(), "Text")).toEqual([
-      "MedicationRequest.requester",
-      "MedicationRequest.dosageInstruction",
-      "us-core-21 (exact published expression)",
-      "Slicing, choice elements, terminology bindings, Must Support, general FHIRPath",
-      "Engine 0.1.0 · Evaluator 1.0.0 · Normalization 1.0.0 · Registry 1.0.0",
-      "A CI pipeline can ask whether an assessment of this project passes. Only a passing check resolves a finding. It can also send a changed artifact, which ContextGuard checks before it answers.",
-      "Gate URL",
-      "No token.",
-    ]);
-  });
+  // A project without an assessment has none to list. The texts of the screen are in the test of
+  // its order.
+  await shows(page, "No token.");
   expect(buttonOf(page, "Reset demo data").props.appearance).toBe("danger");
   // Settings reads the token of the CI gate and the assessments, and nothing else.
   expect([...page.invoked].sort()).toEqual(["getCiGate", "listAssessments", "listAssessments"]);
@@ -4322,34 +4313,20 @@ function typesIn(element: ForgeDoc, types: string[]): string[] {
   return elementsOf(element).flatMap((candidate) => (types.includes(candidate.type) ? [candidate.type] : []));
 }
 
-// The heading says what the app is for, and the three steps are a numbered list.
-test("Onboarding says what the app shows and how it works in three numbered steps, without a heading that repeats the name of the app", async () => {
+// The sample is the one primary button, and the step of the CI gate adds a default one. The text
+// of the steps is in the test of the steps.
+test("Onboarding has one primary button, the one of the sample, and an information message", async () => {
   const page = openApp(ADMIN);
   await shows(page, ONBOARDING_HEADING);
 
   const doc = page.doc();
-  expect(elementsOf(doc, "Heading").map((heading) => [heading.props.size, ownText(heading)])).toEqual([
-    ["large", "See which evidence still holds after a FHIR upgrade"],
-    ["small", "How it works"],
-  ]);
-  expect(textsOf(doc, "Text")).toEqual([
-    "When a FHIR specification changes, ContextGuard shows which recorded verification evidence still holds, which claims need a new check, and which are in conflict. Only a passing check resolves a finding; moving its Jira work item to Done does not.",
-    "Sample data is synthetic. Specifications are published HL7 US Core profiles, plus any synthetic specification marked as such.",
-  ]);
-  expect(elementsOf(doc, "List").map((list) => list.props.type)).toEqual(["ordered"]);
-  expect(textsOf(doc, "ListItem")).toEqual([
-    "Load the sample, or import an assessment bundle with your specifications, artifacts and recorded evidence.",
-    "ContextGuard compares each claim’s evidence with the target specification and gives it a verdict.",
-    "For a claim that needs action, create a work item to track the fix, then update the artifact and revalidate. ContextGuard doesn’t change the work item’s status in Jira.",
-  ]);
-  expect(typesIn(doc, ["Heading", "Text", "List", "SectionMessage"])).toEqual(["Heading", "Text", "Heading", "List", "SectionMessage", "Text"]);
-  // The message and the row of buttons are the ones of before.
   expect(elementsOf(doc, "SectionMessage").map((message) => message.props.appearance)).toEqual(["information"]);
   expect(elementsOf(doc, "Button").map((button) => [ownText(button), button.props.appearance])).toEqual([
     ["Assessments", undefined],
     ["Settings", undefined],
     [LOAD_SAMPLE, "primary"],
     ["Import your data", undefined],
+    ["Set up the CI gate", undefined],
   ]);
 });
 
@@ -4357,7 +4334,7 @@ test("Onboarding says what the app shows and how it works in three numbered step
 // "radius.large".
 const BORDER = { borderColor: "color.border", borderWidth: "border.width", borderStyle: "solid", borderRadius: "radius.large" };
 
-test("the summary of an assessment is four cards that wrap, each with its number before its label", async () => {
+test("the summary of an assessment is four cards that wrap, each with its number before its label and its hint below", async () => {
   const page = openApp(ADMIN);
   await loadsTheSample(page);
 
@@ -4370,18 +4347,22 @@ test("the summary of an assessment is four cards that wrap, each with its number
     [
       { text: "3", size: "large", weight: "bold", color: undefined },
       { text: "Evidence still valid", size: undefined, weight: undefined, color: "color.text.subtle" },
+      { text: "Earlier evidence or a new check proves the new rule.", size: "small", weight: undefined, color: "color.text.subtle" },
     ],
     [
       { text: "3", size: "large", weight: "bold", color: undefined },
       { text: "Needs action", size: undefined, weight: undefined, color: "color.text.subtle" },
+      { text: "A check failed, or the evidence must be checked again.", size: "small", weight: undefined, color: "color.text.subtle" },
     ],
     [
       { text: "1", size: "large", weight: "bold", color: undefined },
       { text: "Needs context", size: undefined, weight: undefined, color: "color.text.subtle" },
+      { text: "ContextGuard can't decide without more information.", size: "small", weight: undefined, color: "color.text.subtle" },
     ],
     [
       { text: "0", size: "large", weight: "bold", color: undefined },
       { text: "Excluded by approved scope", size: undefined, weight: undefined, color: "color.text.subtle" },
+      { text: "An approved scope record leaves these out.", size: "small", weight: undefined, color: "color.text.subtle" },
     ],
   ]);
   // The line of before is gone.
@@ -4936,13 +4917,13 @@ test("Onboarding keeps its content in a box that is at most 760px wide", async (
 
   const doc = page.doc();
   const boxes = elementsOf(doc, "Box");
-  expect(boxes.map((box) => box.props.xcss)).toEqual([{ maxWidth: "760px" }]);
+  expect(boxes.map((box) => box.props.xcss)).toEqual([{ maxWidth: "760px" }, CARD_STYLE, CARD_STYLE, CARD_STYLE]);
   const box = boxes.at(0) ?? doc;
   expect(textsOf(box, "Heading")).toEqual(ONBOARDING_HEADINGS);
   expect(elementsOf(box, "List")).toHaveLength(1);
   expect(elementsOf(box, "SectionMessage")).toHaveLength(1);
   // The two buttons of the app are above the screen, outside its box.
-  expect(textsOf(box, "Button")).toEqual([LOAD_SAMPLE, "Import your data"]);
+  expect(textsOf(box, "Button")).toEqual([LOAD_SAMPLE, "Import your data", "Set up the CI gate"]);
 });
 
 // A finding is of an assessment, so the button of the assessments says where the user is.
@@ -4957,7 +4938,7 @@ test("the button Assessments is the selected one on the screen of a finding, as 
   expect(selected()).toEqual([true, false]);
 
   press(page, "Settings");
-  await shows(page, "Supported claims");
+  await shows(page, "What ContextGuard checks");
   expect(selected()).toEqual([false, true]);
 });
 
@@ -5019,7 +5000,8 @@ test("the panel of a finding whose claim has no name has the path in its heading
 });
 
 // The section of the CI gate in Settings, with its approved copy.
-const CI_GATE_INTRO = "A CI pipeline can ask whether an assessment of this project passes. Only a passing check resolves a finding. It can also send a changed artifact, which ContextGuard checks before it answers.";
+const CI_GATE_INTRO =
+  "Let a CI pipeline ask ContextGuard whether a release can go ahead. The build passes only when no finding needs action or context. A pipeline can also send a changed artifact, which ContextGuard checks before it answers.";
 const REVOKE_QUESTION = "Pipelines that use this token will fail until you create a new one.";
 // The line of a token whose create stopped after its first write.
 const NOT_STORED_COMPLETELY = "The last token was not stored completely. Revoke it before you create a new one.";
@@ -5057,7 +5039,8 @@ test("an admin sees the URL of the gate, that there is no token, Create token, a
   await showsSettings(page);
 
   await shows(page, "No token.");
-  expect(textsOf(page.doc(), "Text")).toEqual(expect.arrayContaining([CI_GATE_INTRO, "Gate URL", "No token.", SAMPLE_LABEL]));
+  expect(textsOf(page.doc(), "Text")).toEqual(expect.arrayContaining([CI_GATE_INTRO, "No token.", SAMPLE_LABEL]));
+  expect(textsOf(page.doc(), "Text")).not.toContain("Ask a project admin to create a token.");
   expect(textsOf(page.doc(), "Code")).toEqual([SYNTHETIC_GATE_URL, sampleId]);
   expect(buttonOf(page, "Create token").props.appearance).toBe("primary");
   expect(textsOf(page.doc(), "Button")).not.toContain("Revoke token");
@@ -5126,7 +5109,7 @@ test("Revoke token asks first, Cancel keeps the token, and a confirmed revocatio
 });
 
 // The URL of the gate is for those who may manage the token.
-test("a user who cannot administer the project sees whether there is a token and the assessments, without the URL and without a button of the token", async () => {
+test("a user who cannot administer the project sees whether there is a token, is told to ask a project admin, and sees the assessments without the URL and without a button of the token", async () => {
   const permissions: Permission[] = [...ADMIN];
   const page = openApp(permissions);
   await shows(page, "Import your data");
@@ -5136,7 +5119,7 @@ test("a user who cannot administer the project sees whether there is a token and
   await showsSettings(page);
 
   await shows(page, "No token.");
-  expect(textsOf(page.doc(), "Text")).not.toContain("Gate URL");
+  expect(textsOf(page.doc(), "Text")).toContain("Ask a project admin to create a token.");
   expect(textsOf(page.doc(), "Text")).toContain(SAMPLE_LABEL);
   expect(textsOf(page.doc(), "Code")).toEqual([sampleId]);
   expect(textsOf(page.doc(), "Button").filter((text) => text.includes("token"))).toEqual([]);
@@ -5327,6 +5310,224 @@ test("a create that the resolver refuses shows its text in the section, and the 
   await vi.waitFor(() => {
     expect(textsOf(page.doc(), "Button").filter((text) => text.includes("token"))).toEqual([]);
   });
-  expect(textsOf(page.doc(), "Text")).not.toContain("Gate URL");
+  expect(textsOf(page.doc(), "Code")).toEqual([]);
   expect(page.invoked.slice(-2)).toEqual(["createCiToken", "getCiGate"]);
+});
+
+// The border of a card: a step of Onboarding and a card of the summary of an assessment.
+const CARD_STYLE = { borderColor: "color.border", borderWidth: "border.width", borderStyle: "solid", borderRadius: "radius.large", padding: "space.150" };
+
+const TERMS_USED = [
+  "Artifact: one output of your integration, such as one MedicationRequest that it sends.",
+  "Claim: one rule of the specification that an artifact must meet, such as who requested the medication.",
+  "Evidence: a recorded check of one artifact revision against one rule.",
+  "Finding: one claim on one artifact, with its verdict and the next step.",
+];
+
+// A step is a box with its heading, its text and its button, so a new user reads what to do first.
+test("Onboarding has three steps in boxes, each with its heading, its text and its button, and then the terms it uses", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, ONBOARDING_HEADING);
+
+  const doc = page.doc();
+  expect(elementsOf(doc, "Heading").map((heading) => [heading.props.size, ownText(heading)])).toEqual([
+    ["large", ONBOARDING_HEADING],
+    ["small", "Get started in three steps"],
+    ["xsmall", "1. Try the sample"],
+    ["xsmall", "2. Check your own MedicationRequest"],
+    ["xsmall", "3. Gate your releases"],
+    ["small", "Terms used"],
+  ]);
+  const steps = elementsOf(doc, "Box").slice(1);
+  expect(steps.map((step) => step.props.xcss)).toEqual([CARD_STYLE, CARD_STYLE, CARD_STYLE]);
+  expect(steps.map((step) => [textsOf(step, "Heading"), textsOf(step, "Text"), textsOf(step, "Button")])).toEqual([
+    [
+      ["1. Try the sample"],
+      ["Load a synthetic migration with seven MedicationRequest artifacts. Together they show five different verdicts."],
+      [LOAD_SAMPLE],
+    ],
+    [
+      ["2. Check your own MedicationRequest"],
+      ["Paste resources from your test system, a Synthea export, or an official HL7 example. ContextGuard checks them against US Core 6.1.0 right away."],
+      ["Import your data"],
+    ],
+    [["3. Gate your releases"], ["Give your CI pipeline a token. A build passes only when no finding needs action or context."], ["Set up the CI gate"]],
+  ]);
+  expect(elementsOf(doc, "List").map((list) => list.props.type)).toEqual(["unordered"]);
+  expect(textsOf(doc, "ListItem")).toEqual(TERMS_USED);
+  expect(textsOf(doc, "Text").at(0)).toBe(
+    "When a FHIR specification changes, ContextGuard shows which recorded evidence still holds, which claims need a new check, and which are in conflict. Only a passing check resolves a finding; moving its Jira work item to Done doesn't.",
+  );
+  expect(textsOf(doc, "Text").at(-1)).toBe(
+    "The sample is synthetic. Specifications are published HL7 US Core profiles, plus one synthetic specification that is marked as such.",
+  );
+  expect(typesIn(doc, ["Heading", "List", "SectionMessage"])).toEqual(["Heading", "Heading", "Heading", "Heading", "Heading", "Heading", "List", "SectionMessage"]);
+});
+
+test("Set up the CI gate opens Settings, and Import your data opens its modal", async () => {
+  const page = openApp(ADMIN);
+  await opensTheResourcesTab(page);
+  press(page, "Cancel");
+  await hasNoModal(page);
+
+  press(page, "Set up the CI gate");
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc(), "Heading")).toEqual(SETTINGS_HEADINGS);
+  });
+});
+
+// The button only shows another screen, so it does not wait for the write that is under way.
+test("Set up the CI gate stays enabled while the sample is loaded", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, ONBOARDING_HEADING);
+  const loading = holdNext("loadSample");
+  press(page, LOAD_SAMPLE);
+  await vi.waitFor(() => {
+    expect(loading.hasItsCall()).toBe(true);
+  });
+  expect(buttonOf(page, LOAD_SAMPLE).props.isDisabled).toBe(true);
+  expect(buttonOf(page, "Set up the CI gate").props.isDisabled).not.toBe(true);
+  expect(elementsOf(page.doc(), "Spinner").map((spinner) => spinner.props.label)).toEqual(["Loading"]);
+  loading.release();
+  await showsSummary(page, SAMPLE_SUMMARY);
+});
+
+function sectionMessagesTitled(page: Page, start: string): ForgeDoc[] {
+  return elementsOf(page.doc(), "SectionMessage").filter((message) => typeof message.props.title === "string" && message.props.title.startsWith(start));
+}
+
+function placeOf(page: Page, found: (element: ForgeDoc) => boolean): number {
+  return elementsOf(page.doc()).findIndex(found);
+}
+
+const SAMPLE_GATE = "Blocked by: Confirmed conflict, Revalidation required, Insufficient context. Resolve the findings below, then ask the gate again.";
+
+// What the CI gate would answer, under the specification and above the cards.
+test("the page of the sample says that its release gate is blocked, and by which verdicts in the order of the gate", async () => {
+  const page = openApp(ADMIN);
+  await loadsTheSample(page);
+
+  const gate = sectionMessagesTitled(page, "Release gate");
+  expect(gate.map((message) => [message.props.appearance, message.props.title, everyText(message)])).toEqual([["warning", "Release gate: blocked", SAMPLE_GATE]]);
+  const specLine = placeOf(page, (element) => ownText(element) === "US Core 3.1.1 → 6.1.0");
+  const gateMessage = placeOf(page, (element) => element.type === "SectionMessage" && element.props.title === "Release gate: blocked");
+  const firstCard = placeOf(page, (element) => element.type === "Box");
+  expect(specLine).toBeGreaterThan(-1);
+  expect(specLine).toBeLessThan(gateMessage);
+  expect(gateMessage).toBeLessThan(firstCard);
+});
+
+test("the table says why each verdict holds and what to do next, and Show leaves the findings of one group", async () => {
+  const page = openApp(ADMIN);
+  await loadsTheSample(page);
+
+  expect(headOf(page)).toEqual(["Artifact", "Claim", "Verdict", "Why", "Next step", "Work item", ""]);
+  expect(rowsOf(page).find((cells) => cells.at(0) === "order-d")?.at(4)).toBe("Update the artifact with the fix, then revalidate.");
+  expect(rowsOf(page).find((cells) => cells.at(0) === "case-t")?.at(4)).toBe("Run the selected check to see whether the evidence still holds.");
+  expect(rowsOf(page).find((cells) => cells.at(0) === "plan-c")?.at(4)).toBe("No action needed.");
+
+  expect(textsOf(page.doc(), "Label")).toEqual(["Show"]);
+  expect(OptionsSchema.parse(selectOf(page, "finding-filter").props.options).map((option) => option.label)).toEqual(["All findings", "Needs action", "Needs context"]);
+  choose(page, "finding-filter", "Needs context");
+  await vi.waitFor(() => {
+    expect(rowsOf(page).map((cells) => cells.slice(0, 3))).toEqual([["integration-f", REQUESTER_CELL, "Insufficient context"]]);
+  });
+  expect(textsOf(page.doc())).not.toContain("No findings match this filter.");
+});
+
+test("what changed in the specification comes after the table, with what ContextGuard evaluates", async () => {
+  const page = openApp(ADMIN);
+  await loadsTheSample(page);
+
+  expect(textsOf(page.doc(), "Heading")).toEqual(["Meridian sample migration", "What changed in the specification"]);
+  const table = placeOf(page, (element) => element.type === "DynamicTable");
+  const heading = placeOf(page, (element) => element.type === "Heading" && ownText(element) === "What changed in the specification");
+  expect(table).toBeGreaterThan(-1);
+  expect(table).toBeLessThan(heading);
+  const explanation = elementsOf(page.doc(), "Text").find(
+    (text) => ownText(text) === "ContextGuard compared the two versions. It evaluates only the supported changes; the others are listed so you can review them.",
+  );
+  expect(explanation?.props.color).toBe("color.text.subtle");
+});
+
+// A finding that the gate passes is "Evidence still valid", so the import of the coded Axid order
+// against 6.1.0 passes, and it leaves no finding that needs action.
+test("an imported Axid order that passes 6.1.0 passes the release gate, and a filter that leaves no row says so", async () => {
+  const page = openApp(ADMIN);
+  await opensTheResourcesTab(page);
+  press(page, AXID_EXAMPLE);
+  await shows(page, "Ready to import 1 MedicationRequest resource.");
+  press(page, IMPORT_AND_CHECK);
+  await opensItsAssessmentWith(page, "Selected check passed");
+
+  expect(sectionMessagesTitled(page, "Release gate").map((message) => [message.props.appearance, message.props.title, everyText(message)])).toEqual([
+    ["success", "Release gate: passes", "No finding needs action or context. A CI pipeline that asks the gate for this assessment gets a pass."],
+  ]);
+
+  choose(page, "finding-filter", "Needs action");
+  await vi.waitFor(() => {
+    expect(rowsOf(page)).toEqual([]);
+  });
+  expect(textsOf(page.doc())).toContain("No findings match this filter.");
+});
+
+const CI_STEP_TEXTS = [
+  "Let a CI pipeline ask ContextGuard whether a release can go ahead. The build passes only when no finding needs action or context. A pipeline can also send a changed artifact, which ContextGuard checks before it answers.",
+  "No token.",
+  "ContextGuard shows a token once. Store it as a secret in your CI system.",
+  "Treat both as secrets. Don't paste them into chats, files, or screenshots.",
+  "Set the repository variable CONTEXTGUARD_ASSESSMENT_ID to one of these assessment ids, then add this workflow under .github/workflows/.",
+  "Exit 0: the gate passes. Exit 1: it's blocked, and the answer names the verdicts that block it. Exit 2: ContextGuard couldn't evaluate it.",
+  "To send a changed artifact from the pipeline, use the second example workflow in the repository.",
+];
+
+const WHAT_IS_CHECKED = [
+  "Who requested the medication — MedicationRequest.requester, US Core MedicationRequest",
+  "Dosage instructions — MedicationRequest.dosageInstruction, the synthetic sample profile",
+  "us-core-21: MedicationRequest.requester is required when intent is order, original-order, reflex-order, filler-order or instance-order (exact published expression).",
+  "ContextGuard doesn't evaluate slicing, choice elements, terminology bindings, Must Support, or general FHIRPath. It doesn't establish US Core or FHIR conformance.",
+];
+
+// The CI gate is what an admin comes to Settings for, so it is first, in the order of its setup.
+test("Settings shows the CI gate in three steps with the workflow, then what ContextGuard checks, the versions and Reset demo data", async () => {
+  const page = openApp(ADMIN);
+  await showsSettings(page);
+  await shows(page, "Reset demo data starts a fresh dataset for this project. Jira work items stay.");
+
+  const doc = page.doc();
+  expect(elementsOf(doc, "Heading").map((heading) => [heading.props.size, ownText(heading)])).toEqual([
+    ["medium", "Settings"],
+    ["small", "CI gate"],
+    ["xsmall", "1. Create a token"],
+    ["xsmall", "2. Add two secrets"],
+    ["xsmall", "3. Add the workflow"],
+    ["small", "What ContextGuard checks"],
+    ["small", "Versions"],
+  ]);
+  expect(textsOf(doc, "Text")).toEqual([
+    ...CI_STEP_TEXTS,
+    ...WHAT_IS_CHECKED,
+    "Engine 0.1.0 · Evaluator 1.0.0 · Normalization 1.0.0 · Registry 1.0.0",
+    "Reset demo data starts a fresh dataset for this project. Jira work items stay.",
+  ]);
+  expect(textsOf(doc, "ListItem")).toEqual(["CONTEXTGUARD_GATE_URL: the gate URL below.", "CONTEXTGUARD_TOKEN: the token from step 1."]);
+  expect(textsOf(doc, "Code")).toEqual([SYNTHETIC_GATE_URL]);
+  expect(elementsOf(doc, "CodeBlock").map((block) => [block.props.language, block.props.text])).toEqual([["yaml", GATE_WORKFLOW]]);
+  expect(typesIn(doc, ["Heading", "Button", "List", "Code", "CodeBlock"])).toEqual([
+    "Button",
+    "Button",
+    "Heading",
+    "Heading",
+    "Heading",
+    "Button",
+    "Heading",
+    "List",
+    "Code",
+    "Heading",
+    "CodeBlock",
+    "Heading",
+    "Heading",
+    "Button",
+  ]);
+  expect(textsOf(doc, "Button").slice(-1)).toEqual(["Reset demo data"]);
 });

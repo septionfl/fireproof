@@ -62,6 +62,9 @@ export function App() {
           openId={view.name === "assessment" ? view.id : undefined}
           imports={imports}
           onNavigate={setView}
+          onOpenSettings={() => {
+            setView({ name: "settings" });
+          }}
           onImported={(assessmentId) => {
             setImports((count) => count + 1);
             setView({ name: "assessment", id: assessmentId });
@@ -120,13 +123,15 @@ type AssessmentsProps = {
   // The app's imports so far: the list is read again when there is one more.
   imports: number;
   onNavigate: (view: View) => void;
+  // Onboarding's step of the CI gate opens Settings.
+  onOpenSettings: () => void;
   onImported: (assessmentId: string) => void;
   writes: Writes;
   writeUnderWay: Write | undefined;
   agent: AssuranceAgent;
 };
 
-function Assessments({ openId, imports, onNavigate, onImported, writes, writeUnderWay, agent }: AssessmentsProps) {
+function Assessments({ openId, imports, onNavigate, onOpenSettings, onImported, writes, writeUnderWay, agent }: AssessmentsProps) {
   const [list, setList] = useState<Loaded<AssessmentListItem[]>>({ status: "loading" });
 
   useEffect(() => {
@@ -142,7 +147,7 @@ function Assessments({ openId, imports, onNavigate, onImported, writes, writeUnd
   }, [imports]);
 
   if (list.status === "loading") {
-    return <Spinner />;
+    return <Spinner label="Loading" />;
   }
   if (list.status === "failed") {
     return (
@@ -155,7 +160,7 @@ function Assessments({ openId, imports, onNavigate, onImported, writes, writeUnd
   const options = assessmentOptions(list.data);
   const shownId = openId ?? options.at(0)?.value;
   if (shownId === undefined) {
-    return <Onboarding writes={writes} writeUnderWay={writeUnderWay} onOpened={onImported} />;
+    return <Onboarding writes={writes} writeUnderWay={writeUnderWay} onOpened={onImported} onOpenSettings={onOpenSettings} />;
   }
   return (
     <Stack space="space.200">

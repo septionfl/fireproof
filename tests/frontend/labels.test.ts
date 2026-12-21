@@ -2,10 +2,18 @@ import { expect, test } from "vitest";
 
 import { utf8Bytes } from "../../src/app/payload-bytes";
 import type { EvidenceProvenance, EvidenceRecord, Remediation } from "../../src/app/types";
+import { gateOutputOf } from "../../src/ci/gate";
 import { describeConstraint } from "../../src/engine/explain";
+import { BLOCKING_VERDICTS, GROUP_LABELS, blockingVerdicts } from "../../src/engine/group";
+import { SUPPORTED_CLAIMS, SUPPORTED_INVARIANTS } from "../../src/engine/registry-data";
 import type { Change, ConditionalRule, Constraint, MaxCard, Verdict } from "../../src/engine/types";
 import {
   ASSURANCE_AGENT,
+  GROUP_HINTS,
+  PROFILE_NAMES,
+  claimLine,
+  invariantLine,
+  profileName,
   BASIS_SHORT,
   CHANGE_CLASS_LABELS,
   SPEC_LOZENGES,
@@ -582,4 +590,72 @@ test("the question for the agent names the Jira project by its key", () => {
 
 test("the agent that the page opens has the key and the name of the agent module", () => {
   expect(ASSURANCE_AGENT).toStrictEqual({ agentKey: "contextguard-assistant", agentName: "ContextGuard Assurance Agent" });
+});
+
+const EVERY_VERDICT: readonly Verdict[] = ["RETAINED", "VERIFIED", "REVALIDATE", "CONFLICT", "UNKNOWN", "NOT_APPLICABLE"];
+
+// The letters of a failing gate's output. A verdict that does not block has none, so a wrong
+// blocking verdict makes an output that the gate does not have.
+const GATE_LETTERS: Record<Verdict, string> = { CONFLICT: "c", REVALIDATE: "r", UNKNOWN: "u", RETAINED: "-", VERIFIED: "-", NOT_APPLICABLE: "-" };
+
+// Every subset of the verdicts, by the bits of its number.
+function subsetsOf(verdicts: readonly Verdict[]): Verdict[][] {
+  return Array.from({ length: 2 ** verdicts.length }, (_, bits) => verdicts.filter((_, place) => (bits >> place) % 2 === 1));
+}
+
+test("blockingVerdicts names each blocking verdict once, in the order CONFLICT, REVALIDATE, UNKNOWN", () => {
+  expect(BLOCKING_VERDICTS).toEqual(["CONFLICT", "REVALIDATE", "UNKNOWN"]);
+  expect(blockingVerdicts(["UNKNOWN", "RETAINED", "CONFLICT", "UNKNOWN", "REVALIDATE", "CONFLICT"])).toEqual(["CONFLICT", "REVALIDATE", "UNKNOWN"]);
+  expect(blockingVerdicts(["UNKNOWN", "UNKNOWN"])).toEqual(["UNKNOWN"]);
+  expect(blockingVerdicts(["RETAINED", "VERIFIED", "NOT_APPLICABLE"])).toEqual([]);
+  expect(blockingVerdicts([])).toEqual([]);
+});
+
+// The page says what the CI gate answers, so the two follow one rule. Each subset is taken as it
+// is, and repeated in the reverse order.
+test("the gate passes exactly when blockingVerdicts is empty, and a failing gate's letters follow blockingVerdicts, for every subset of the verdicts", () => {
+  const cases = subsetsOf(EVERY_VERDICT).flatMap((subset) => [subset, [...subset, ...subset].reverse()]);
+  expect(cases).toHaveLength(128);
+  for (const verdicts of cases) {
+    const blocking = blockingVerdicts(verdicts);
+    const expected = blocking.length === 0 ? "gate-pass" : `gate-fail-${blocking.map((verdict) => GATE_LETTERS[verdict]).join("")}`;
+    expect(gateOutputOf(verdicts), JSON.stringify(verdicts)).toBe(expected);
+  }
+});
+
+test("every group of verdicts has its hint", () => {
+  expect(Object.keys(GROUP_HINTS).sort()).toEqual(Object.keys(GROUP_LABELS).sort());
+  expect(GROUP_HINTS).toEqual({
+    STILL_VALID: "Earlier evidence or a new check proves the new rule.",
+    NEEDS_ACTION: "A check failed, or the evidence must be checked again.",
+    NEEDS_CONTEXT: "ContextGuard can't decide without more information.",
+    EXCLUDED: "An approved scope record leaves these out.",
+  });
+});
+
+test("a profile is named by PROFILE_NAMES, and any other profile by its canonical", () => {
+  expect(profileName("http://hl7.org/fhir/us/core/StructureDefinition/us-core-medicationrequest")).toBe("US Core MedicationRequest");
+  expect(profileName("https://example.org/fhir/StructureDefinition/meridian-synthetic-medicationrequest")).toBe("the synthetic sample profile");
+  expect(profileName("https://example.org/fhir/StructureDefinition/other")).toBe("https://example.org/fhir/StructureDefinition/other");
+  expect(profileName("constructor")).toBe("constructor");
+  expect([...PROFILE_NAMES.keys()]).toEqual(SUPPORTED_CLAIMS.map((claim) => claim.profileCanonical));
+});
+
+test("the line of a supported claim has its name, its path and its profile", () => {
+  expect(SUPPORTED_CLAIMS.map((claim) => claimLine(claim))).toEqual([
+    "Who requested the medication — MedicationRequest.requester, US Core MedicationRequest",
+    "Dosage instructions — MedicationRequest.dosageInstruction, the synthetic sample profile",
+  ]);
+  expect(claimLine({ elementId: "MedicationRequest.intent", profileCanonical: "https://example.org/fhir/StructureDefinition/other" })).toBe(
+    "MedicationRequest.intent — MedicationRequest.intent, https://example.org/fhir/StructureDefinition/other",
+  );
+});
+
+test("the line of a supported invariant says what it requires, and when", () => {
+  expect(SUPPORTED_INVARIANTS.map((invariant) => invariantLine(invariant))).toEqual([
+    "us-core-21: MedicationRequest.requester is required when intent is order, original-order, reflex-order, filler-order or instance-order (exact published expression).",
+  ]);
+  const withValues = (values: string[]): string => invariantLine({ key: "x-1", appliesTo: "MedicationRequest.note", rule: { field: "intent", values } });
+  expect(withValues(["order"])).toBe("x-1: MedicationRequest.note is required when intent is order (exact published expression).");
+  expect(withValues(["order", "plan"])).toBe("x-1: MedicationRequest.note is required when intent is order or plan (exact published expression).");
 });

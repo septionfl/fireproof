@@ -246,9 +246,9 @@ A pipeline can also send a new revision of one artifact of the assessment with a
 
 ### Set it up
 
-1. In the project, choose Apps, then ContextGuard, then "Settings". The section "CI gate" is below the versions. Creating and revoking a token need "Administer projects".
+1. In the project, choose Apps, then ContextGuard, then "Settings". The section "CI gate" is at the top. Creating and revoking a token need "Administer projects".
 2. Choose "Create token". The modal "Copy the token now" shows the token, and ContextGuard shows it only once. Copy it, then choose "Done". A project has one token at a time.
-3. Copy the URL next to "Gate URL", and the id of the assessment that the pipeline asks about: the section lists every assessment of the project with its id.
+3. Copy the gate URL under "2. Add two secrets", and the id of the assessment that the pipeline asks about: the section lists every assessment of the project with its id.
 4. In the repository on GitHub, store the URL as the secret `CONTEXTGUARD_GATE_URL`, the token as the secret `CONTEXTGUARD_TOKEN`, and the id as the variable `CONTEXTGUARD_ASSESSMENT_ID`.
 5. Copy [examples/github-actions/contextguard-gate.yml](examples/github-actions/contextguard-gate.yml) to `.github/workflows/` in that repository. It asks the gate only.
 6. To send an artifact and take the answer to it as the result, copy [examples/github-actions/contextguard-gate-with-artifact.yml](examples/github-actions/contextguard-gate-with-artifact.yml) instead. Store the name of the artifact, as the assessment shows it next to its findings, as the variable `CONTEXTGUARD_ARTIFACT_NAME`, and the path of its JSON file in the repository as the variable `CONTEXTGUARD_ARTIFACT_FILE`. The file holds one JSON value: a file that is empty or holds more than one ends the workflow with exit 2 before it sends anything.

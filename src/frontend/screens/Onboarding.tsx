@@ -32,6 +32,7 @@ import tylenol from "../../sample/examples/us-core/MedicationRequest-self-tyleno
 import { load } from "../api";
 import { isTooLargeToImport } from "../labels";
 import { previewOf, readinessOf } from "../resource-preview";
+import { CARD } from "../styles";
 import { useIsThere, useWriteModal, type Write, type WriteModal, type Writes } from "../writes";
 
 // What loadSample, importBundle and importResources answer with.
@@ -44,12 +45,15 @@ type Props = {
   onOpened: (assessmentId: string) => void;
 };
 
+type OnboardingProps = Props & { onOpenSettings: () => void };
+
 // The content is at most as wide as a decision panel, so its lines stay short on a wide page.
 const CONTENT = xcss({ maxWidth: "760px" });
 
 // The screen for a project with no assessment. It has no heading with the app's name, because the
-// Jira page shows that name above the screen.
-export function Onboarding({ writes, writeUnderWay, onOpened }: Props) {
+// Jira page shows that name above the screen. A new user reads what to do first in its three
+// steps, which are numbered because they are an order.
+export function Onboarding({ writes, writeUnderWay, onOpened, onOpenSettings }: OnboardingProps) {
   const [sampleFailure, setSampleFailure] = useState<string | undefined>(undefined);
   const isThere = useIsThere();
 
@@ -81,36 +85,57 @@ export function Onboarding({ writes, writeUnderWay, onOpened }: Props) {
       <Stack space="space.200">
         <Heading size="large">See which evidence still holds after a FHIR upgrade</Heading>
         <Text>
-          When a FHIR specification changes, ContextGuard shows which recorded verification evidence still holds, which claims need a new check, and
-          which are in conflict. Only a passing check resolves a finding; moving its Jira work item to Done does not.
+          When a FHIR specification changes, ContextGuard shows which recorded evidence still holds, which claims need a new check, and which are in
+          conflict. Only a passing check resolves a finding; moving its Jira work item to Done doesn't.
         </Text>
-        <Heading size="small">How it works</Heading>
-        <List type="ordered">
-          <ListItem>Load the sample, or import an assessment bundle with your specifications, artifacts and recorded evidence.</ListItem>
-          <ListItem>ContextGuard compares each claim’s evidence with the target specification and gives it a verdict.</ListItem>
-          <ListItem>
-            For a claim that needs action, create a work item to track the fix, then update the artifact and revalidate. ContextGuard doesn’t change the work
-            item’s status in Jira.
-          </ListItem>
+        <Heading size="small">Get started in three steps</Heading>
+        <Stack space="space.150">
+          <Box xcss={CARD}>
+            <Stack space="space.100" alignInline="start">
+              <Heading size="xsmall">1. Try the sample</Heading>
+              <Text>Load a synthetic migration with seven MedicationRequest artifacts. Together they show five different verdicts.</Text>
+              <Inline space="space.100" alignBlock="center">
+                <Button appearance="primary" isDisabled={writeUnderWay !== undefined} onClick={loadSample}>
+                  Load sample migration (US Core 3.1.1 → 6.1.0)
+                </Button>
+                {writeUnderWay?.kind === "SAMPLE" && <Spinner label="Loading" />}
+              </Inline>
+            </Stack>
+          </Box>
+          <Box xcss={CARD}>
+            <Stack space="space.100" alignInline="start">
+              <Heading size="xsmall">2. Check your own MedicationRequest</Heading>
+              <Text>
+                Paste resources from your test system, a Synthea export, or an official HL7 example. ContextGuard checks them against US Core 6.1.0 right
+                away.
+              </Text>
+              <ImportBundle writes={writes} writeUnderWay={writeUnderWay} onOpened={onOpened} />
+            </Stack>
+          </Box>
+          <Box xcss={CARD}>
+            <Stack space="space.100" alignInline="start">
+              <Heading size="xsmall">3. Gate your releases</Heading>
+              <Text>Give your CI pipeline a token. A build passes only when no finding needs action or context.</Text>
+              {/* It only shows Settings and writes nothing, so it does not wait for the write under way. */}
+              <Button onClick={onOpenSettings}>Set up the CI gate</Button>
+            </Stack>
+          </Box>
+        </Stack>
+        <Heading size="small">Terms used</Heading>
+        <List type="unordered">
+          <ListItem>Artifact: one output of your integration, such as one MedicationRequest that it sends.</ListItem>
+          <ListItem>Claim: one rule of the specification that an artifact must meet, such as who requested the medication.</ListItem>
+          <ListItem>Evidence: a recorded check of one artifact revision against one rule.</ListItem>
+          <ListItem>Finding: one claim on one artifact, with its verdict and the next step.</ListItem>
         </List>
         <SectionMessage appearance="information">
-          <Text>
-            Sample data is synthetic. Specifications are published HL7 US Core profiles, plus any synthetic
-            specification marked as such.
-          </Text>
+          <Text>The sample is synthetic. Specifications are published HL7 US Core profiles, plus one synthetic specification that is marked as such.</Text>
         </SectionMessage>
         {sampleFailure !== undefined && (
           <SectionMessage appearance="error">
             <Text>{sampleFailure}</Text>
           </SectionMessage>
         )}
-        <Inline space="space.100" alignBlock="center">
-          <Button appearance="primary" isDisabled={writeUnderWay !== undefined} onClick={loadSample}>
-            Load sample migration (US Core 3.1.1 → 6.1.0)
-          </Button>
-          <ImportBundle writes={writes} writeUnderWay={writeUnderWay} onOpened={onOpened} />
-          {writeUnderWay?.kind === "SAMPLE" && <Spinner />}
-        </Inline>
       </Stack>
     </Box>
   );
@@ -392,7 +417,7 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
         </Stack>
       </ModalBody>
       <ModalFooter>
-        {isImporting && <Spinner />}
+        {isImporting && <Spinner label="Loading" />}
         {/* Without it the modal closes on Esc only. An import that is under way cannot be
         called back, so the button waits for its answer. */}
         <Button

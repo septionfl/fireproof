@@ -1,12 +1,27 @@
-import { Box, Button, DynamicTable, Heading, Inline, Label, Lozenge, SectionMessage, Select, Spinner, Stack, Text, xcss } from "@forge/react";
+import { Box, Button, DynamicTable, Heading, Inline, Label, Lozenge, SectionMessage, Select, Spinner, Stack, Text } from "@forge/react";
 import { useEffect, useState } from "react";
 
 import { VERDICT_LABELS } from "../../engine/explain";
-import { GROUP_LABELS, verdictGroup, type VerdictGroup } from "../../engine/group";
+import { GROUP_LABELS, blockingVerdicts, verdictGroup, type VerdictGroup } from "../../engine/group";
 import type { ChangeClass } from "../../engine/types";
 import type { AssessmentPage, FindingRow } from "../../resolvers/views";
 import { load, type Loaded } from "../api";
-import { BASIS_SHORT, CHANGE_CLASS_LABELS, JIRA_STATUS_UNAVAILABLE, SPEC_LOZENGES, VERDICT_APPEARANCE, breakableClaim, chosenValue, claimName, describeChange, displayOrder, specHeading, workItemText } from "../labels";
+import {
+  CHANGE_CLASS_LABELS,
+  GROUP_HINTS,
+  JIRA_STATUS_UNAVAILABLE,
+  SPEC_LOZENGES,
+  VERDICT_APPEARANCE,
+  breakableClaim,
+  chosenValue,
+  claimName,
+  describeChange,
+  displayOrder,
+  nextStepText,
+  specHeading,
+  workItemText,
+} from "../labels";
+import { CARD } from "../styles";
 
 const SUMMARY_GROUPS: readonly VerdictGroup[] = ["STILL_VALID", "NEEDS_ACTION", "NEEDS_CONTEXT", "EXCLUDED"];
 
@@ -15,28 +30,26 @@ const CHANGE_CLASSES: readonly ChangeClass[] = ["MAPPED_SUPPORTED", "MAPPED_UNRE
 type Filter = "ALL" | "NEEDS_ACTION" | "NEEDS_CONTEXT";
 
 const FILTER_OPTIONS: readonly { label: string; value: Filter }[] = [
-  { label: "All", value: "ALL" },
+  { label: "All findings", value: "ALL" },
   { label: GROUP_LABELS.NEEDS_ACTION, value: "NEEDS_ACTION" },
   { label: GROUP_LABELS.NEEDS_CONTEXT, value: "NEEDS_CONTEXT" },
 ];
 
 const FINDINGS_HEAD = {
   cells: [
-    // Without a width the table gave the room to the reasons, and a short artifact name wrapped.
-    // The width is a percentage of the table. A long name still wraps, and none is cut.
-    { key: "artifact", content: "Artifact", width: 15 },
-    { key: "claim", content: "Claim" },
-    { key: "verdict", content: "Verdict" },
-    { key: "basis", content: "Basis" },
-    { key: "reason", content: "Reason" },
-    { key: "workItem", content: "Work item" },
+    // Without widths the table gave the room to the reasons, and a short artifact name wrapped. A
+    // width is a percentage of the table. A long text still wraps, and none is cut. The explanation
+    // ends with the note of a basis other than a server check, so the table has no column of the
+    // basis.
+    { key: "artifact", content: "Artifact", width: 12 },
+    { key: "claim", content: "Claim", width: 18 },
+    { key: "verdict", content: "Verdict", width: 12 },
+    { key: "why", content: "Why", width: 28 },
+    { key: "nextStep", content: "Next step", width: 20 },
+    { key: "workItem", content: "Work item", width: 8 },
     { key: "inspect" },
   ],
 };
-
-// A summary card's border. Version 12.6.1 of @forge/react has no "border.radius.200" radius, so the
-// radius is "radius.large".
-const CARD = xcss({ borderColor: "color.border", borderWidth: "border.width", borderStyle: "solid", borderRadius: "radius.large", padding: "space.150" });
 
 type Props = { assessmentId: string; onInspect: (findingId: string) => void };
 
@@ -57,7 +70,7 @@ export function AssessmentDetail({ assessmentId, onInspect }: Props) {
   }, [assessmentId]);
 
   if (page.status === "loading") {
-    return <Spinner />;
+    return <Spinner label="Loading" />;
   }
   if (page.status === "failed") {
     return (
@@ -83,8 +96,9 @@ function PageOfAssessment({ page, onInspect }: { page: AssessmentPage; onInspect
           <Lozenge>{SPEC_LOZENGES[spec.label]}</Lozenge>
         </Inline>
       ))}
+      <GateStatus findings={page.findings} />
       {/* The number stands before its label, so that a card is read as
-      "3 Evidence still valid". */}
+      "3 Evidence still valid". The hint says what the group counts. */}
       <Inline space="space.150" shouldWrap>
         {SUMMARY_GROUPS.map((group) => (
           <Box key={group} xcss={CARD}>
@@ -93,18 +107,15 @@ function PageOfAssessment({ page, onInspect }: { page: AssessmentPage; onInspect
                 {String(page.summary[group])}
               </Text>
               <Text color="color.text.subtle">{GROUP_LABELS[group]}</Text>
+              <Text size="small" color="color.text.subtle">
+                {GROUP_HINTS[group]}
+              </Text>
             </Stack>
           </Box>
         ))}
       </Inline>
       <DoneNotVerified count={page.jiraDoneNotVerified} />
-      <Heading size="small">Change events</Heading>
-      <Stack space="space.050" alignInline="start">
-        {CHANGE_CLASSES.map((changeClass) => (
-          <ChangeEvents key={changeClass} label={CHANGE_CLASS_LABELS[changeClass]} events={page.changeGroups[changeClass]} />
-        ))}
-      </Stack>
-      <Label labelFor="finding-filter">Verdict</Label>
+      <Label labelFor="finding-filter">Show</Label>
       <Select
         inputId="finding-filter"
         options={FILTER_OPTIONS}
@@ -114,7 +125,36 @@ function PageOfAssessment({ page, onInspect }: { page: AssessmentPage; onInspect
         }}
       />
       <DynamicTable head={FINDINGS_HEAD} rows={shown.map((finding) => rowOf(finding, onInspect))} />
+      {/* emptyView takes a React element, which the bridge does not draw, so the text is below the table. */}
+      {shown.length === 0 && <Text>No findings match this filter.</Text>}
+      {/* The findings come first. The changes are what a reader looks up after them. */}
+      <Heading size="small">What changed in the specification</Heading>
+      <Text color="color.text.subtle">ContextGuard compared the two versions. It evaluates only the supported changes; the others are listed so you can review them.</Text>
+      <Stack space="space.050" alignInline="start">
+        {CHANGE_CLASSES.map((changeClass) => (
+          <ChangeEvents key={changeClass} label={CHANGE_CLASS_LABELS[changeClass]} events={page.changeGroups[changeClass]} />
+        ))}
+      </Stack>
     </Stack>
+  );
+}
+
+// What the CI gate answers for this assessment, by the rule of the gate. A blocked gate names its
+// verdicts in the order of the gate.
+function GateStatus({ findings }: { findings: AssessmentPage["findings"] }) {
+  const blocking = blockingVerdicts(findings.map((finding) => finding.verdict));
+  if (blocking.length === 0) {
+    return (
+      <SectionMessage appearance="success" title="Release gate: passes">
+        <Text>No finding needs action or context. A CI pipeline that asks the gate for this assessment gets a pass.</Text>
+      </SectionMessage>
+    );
+  }
+  const labels = blocking.map((verdict) => VERDICT_LABELS[verdict]).join(", ");
+  return (
+    <SectionMessage appearance="warning" title="Release gate: blocked">
+      <Text>{`Blocked by: ${labels}. Resolve the findings below, then ask the gate again.`}</Text>
+    </SectionMessage>
   );
 }
 
@@ -159,8 +199,12 @@ function rowOf(finding: FindingRow, onInspect: (findingId: string) => void) {
       { key: "artifact", content: finding.artifactName },
       { key: "claim", content: claimCell(finding.elementId) },
       { key: "verdict", content: <Lozenge appearance={VERDICT_APPEARANCE[finding.verdict]}>{VERDICT_LABELS[finding.verdict]}</Lozenge> },
-      { key: "basis", content: finding.basis === null ? "" : BASIS_SHORT[finding.basis] },
-      { key: "reason", content: finding.explanation },
+      { key: "why", content: finding.explanation },
+      // The page offers no action of its own, so the text is the one of a finding that offers none.
+      {
+        key: "nextStep",
+        content: nextStepText({ verdict: finding.verdict, workItem: finding.workItem, hasRecovery: false, offersCreate: false, offersCheck: false }),
+      },
       { key: "workItem", content: workItemText(finding.workItem) },
       {
         key: "inspect",

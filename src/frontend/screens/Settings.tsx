@@ -1,8 +1,9 @@
-import { Button, Heading, Inline, Modal, ModalBody, ModalFooter, ModalHeader, ModalTitle, ModalTransition, SectionMessage, Spinner, Stack, Text } from "@forge/react";
+import { Button, Heading, Modal, ModalBody, ModalFooter, ModalHeader, ModalTitle, ModalTransition, SectionMessage, Spinner, Stack, Text } from "@forge/react";
 
 import { SUPPORTED_CLAIMS, SUPPORTED_INVARIANTS } from "../../engine/registry-data";
 import { ENGINE_VERSION, EVALUATOR_VERSION, NORMALIZATION_VERSION, REGISTRY_VERSION } from "../../engine/versions";
 import { load } from "../api";
+import { claimLine, invariantLine } from "../labels";
 import { useWriteModal, type Write, type Writes } from "../writes";
 import { CiGate } from "./CiGate";
 
@@ -20,31 +21,33 @@ type SettingsProps = Props & {
 };
 
 // The claims, the invariants and the versions are read from the modules that the engine itself
-// uses.
+// uses. The CI gate is first, because an admin comes here for it most.
 export function Settings({ writes, writeUnderWay, onReset, tokenWritesEnded, datasetWritesEnded }: SettingsProps) {
   return (
     <Stack space="space.200">
       <Heading size="medium">Settings</Heading>
-      <Heading size="small">Supported claims</Heading>
+      <CiGate writes={writes} writeUnderWay={writeUnderWay} tokenWritesEnded={tokenWritesEnded} datasetWritesEnded={datasetWritesEnded} />
+      <Heading size="small">What ContextGuard checks</Heading>
       <Stack space="space.050">
         {SUPPORTED_CLAIMS.map((claim) => (
-          <Text key={`${claim.profileCanonical} ${claim.elementId}`}>{claim.elementId}</Text>
+          <Text key={`${claim.profileCanonical} ${claim.elementId}`}>{claimLine(claim)}</Text>
         ))}
         {SUPPORTED_INVARIANTS.map((invariant) => (
-          <Text key={`${invariant.profileCanonical} ${invariant.key}`}>{invariant.key} (exact published expression)</Text>
+          <Text key={`${invariant.profileCanonical} ${invariant.key}`}>{invariantLine(invariant)}</Text>
         ))}
+        <Text>
+          ContextGuard doesn't evaluate slicing, choice elements, terminology bindings, Must Support, or general FHIRPath. It doesn't establish US Core or
+          FHIR conformance.
+        </Text>
       </Stack>
-      <Heading size="small">Not evaluated</Heading>
-      <Text>Slicing, choice elements, terminology bindings, Must Support, general FHIRPath</Text>
       <Heading size="small">Versions</Heading>
       <Text>
         Engine {ENGINE_VERSION} · Evaluator {EVALUATOR_VERSION} · Normalization {NORMALIZATION_VERSION} · Registry {REGISTRY_VERSION}
       </Text>
-      {/* Below the versions and above Reset demo data. */}
-      <CiGate writes={writes} writeUnderWay={writeUnderWay} tokenWritesEnded={tokenWritesEnded} datasetWritesEnded={datasetWritesEnded} />
-      <Inline>
+      <Stack space="space.100" alignInline="start">
+        <Text color="color.text.subtle">Reset demo data starts a fresh dataset for this project. Jira work items stay.</Text>
         <ResetDemoData writes={writes} writeUnderWay={writeUnderWay} onReset={onReset} />
-      </Inline>
+      </Stack>
     </Stack>
   );
 }
@@ -88,7 +91,7 @@ function ResetDemoData({ writes, writeUnderWay, onReset }: Props) {
               </Stack>
             </ModalBody>
             <ModalFooter>
-              {isResetting && <Spinner />}
+              {isResetting && <Spinner label="Loading" />}
               {/* A reset that is under way cannot be called back, so the button waits for its answer. */}
               <Button
                 appearance="subtle"

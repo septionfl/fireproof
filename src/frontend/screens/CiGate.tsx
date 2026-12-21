@@ -1,9 +1,10 @@
-import { Button, Code, Heading, Inline, Modal, ModalBody, ModalFooter, ModalHeader, ModalTitle, ModalTransition, SectionMessage, Spinner, Stack, Text } from "@forge/react";
+import { Button, Code, CodeBlock, Heading, Inline, List, ListItem, Modal, ModalBody, ModalFooter, ModalHeader, ModalTitle, ModalTransition, SectionMessage, Spinner, Stack, Text } from "@forge/react";
 import { useEffect, useRef, useState } from "react";
 
 import { INCOMPLETE_TOKEN_TEXT, UNREADABLE_TOKEN_TEXT } from "../../ci/token-texts";
 import type { AssessmentListItem, CiGateView, CiTokenState, CreatedCiToken } from "../../resolvers/views";
 import { load, type Loaded } from "../api";
+import { GATE_WORKFLOW } from "../ci-workflow";
 import { assessmentOptions, formatTime } from "../labels";
 import { useIsThere, useWriteModal, type Write, type Writes } from "../writes";
 
@@ -46,7 +47,7 @@ type Props = {
   datasetWritesEnded: number;
 };
 
-// The CI gate section in Settings, with its approved copy. It lists the active generation's
+// The CI gate section in Settings, in the three steps of a setup. It lists the active generation's
 // assessments with their ids, which a pipeline names in its query.
 export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesEnded }: Props) {
   const [reading, setReading] = useState<Reading<CiGateView>>({ afterWrites: tokenWritesEnded, read: { status: "loading" } });
@@ -131,9 +132,11 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesE
     <Stack space="space.100">
       <Heading size="small">CI gate</Heading>
       <Text>
-        A CI pipeline can ask whether an assessment of this project passes. Only a passing check resolves a finding. It can also send a changed artifact, which ContextGuard checks before it answers.
+        Let a CI pipeline ask ContextGuard whether a release can go ahead. The build passes only when no finding needs action or context. A pipeline can also
+        send a changed artifact, which ContextGuard checks before it answers.
       </Text>
-      {gate.status === "loading" && <Spinner />}
+      <Heading size="xsmall">1. Create a token</Heading>
+      {gate.status === "loading" && <Spinner label="Loading" />}
       {gate.status === "failed" && (
         <SectionMessage appearance="error">
           <Text>{gate.message}</Text>
@@ -141,12 +144,6 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesE
       )}
       {gate.status === "loaded" && (
         <>
-          {gate.data.canManage && (
-            <Inline space="space.100" alignBlock="center">
-              <Text>Gate URL</Text>
-              <Code>{gate.data.url}</Code>
-            </Inline>
-          )}
           <Text>{lineOf(gate.data.token)}</Text>
           {gate.data.canManage && (
             <Inline>
@@ -166,6 +163,8 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesE
               )}
             </Inline>
           )}
+          <Text color="color.text.subtle">ContextGuard shows a token once. Store it as a secret in your CI system.</Text>
+          {!gate.data.canManage && <Text>Ask a project admin to create a token.</Text>}
         </>
       )}
       {failure !== undefined && (
@@ -173,6 +172,16 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesE
           <Text>{failure}</Text>
         </SectionMessage>
       )}
+      <Heading size="xsmall">2. Add two secrets</Heading>
+      <List type="unordered">
+        <ListItem>CONTEXTGUARD_GATE_URL: the gate URL below.</ListItem>
+        <ListItem>CONTEXTGUARD_TOKEN: the token from step 1.</ListItem>
+      </List>
+      {/* Only who may create a token sees where to send it. */}
+      {gate.status === "loaded" && gate.data.canManage && <Code>{gate.data.url}</Code>}
+      <Text color="color.text.subtle">Treat both as secrets. Don't paste them into chats, files, or screenshots.</Text>
+      <Heading size="xsmall">3. Add the workflow</Heading>
+      <Text>Set the repository variable CONTEXTGUARD_ASSESSMENT_ID to one of these assessment ids, then add this workflow under .github/workflows/.</Text>
       {list.status === "failed" && (
         <SectionMessage appearance="error">
           <Text>{list.message}</Text>
@@ -185,6 +194,9 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesE
             <Code>{value}</Code>
           </Inline>
         ))}
+      <CodeBlock language="yaml" text={GATE_WORKFLOW} />
+      <Text>Exit 0: the gate passes. Exit 1: it's blocked, and the answer names the verdicts that block it. Exit 2: ContextGuard couldn't evaluate it.</Text>
+      <Text color="color.text.subtle">To send a changed artifact from the pipeline, use the second example workflow in the repository.</Text>
       <ModalTransition>
         {shownToken !== undefined && (
           <Modal
@@ -237,7 +249,7 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesE
               </Stack>
             </ModalBody>
             <ModalFooter>
-              {isRevoking && <Spinner />}
+              {isRevoking && <Spinner label="Loading" />}
               {/* As the modal of a reset: a revocation under way cannot be called back. */}
               <Button
                 appearance="subtle"

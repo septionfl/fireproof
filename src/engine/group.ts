@@ -25,6 +25,15 @@ export const GROUP_LABELS: Record<VerdictGroup, string> = {
   EXCLUDED: "Excluded by approved scope",
 };
 
+// The verdicts that keep the CI gate from passing, in the order the gate names them. They are the
+// verdicts of NEEDS_ACTION and NEEDS_CONTEXT, so a page that shows no such finding shows a passing
+// gate.
+export const BLOCKING_VERDICTS: readonly Verdict[] = ["CONFLICT", "REVALIDATE", "UNKNOWN"];
+
+export function blockingVerdicts(verdicts: readonly Verdict[]): Verdict[] {
+  return BLOCKING_VERDICTS.filter((verdict) => verdicts.includes(verdict));
+}
+
 export type Summary = Record<VerdictGroup, number>;
 
 export function summarize(verdicts: Verdict[]): Summary {

@@ -1,6 +1,8 @@
 import { RUN_CHECK_ENVELOPE_BYTES, utf8Bytes } from "../app/payload-bytes";
 import type { ResourceLine } from "../app/resource-intake";
 import type { EvidenceRecord, SpecLabel } from "../app/types";
+import type { VerdictGroup } from "../engine/group";
+import type { SupportedClaim, SupportedInvariant } from "../engine/registry-data";
 import type { Card, Change, ChangeClass, Constraint, EvidenceOrigin, MaxCard, Verdict } from "../engine/types";
 import type { AssessmentListItem, FindingRow, Recovery, WorkItemView } from "../resolvers/views";
 
@@ -306,6 +308,40 @@ export function claimName(elementId: string): string | undefined {
 // <artifactName>", with the path where the claim has no name.
 export function claimHeading(elementId: string, artifactName: string): string {
   return `${claimName(elementId) ?? elementId} in ${artifactName}`;
+}
+
+// What each card of the summary counts, below its label.
+export const GROUP_HINTS: Record<VerdictGroup, string> = {
+  STILL_VALID: "Earlier evidence or a new check proves the new rule.",
+  NEEDS_ACTION: "A check failed, or the evidence must be checked again.",
+  NEEDS_CONTEXT: "ContextGuard can't decide without more information.",
+  EXCLUDED: "An approved scope record leaves these out.",
+};
+
+// The profiles of the registry by a name that a reader knows. A canonical is registry text, so the
+// names are in a Map, as the claim names are.
+export const PROFILE_NAMES: ReadonlyMap<string, string> = new Map([
+  ["http://hl7.org/fhir/us/core/StructureDefinition/us-core-medicationrequest", "US Core MedicationRequest"],
+  ["https://example.org/fhir/StructureDefinition/meridian-synthetic-medicationrequest", "the synthetic sample profile"],
+]);
+
+export function profileName(canonical: string): string {
+  return PROFILE_NAMES.get(canonical) ?? canonical;
+}
+
+export function claimLine(claim: Pick<SupportedClaim, "elementId" | "profileCanonical">): string {
+  return `${claimName(claim.elementId) ?? claim.elementId} — ${claim.elementId}, ${profileName(claim.profileCanonical)}`;
+}
+
+// "a, b or c": the values of a rule are alternatives.
+function alternatives(values: readonly string[]): string {
+  const last = values.at(-1) ?? "";
+  return values.length < 2 ? last : `${values.slice(0, -1).join(", ")} or ${last}`;
+}
+
+export function invariantLine(invariant: { key: string; appliesTo: string; rule: Pick<SupportedInvariant["rule"], "field" | "values"> }): string {
+  const { key, appliesTo, rule } = invariant;
+  return `${key}: ${appliesTo} is required when ${rule.field} is ${alternatives(rule.values)} (exact published expression).`;
 }
 
 // The Rovo agent that an assessment page opens. rovo.open takes an agent of the same app by its
