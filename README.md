@@ -86,6 +86,8 @@ src/connector/  the optional Teamwork Graph connector
 
 Everything runs on Atlassian: Forge functions, Forge storage, and Jira's REST API. There's no external backend and no egress. The CI gate is a Forge web trigger whose answers are fixed in the manifest. Blocking a release requires a CI pipeline that enforces the gate. Verdicts come from deterministic code, and no AI decides them: the agent and the MCP tools only read and report them. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+The production version, 3.5.0, is eligible for Atlassian's Runs on Atlassian program.
+
 ## Deploy it yourself
 
 You need Node.js 24 LTS, the Forge CLI (`npm install -g @forge/cli`), an Atlassian account with an API token, and a developer site. The tests, the typecheck and the lint need Node.js 22.13 or a later 22, or Node.js 24, as ESLint, Vite and Vitest state in `package-lock.json`. The Forge CLI states its own versions: 16.2 takes Node.js 24 from 24.22.1. How to create the API token is in Atlassian's [Forge getting started guide](https://developer.atlassian.com/platform/forge/getting-started/).
