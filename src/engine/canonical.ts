@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 
 import { canonicalJson } from "./canonical-json";
 
-// Re-exported so that the interface of this module stays whole. The function is in
-// canonical-json.ts, which a module that the frontend bundles can import.
+// Re-exported so this module's interface stays whole. The function lives in canonical-json.ts,
+// which a frontend-bundled module can import.
 export { canonicalJson };
 
 export function sha256Hex(text: string): string {

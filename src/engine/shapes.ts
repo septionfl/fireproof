@@ -1,15 +1,15 @@
-// One validator for each complex type that the registry has, in place of one general rule for all
-// complex types. A value counts only in the synthetic form that ContextGuard supports. Another FHIR
-// form is not called wrong, it is just not counted. Each validator returns the detail of the
-// INVALID_SHAPE observation for a value that does not count, and undefined for one that does.
+// One validator per complex type in the registry, instead of one general rule for all complex
+// types. A value counts only in the synthetic form that ContextGuard supports. Another FHIR form is
+// not called wrong; it is just not counted. Each validator returns the INVALID_SHAPE observation's
+// detail for a value that does not count, and undefined for one that does.
 
 const REFERENCE_KEYS: readonly string[] = ["reference", "type", "display"];
 const DOSAGE_KEYS: readonly string[] = ["text", "sequence", "patientInstruction"];
 
-// The pattern of a relative literal reference such as Practitioner/synthetic-1.
+// The pattern for a relative literal reference such as Practitioner/synthetic-1.
 const RELATIVE_REFERENCE = /^[A-Z][A-Za-z]+\/[A-Za-z0-9\-.]{1,64}$/;
 
-// The values are those of JSON text, where an object that is not an array is a plain one.
+// The values come from JSON text, where an object that is not an array is a plain one.
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -27,8 +27,8 @@ function hasOnlyKeys(value: Record<string, unknown>, keys: readonly string[]): b
 }
 
 // An absolute URL is a string that parses as a URL with no base, so one that only starts like a URL
-// is malformed. The parser drops whitespace at both ends of its input, so a string that has some is
-// no URL as it is written, and it is malformed too.
+// is malformed. The parser trims whitespace at both ends of its input. So a string with such
+// whitespace is not a URL as written, and it is malformed too.
 function isAbsoluteUrl(reference: string): boolean {
   return reference === reference.trim() && URL.canParse(reference);
 }

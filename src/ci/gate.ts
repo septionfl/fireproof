@@ -12,9 +12,10 @@ import { FindingNotStoredError, GateDoesNotWrite, verdictsAfterArtifact, verdict
 import { readsOfOneMoment } from "./reads-of-one-moment";
 import { TokenNotAcceptedError, projectOfToken, tokenOfHeaders, type NotAcceptedReason, type UnreadableRecord } from "./tokens";
 
-// The static outputs of stages A and B, which manifest.yml names under the web trigger. The letters
-// of a failing gate are its blocking verdicts in the order CONFLICT, REVALIDATE, UNKNOWN. Three
-// outputs come only from the POST of an artifact: rules-changed, too-large and limit-reached.
+// The static outputs of the read-only gate and the artifact gate, which manifest.yml names under
+// the web trigger. A failing gate's letters are its blocking verdicts in the order CONFLICT,
+// REVALIDATE, UNKNOWN. Three outputs come only from an artifact's POST: rules-changed, too-large
+// and limit-reached.
 export const CI_GATE_OUTPUTS = [
   "gate-pass",
   "gate-fail-c",
@@ -78,10 +79,10 @@ export function gateOutputOf(verdicts: readonly Verdict[]): CiGateOutput {
   return FAILING.get(letters) ?? "gate-pass";
 }
 
-// The request of a web trigger (@forge/api 8.6.1, WebTriggerRequest). Forge puts more fields on it
-// than the type names, so the schema reads the fields that the gate uses and lets the others be,
-// as the connector does for its request. The query goes to the strict schemas below as Forge sends
-// it: a record of zod leaves a key "__proto__" out, so a parameter of that name would pass them.
+// A web trigger's request (@forge/api 8.6.1, WebTriggerRequest). Forge puts more fields on it than
+// the type names. So the schema reads the fields that the gate uses and ignores the rest, as the
+// connector does for its request. The query goes to the strict schemas below as Forge sends it. A
+// zod record drops a "__proto__" key, so a parameter of that name would pass them.
 const WebTriggerRequestSchema = z.object({
   method: z.string(),
   body: z.string().optional(),
@@ -106,8 +107,8 @@ class UnexpectedRequestError extends Error {
 // does.
 const MORE_READS_OF_A_CHANGED_ASSESSMENT = 2;
 
-// "no write" is held by the storage of the gate, not by which methods it calls. The connector has
-// the same storage (src/connector/read.ts), which is not exported, and its code is frozen.
+// The gate's storage enforces "no write", not the choice of methods it calls. The connector has the
+// same storage (src/connector/read.ts), which is not exported, and its code is frozen.
 function withoutWrites(kv: KvLike): KvLike {
   return {
     get: (key) => kv.get(key),
@@ -150,7 +151,7 @@ async function gateOf(deps: GateDeps, request: unknown, startedAt: string): Prom
       return "not-found";
     }
     if (await reads.heldAtOneMoment(view.assessment)) {
-      // What was read is of the generation that the call began in, and a reset during the reads
+      // What was read belongs to the generation the call began in, and a reset during the reads
       // dropped it. The answer is then saved-at-the-same-time, as for a POST.
       await repo.assertGenerationIsActive();
       return gateOutputOf(verdictsOfEveryMapping(view));
@@ -169,8 +170,8 @@ function outputOfError(error: unknown): CiGateOutput {
   if (error instanceof NotFoundError) {
     return "not-found";
   }
-  // What a POST sends; the message of each of these holds nothing of the body, and a static output
-  // has none of it anyway.
+  // What a POST sends. Each of these messages holds nothing of the body, and a static output has
+  // none of it anyway.
   if (error instanceof JsonTextError || error instanceof InputError || error instanceof SpecValidationError || error instanceof CheckInputError) {
     return "input-invalid";
   }
@@ -187,9 +188,9 @@ function outputOfError(error: unknown): CiGateOutput {
   return "could-not-complete";
 }
 
-// Errors are mapped to an output here and nowhere else, and every failure is logged once: its
-// output, the name of its error, and the key of an error of the repository, which is under v1:p:,
-// or of a project record of a token that could not be read. Nothing of the token.
+// Errors are mapped to an output here and nowhere else, and every failure is logged once. The line
+// holds its output, its error's name, and a key. The key is a repository error's key, under v1:p:,
+// or that of an unreadable token's project record. Nothing of the token.
 export async function answerGate(deps: GateDeps, request: unknown): Promise<StaticAnswer> {
   // The time from which no new check starts after 40 seconds.
   const startedAt = deps.now();

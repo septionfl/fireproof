@@ -4,8 +4,8 @@ import { getAssessmentView } from "../app/assessment";
 import type { FindingForGraph } from "./map";
 import type { PrefixKv } from "./ports";
 
-// The connector never writes the data of the app. Its repository gets a storage that refuses every
-// write, so this does not rest on which methods of the repository it calls.
+// The connector never writes the app's data. Its repository gets a storage that refuses every
+// write, so this does not depend on which repository methods it calls.
 export class AppDataIsReadOnly extends Error {
   readonly key: string;
 
@@ -18,13 +18,13 @@ export class AppDataIsReadOnly extends Error {
 
 export type ReadDeps = { kv: PrefixKv; now: () => string; siteUrl: () => Promise<string> };
 
-// unreadableFindings: the findings of assessments left out because of the form of a finding id.
+// unreadableFindings: findings of assessments left out because of a finding id's form.
 export type FindingsOfTheSite = { findings: FindingForGraph[]; unreadableProjects: number; unreadableFindings: number };
 
 type FindingsOfAProject = Pick<FindingsOfTheSite, "findings" | "unreadableFindings">;
 
-// The data of a project is under v1:p:<projectId>:, and a project id is digits
-// (src/resolvers/auth.ts). The keys of the connector and of the CI gate are outside that prefix.
+// A project's data is under v1:p:<projectId>:, and a project id is digits (src/resolvers/auth.ts).
+// The connector's and the CI gate's keys are outside that prefix.
 const KEYS_OF_THE_PROJECTS = "v1:p:";
 const PROJECT_OF_A_KEY = /^v1:p:(\d+):/;
 
@@ -40,8 +40,8 @@ function withoutWrites(kv: KvLike): KvLike {
   };
 }
 
-// The one exception to taking the project from the context of a request: a sync has no context and
-// storage has no list of the projects, so the projects are those that keys name, also keys of
+// The one exception to taking the project from a request's context. A sync has no context and
+// storage has no project list, so the projects are those that keys name. That includes keys of
 // generations before a reset.
 async function projectIdsOf(kv: PrefixKv): Promise<string[]> {
   const keys = await kv.keysWithPrefix(KEYS_OF_THE_PROJECTS);
@@ -56,10 +56,9 @@ async function findingsOfProject(kv: KvLike, projectId: string, siteUrl: string,
   const findings: FindingForGraph[] = [];
   let unreadableFindings = 0;
   for (const { id, mappings } of await repo.listAssessments()) {
-    // The view reads each finding under a key that holds its id, and Forge storage refuses a key
-    // with a character outside its set, which would end the read of every project. So such an
-    // assessment is left out and its findings are counted. A view gives findings only under the ids
-    // of their keys.
+    // The view reads each finding under a key that holds its id. Forge storage refuses a key with a
+    // character outside its set, which would end the read of every project. So such an assessment
+    // is left out and its findings are counted. A view returns findings only under their keys' ids.
     if (mappings.some((mapping) => !FINDING_ID.test(mapping.findingId))) {
       unreadableFindings += mappings.length;
       continue;
@@ -86,9 +85,9 @@ async function findingsOfProject(kv: KvLike, projectId: string, siteUrl: string,
   return { findings, unreadableFindings };
 }
 
-// A project with a stored value that cannot be read is counted and left out, as its page shows no
-// finding either. Any other error ends the read, also a failure of the storage, so the sync fails
-// and is tried again.
+// A project with an unreadable stored value is counted and left out, as its page shows no finding
+// either. Any other error ends the read, including a storage failure, so the sync fails and is
+// retried.
 export async function findingsOfEveryProject({ kv, now, siteUrl }: ReadDeps): Promise<FindingsOfTheSite> {
   const projectIds = await projectIdsOf(kv);
   if (projectIds.length === 0) {

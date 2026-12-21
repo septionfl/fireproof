@@ -78,14 +78,14 @@ function shortHash(hash: string): string {
 
 type Props = {
   findingId: string;
-  // The write that is under way, which App keeps while this screen comes and goes. It is the one
-  // write of the app.
+  // The write under way, which App keeps while this screen comes and goes. It is the app's one
+  // write.
   operations: Writes;
 };
 
-// The screen is mounted anew for another finding, so it starts as loading each time. Every call of
-// the screen is sent by its guard, which is here and so stays while a reading that failed has its
-// message in the place of the finding.
+// The screen remounts for another finding, so it starts as loading each time. Its guard sends every
+// call of the screen. The guard lives here, so it stays while a failed reading shows its message in
+// place of the finding.
 export function FindingDetail({ findingId, operations }: Props) {
   const guard = useFindingGuard(findingId, operations);
   const { view } = guard.drawn;
@@ -105,7 +105,7 @@ export function FindingDetail({ findingId, operations }: Props) {
 
 type PageProps = { view: FindingView; guard: FindingGuard };
 
-// The panel of the decision, and then the sections, which have no button of an action.
+// The decision panel, then the sections, which have no action buttons.
 function PageOfFinding({ view, guard }: PageProps) {
   const { row, live, spec } = view;
 
@@ -150,26 +150,25 @@ function PageOfFinding({ view, guard }: PageProps) {
   );
 }
 
-// The border of the panel is the one of a card of the summary ("radius.large", since @forge/react
-// 12.6.1 has no radius "border.radius.200"). Its width keeps the lines of the explanation short.
+// The panel's border is the summary card's border ("radius.large", since @forge/react 12.6.1 has no
+// "border.radius.200" radius). Its width keeps the explanation's lines short.
 const PANEL = xcss({ borderColor: "color.border", borderWidth: "border.width", borderStyle: "solid", borderRadius: "radius.large", padding: "space.200", maxWidth: "760px" });
 
-// The one button of the page that is primary is the action of the next step.
+// The page's one primary button is the next step's action.
 function appearanceOf(action: FindingAction, recommended: FindingAction | undefined): "primary" | "default" {
   return action === recommended ? "primary" : "default";
 }
 
-// The panel of the decision is the first thing of a finding: the verdict, the claim, the
-// explanation, the next step, and every button that acts on the finding. A button is there and
-// waits under the conditions that it had in its section; the panel changes where it stands and
-// which one is primary.
+// The decision panel comes first on a finding: the verdict, the claim, the explanation, the next
+// step, and every button that acts on the finding. A button appears and waits under the same
+// conditions it had in its section. The panel changes where it stands and which one is primary.
 function Decision({ view, guard }: PageProps) {
   const { row, live, recovery } = view;
   const { drawn } = guard;
   const finding = { verdict: row.verdict, workItem: row.workItem, hasRecovery: recovery !== undefined, offersCreate: offersCreate(view), offersCheck: offersCheck(view) };
   const recommended = recommendedAction(finding);
-  // What the resolver refused of "Create work item". With an open outcome the answer is the one of
-  // the recovery, which says it in the section of the work item.
+  // What the resolver refused of "Create work item". With an open outcome the answer comes from the
+  // recovery, which shows it in the work item section.
   const createFailure = recovery === undefined ? drawn.workItemFailure : undefined;
 
   return (
@@ -269,14 +268,14 @@ function evidenceRowOf(record: EvidenceRecord, targetHash: string) {
       { key: "revision", content: shortHash(record.artifactHash) },
       { key: "rule", content: record.specHash === targetHash ? "target" : "source" },
       { key: "evaluator", content: `${record.evaluator.name} ${record.evaluator.version}` },
-      // Every time that the screen shows is the one of the reader.
+      // Every time on the screen is shown as the reader's local time.
       { key: "recorded", content: formatTime(record.createdAt) },
     ],
   };
 }
 
-// The history is newest first, and an entry is added only at its end, so the time and the place
-// from the end name an entry. The CI gate is no user, so its entries name it in words.
+// The history is newest first, and entries are added only at its end. So an entry's time and its
+// position from the end identify it. The CI gate is not a user, so its entries name it in words.
 function historyRowOf(entry: HistoryEntry, index: number, history: readonly HistoryEntry[]) {
   const label = VERDICT_LABELS[entry.verdict];
   return {
@@ -291,11 +290,11 @@ function historyRowOf(entry: HistoryEntry, index: number, history: readonly Hist
   };
 }
 
-// The modal of "Update artifact and revalidate", whose field starts with the artifact as it is
-// stored. What the modal sends is the text of its own field. The finding is read again after a
-// check that was refused, while the modal is open. So the modal is drawn for its session and not
-// for the view: it stays, with what was refused, when the view of that reading no longer offers a
-// revalidation, and its Revalidate then waits (as for the confirmation of "Create anyway").
+// The "Update artifact and revalidate" modal, whose field starts with the stored artifact. The
+// modal sends its own field's text. After a refused check the finding is read again while the modal
+// is open. So the modal is drawn for its session, not for the view. It stays, with what was
+// refused, when that reading's view no longer offers a revalidation. Its Revalidate then waits, as
+// the "Create anyway" confirmation does.
 function RevalidationModal({ view, guard }: PageProps) {
   const { drawn } = guard;
   const modal = drawn.session?.kind === "REVALIDATION" ? drawn.session : undefined;
@@ -306,7 +305,8 @@ function RevalidationModal({ view, guard }: PageProps) {
     <ModalTransition>
       {modal !== undefined && (
         <Modal
-          // Another modal is another field: the host keeps the text of a field that stays.
+          // Another modal means another field, because the host keeps the text of a field that
+          // stays.
           key={modal.token}
           onClose={() => {
             guard.closeModal(modal.token);
@@ -327,7 +327,7 @@ function RevalidationModal({ view, guard }: PageProps) {
                 name="artifactRevision"
                 isMonospaced
                 minimumRows={10}
-                // I1: the text that the modal began with, also when the finding is read again while
+                // I1: the text that the modal began with, even when the finding is read again while
                 // it is open.
                 defaultValue={modal.startText}
                 onChange={(event) => {
@@ -373,9 +373,9 @@ function RevalidationModal({ view, guard }: PageProps) {
   );
 }
 
-// The two texts are for a work item that is known, of a finding whose evidence is valid again.
-// closedByCheckAfterWorkItem is there for such a work item and for no other. What the check
-// resolves is the finding. ContextGuard changes no status in Jira, and the text says so.
+// The two texts are for a known work item of a finding whose evidence is valid again.
+// closedByCheckAfterWorkItem exists for such a work item and no other. The check resolves the
+// finding. ContextGuard changes no status in Jira, and the text says so.
 function resolutionText(view: FindingView): string | undefined {
   if (view.closedByCheckAfterWorkItem === undefined || verdictGroup(view.row.verdict) !== "STILL_VALID") {
     return undefined;
@@ -391,9 +391,9 @@ function isMultipleMatch(recovery: Recovery, failure: string | undefined): boole
   return failure === `More than one work item has label ${recovery.label}. Delete the duplicates in Jira, then choose Check again.`;
 }
 
-// The work item of the finding, and the recovery of one whose outcome is open. The section is
-// always there, and says so when the finding has no work item. "Create work item" and what the
-// resolver refused of it are in the panel.
+// The finding's work item, and the recovery of one with an open outcome. The section is always
+// shown, and says so when the finding has no work item. "Create work item" and what the resolver
+// refused of it are in the panel.
 function WorkItem({ view, guard }: PageProps) {
   const { row, recovery } = view;
   const { workItem } = row;
@@ -407,7 +407,7 @@ function WorkItem({ view, guard }: PageProps) {
       <Stack space="space.100">
         {recovery !== undefined && (
           <OpenOutcome
-            // Its clock starts anew for another time to wait for.
+            // Its clock restarts for another time to wait for.
             key={recovery.retryNotBefore}
             view={view}
             recovery={recovery}
@@ -458,8 +458,8 @@ type OpenOutcomeProps = {
   guard: FindingGuard;
 };
 
-// The recovery of a work item whose outcome is open, for PENDING_CREATE and for UNCERTAIN. Until
-// retryNotBefore its buttons wait, and the time is shown as the local one.
+// The recovery of a work item with an open outcome, for PENDING_CREATE and UNCERTAIN. Until
+// retryNotBefore its buttons wait, and the time is shown in local time.
 function OpenOutcome({ view, recovery, lastAnswer, guard }: OpenOutcomeProps) {
   const [now, setNow] = useState(() => new Date().toISOString());
   const { drawn } = guard;
@@ -467,9 +467,9 @@ function OpenOutcome({ view, recovery, lastAnswer, guard }: OpenOutcomeProps) {
   const hasTimeCome = recoveryActions(recovery, now).length > 0;
   const question = drawn.session?.kind === "CREATE_ANYWAY" ? drawn.session : undefined;
 
-  // The buttons become active by themselves when the time has come. The clock is read every second,
-  // and not once after the time that is left, which a timer of a tab in the background or of a
-  // computer that slept would pass.
+  // The buttons become active by themselves when the time comes. The clock is read every second,
+  // not once after the remaining time. A timer in a background tab, or on a computer that slept,
+  // would overshoot that time.
   useEffect(() => {
     if (!canAct || hasTimeCome) {
       return undefined;
@@ -482,8 +482,7 @@ function OpenOutcome({ view, recovery, lastAnswer, guard }: OpenOutcomeProps) {
     };
   }, [canAct, hasTimeCome]);
 
-  // "Creating…" is said here of a create that is under way, and not of one whose outcome is
-  // uncertain.
+  // "Creating…" here means a create under way, not one with an uncertain outcome.
   const waitingText = `${recovery.state === "PENDING_CREATE" ? "Creating… " : ""}You can check again after ${new Date(recovery.retryNotBefore).toLocaleTimeString()}`;
 
   return (

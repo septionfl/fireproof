@@ -21,8 +21,8 @@ function withoutBasis(verdict: Verdict, reasonCode: ReasonCode, views: EvidenceV
   return { verdict, reasonCode, evidenceIds: idsOf(views), basis: null };
 }
 
-// The parse has refused an id that comes with two contents, so views with one id are copies of each
-// other, and the first one stands for all of them.
+// The parse has refused an id with two contents, so views with one id are copies of each other. The
+// first one stands for all of them.
 function dedupeEvidence(evidence: EvidenceView[]): EvidenceView[] {
   const firstById = new Map<string, EvidenceView>();
   for (const view of evidence) {
@@ -78,10 +78,10 @@ function verdictOfCurrentEvidence(same: CountedEvidence[], constraint: ElementCo
   const chosen = chooseDecidingEvidence(same, constraint);
   const basis = basisOf(chosen);
   const relation = relate(combine(chosen), constraint);
-  // A check is a run against the target only when it has the hash of the target spec and the hash
-  // of this constraint. The function reconcileEvidence has bound it to the artifact revision and to
-  // trusted, complete evidence. The run decides only when its own observation gives the relation,
-  // so a check that takes its intent or its count from another entry is no check result.
+  // A check is a run against the target only when it has the target spec's hash and this
+  // constraint's hash. The function reconcileEvidence has bound it to the artifact revision and to
+  // trusted, complete evidence. The run decides only when its own observation gives the relation.
+  // So a check that takes its intent or its count from another entry is not a check result.
   const targetConstraintHash = constraintHash(constraint);
   const targetRunGivesRelationAlone = chosen.some(
     (view) =>
@@ -107,8 +107,8 @@ function verdictOfCurrentEvidence(same: CountedEvidence[], constraint: ElementCo
       return withBasis("REVALIDATE", "EVIDENCE_INSUFFICIENT");
     case "UNDETERMINED_INTENT":
       return withBasis("UNKNOWN", "INTENT_UNRESOLVED");
-    // relate gives this only for an observation of that kind, and combine makes an interval. The
-    // compiler asks for the case, and it gets the answer that reconcileEvidence gives an invalid
+    // relate returns this only for an observation of that kind, and combine makes an interval. The
+    // compiler demands the case, so it gets the answer that reconcileEvidence gives an invalid
     // shape.
     case "INVALID_SHAPE":
       return withBasis("UNKNOWN", "INVALID_SHAPE");
@@ -132,7 +132,7 @@ function reconcileEvidence(
       ? withoutBasis("REVALIDATE", "ARTIFACT_REVISION_CHANGED", usable)
       : withoutBasis("REVALIDATE", "EVIDENCE_INSUFFICIENT", []);
   }
-  // A shape that the evaluator cannot read is never counted, also not beside evidence that can be
+  // A shape that the evaluator cannot read is never counted, not even beside evidence that can be
   // counted.
   const counted = same.filter(hasCount);
   if (counted.length < same.length) {

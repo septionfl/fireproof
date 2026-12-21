@@ -1,7 +1,6 @@
 import type { Constraint, Proven, ReasonCode, ReconcileResult, Verdict } from "./types";
 
-// The frontend takes the labels and the explanations from this module, so it imports nothing but
-// types.
+// The frontend takes the labels and the explanations from this module, so it imports only types.
 
 // These texts are shown in the UI and in the video, so they are kept word for word.
 export const EXPLANATIONS: Record<ReasonCode, string> = {
@@ -41,7 +40,7 @@ const RETAINED_ON_EXTERNAL_EVIDENCE =
   "Retained under the external evidence attestation policy; ContextGuard did not run this check.";
 
 // The basis note follows the explanation when the basis is neither a server check nor null. One
-// space is between the two texts.
+// space separates the two texts.
 export function explainResult(result: ReconcileResult): string {
   if (result.basis === null || result.basis === "SERVER_CHECK") {
     return explain(result.reasonCode);
@@ -67,7 +66,7 @@ export const BASE_LIMITATIONS: readonly string[] = [
   "Evidence applies to this artifact revision only.",
 ];
 
-// The words for a rule and an observation on the screen of a finding.
+// The words for a rule and an observation on a finding screen.
 export function describeConstraint(constraint: Constraint): string {
   if (constraint.kind === "UNSUPPORTED") {
     return `Not evaluated: ${constraint.detail}`;

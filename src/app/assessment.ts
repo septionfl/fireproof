@@ -35,13 +35,13 @@ import {
   type Versions,
 } from "./types";
 
-// The field versions is for a test that imports as an earlier version of the rules did. The
-// resolver leaves it out, and the versions of this code are used.
+// The versions field lets a test import as an earlier version of the rules did. The resolver leaves
+// it out, so this code's versions are used.
 export type AppDeps = { repo: Repository; now: () => string; versions?: Versions };
 export type Actor = { accountId: string };
 
-// The message of an InputError reaches the user as INPUT_INVALID, so it holds nothing of the input
-// but the path of a field, a canonical that passed its pattern, or a fixed text of the app.
+// An InputError's message reaches the user as INPUT_INVALID. So it holds nothing of the input
+// except a field path, a canonical that passed its pattern, or a fixed app text.
 export class InputError extends Error {
   constructor(message: string) {
     super(message);
@@ -83,11 +83,11 @@ export type AssessmentBundle = {
 };
 
 const ArtifactNameSchema = z.string().regex(/^[a-z0-9-]{1,40}$/);
-// A canonical that is in the bundle passed the pattern of normalizeSnapshot. The length is
-// limited so that one that is not in the bundle cannot be of any size.
+// A canonical in the bundle passed normalizeSnapshot's pattern. The length is limited so that one
+// that is not in the bundle cannot be of any size.
 const ProfileCanonicalSchema = z.string().min(1).max(300);
-// The pattern of an element id in normalizeSnapshot: the id of a mapping is shown in the UI also
-// when no definition has it.
+// The element id pattern of normalizeSnapshot. A mapping's id is shown in the UI even when no
+// definition has it.
 const ElementIdSchema = z.string().regex(/^[A-Za-z][A-Za-z0-9.[\]:_-]{0,199}$/);
 const RevisionIndexSchema = z.int().nonnegative();
 
@@ -98,9 +98,9 @@ const SpecSideSchema = z.strictObject({
   accessedAt: z.string().refine(isCalendarDate).optional(),
 });
 
-// The time of a run is a valid ISO instant, with Z or with a zone, that is no finer than a
-// millisecond. The parsed bundle has it in the canonical form, so the ids that are made of the
-// bundle and what is stored do not depend on how the instant was written.
+// A run's time is a valid ISO instant, with Z or a zone, no finer than a millisecond. The parsed
+// bundle holds it in canonical form. So the ids made from the bundle, and what is stored, do not
+// depend on how the instant was written.
 const ExecutedAtSchema = z
   .string()
   .refine((text) => canonicalInstantOf(text) !== undefined)
@@ -158,13 +158,13 @@ export const AssessmentBundleSchema: z.ZodType<AssessmentBundle> = z.strictObjec
     .max(LIMITS.maxMappingsPerBundle),
 });
 
-// The error names the path of the field that is wrong. A path is made of the keys of the schema and
-// of positions in arrays, so it holds nothing that the bundle brought.
+// The error names the wrong field's path. A path consists of schema keys and array positions, so it
+// holds nothing that the bundle brought.
 function invalidAt(...path: PropertyKey[]): InputError {
   return new InputError(path.length === 0 ? "The bundle is not valid." : `The bundle is not valid at ${path.map(String).join(".")}.`);
 }
 
-// Both errors have fixed texts that were written for the user, so the text is kept.
+// Both errors have fixed texts written for the user, so the text is kept.
 function withInputErrors<T>(work: () => T): T {
   try {
     return work();
@@ -176,10 +176,10 @@ function withInputErrors<T>(work: () => T): T {
   }
 }
 
-// The import and the check work on a copy of their own, so nothing that the caller does to its
-// object while they wait for the repository reaches what is hashed, checked or stored. The copy is
-// the JSON form of the input, which is the form that a repository stores: the value that is hashed
-// and checked is then the very value that is stored.
+// The import and the check each work on their own copy. So nothing the caller does to its object
+// while they wait for the repository reaches what is hashed, checked or stored. The copy is the
+// input's JSON form, which is what a repository stores. The value that is hashed and checked is
+// then exactly the value that is stored.
 export function ownCopyOf(input: unknown): unknown {
   if (input === undefined) {
     return undefined;
@@ -188,8 +188,8 @@ export function ownCopyOf(input: unknown): unknown {
   return copy;
 }
 
-// The complexity check comes first: it refuses a number that is not finite, for which JSON would
-// write null without a word, and a value that is nested too deeply to be copied.
+// The complexity check comes first. It refuses a non-finite number, which JSON would silently write
+// as null, and a value nested too deeply to be copied.
 function parsedBundle(input: unknown): AssessmentBundle {
   withInputErrors(() => {
     assertJsonComplexity(input);
@@ -242,8 +242,8 @@ function specPairsOf(bundle: AssessmentBundle, origin: "BUNDLED" | "CUSTOM"): Sp
   return pairs;
 }
 
-// A revision has at most this many bytes of JSON text. In the import, the check of the whole bundle
-// covers the depth, the size and the numbers of every revision, so hashJson takes each of them.
+// A revision has at most this many bytes of JSON text. In the import, the whole-bundle check covers
+// every revision's depth, size and numbers, so hashJson takes each of them.
 export const MAX_REVISION_BYTES = 100_000;
 
 type ArtifactRevisions = { all: ArtifactRevision[]; last: ArtifactRevision; resourceTypes: string[] };
@@ -277,7 +277,7 @@ function revisionsByArtifact(bundle: AssessmentBundle): Map<string, ArtifactRevi
 type Claim = { mapping: AssessmentBundle["mappings"][number]; pair: SpecPair; artifactHash: string };
 type Run = { seed: EvidenceSeed; seedIndex: number; pair: SpecPair; revision: ArtifactRevision };
 
-// A mapping and a seed refer to an artifact, a profile and a revision that the bundle has, and an
+// A mapping and a seed refer to an artifact, a profile and a revision that the bundle has. An
 // artifact is mapped to an element once.
 function claimsOf(bundle: AssessmentBundle, pairs: SpecPair[], revisions: Map<string, ArtifactRevisions>): Claim[] {
   const seen = new Set<string>();
@@ -320,8 +320,8 @@ function runsOf(bundle: AssessmentBundle, pairs: SpecPair[], revisions: Map<stri
     if (revision === undefined) {
       throw invalidAt("evidence", seedIndex, "revision");
     }
-    // The repository keeps 10 evidence records for an artifact. A bundle with more would be refused
-    // in the middle of the writes, so it is refused here.
+    // The repository keeps 10 evidence records per artifact. A bundle with more would be refused
+    // midway through the writes, so it is refused here.
     const seedCount = (seedsOfArtifact.get(seed.artifactName) ?? 0) + 1;
     if (seedCount > LIMITS.maxEvidencePerArtifact) {
       throw invalidAt("evidence", seedIndex);
@@ -378,8 +378,8 @@ function observationOf(run: Run, origin: "BUNDLED" | "CUSTOM", actor: Actor): Ob
   };
 }
 
-// The id of evidence leaves out who approved the run, so a run that a bundle gives once as approved
-// and once as not would be one record with two contents. The records are in seed order.
+// An evidence id leaves out who approved the run. So a run that a bundle gives once as approved and
+// once as not would be one record with two contents. The records are in seed order.
 function assertOneContentForEachId(evidence: EvidenceRecord[]): void {
   const contentOf = new Map<string, string>();
   evidence.forEach((record, seedIndex) => {
@@ -393,8 +393,8 @@ function assertOneContentForEachId(evidence: EvidenceRecord[]): void {
 
 type ImportStamp = { actor: Actor; at: string; versions: Versions };
 
-// A finding starts with the verdict of the import as its one history entry. revision is the one
-// that the repository gives a record that it creates.
+// A finding starts with the import's verdict as its only history entry. revision is what the
+// repository gives a record that it creates.
 function initialFindingOf(assessmentId: string, mapping: AssessmentMapping, live: LiveVerdict, stamp: ImportStamp): Finding {
   const recorded = recordedOf(live);
   return {
@@ -419,9 +419,9 @@ type ImportPlan = {
   assessment: Assessment;
 };
 
-// Whether a record can be stored, by its schema and by its size, is known before anything is
-// written. A record that would be refused in the middle of the writes is refused here, under the
-// key that the repository would name.
+// Whether a record can be stored, by schema and by size, is known before anything is written. A
+// record that would be refused midway through the writes is refused here, under the key that the
+// repository would name.
 function assertEveryRecordIsStorable(plan: ImportPlan): void {
   plan.specs.forEach((spec) => {
     assertStorable(KEYS.spec(spec.hash), spec, SpecSnapshotSchema);
@@ -444,7 +444,7 @@ function uniqueByHash<T extends { hash: string }>(records: T[]): T[] {
   return [...new Map(records.map((record) => [record.hash, record])).values()];
 }
 
-// Phase A: everything is checked and computed here, and nothing is written.
+// The first phase of an import: everything is checked and computed here, and nothing is written.
 function planImport(input: unknown, origin: "BUNDLED" | "CUSTOM", stamp: ImportStamp): ImportPlan {
   const { actor, versions } = stamp;
   const bundle = parsedBundle(input);
@@ -473,7 +473,7 @@ function planImport(input: unknown, origin: "BUNDLED" | "CUSTOM", stamp: ImportS
   });
   assertOneContentForEachId(evidence);
 
-  // A mapping points at the last revision of its artifact.
+  // A mapping points at its artifact's last revision.
   const mapped = claims.map(({ mapping: claimed, pair, artifactHash }): { mapping: AssessmentMapping; finding: Finding } => {
     const mapping = {
       ...claimed,
@@ -541,8 +541,8 @@ function pairOf(pairs: Map<string, StoredPair>, assessment: Assessment, profileC
 
 type MappedVerdict = { mapping: AssessmentMapping; live: LiveVerdict };
 
-// The verdict of each mapping as it is computed now, from the specs and the evidence that are
-// stored. What does not depend on each other is read at the same time.
+// Each mapping's verdict as computed now, from the stored specs and evidence. Independent reads run
+// at the same time.
 async function liveVerdictsOf(repo: Repository, assessment: Assessment, mappings: AssessmentMapping[]): Promise<{ pairs: Map<string, StoredPair>; verdicts: MappedVerdict[] }> {
   const artifactNames = [...new Set(mappings.map((mapping) => mapping.artifactName))];
   const [pairs, evidenceLists] = await Promise.all([
@@ -572,8 +572,8 @@ async function statesOf(repo: Repository, assessment: Assessment, mappings: Asse
   return { pairs, states };
 }
 
-// The findings of one assessment share one list, so they are written one after another: writers
-// at the same time would take each other's place in it.
+// An assessment's findings share one list, so they are written one after another. Concurrent
+// writers would take each other's place in it.
 async function putFindingsInOrder(repo: Repository, findings: Finding[]): Promise<void> {
   for (const finding of findings) {
     await repo.putFinding(finding, null);
@@ -586,9 +586,9 @@ async function putEvidenceInOrder(repo: Repository, records: EvidenceRecord[]): 
   }
 }
 
-// An assessment that is stored with a finding missing gets the finding back. The finding is
-// computed from what is stored now, and not from the seeds of this bundle, so it names evidence
-// that exists and its verdict is the one that the view shows.
+// A stored assessment with a missing finding gets the finding back. The finding is computed from
+// what is stored now, not from this bundle's seeds. So it names evidence that exists, and its
+// verdict is the one the view shows.
 async function putMissingFindings(repo: Repository, assessment: Assessment, stamp: ImportStamp): Promise<void> {
   const stored = await Promise.all(assessment.mappings.map((mapping) => repo.getFinding(mapping.findingId)));
   const missing = assessment.mappings.filter((_, index) => stored[index] === undefined);
@@ -603,16 +603,16 @@ async function putMissingFindings(repo: Repository, assessment: Assessment, stam
   await putFindingsInOrder(repo, findings);
 }
 
-// Phase B: the assessment is written last, and that write is the commit. Everything before it can
-// be written again, so an import that failed is repeated as it is. The evidence of one artifact is
-// in one list and keeps the order of its seeds, so it is written in order, and the artifacts beside
-// one another. Evidence whose id is stored is left as it is, so the first approver of a run stays
-// on its record when a second admin repeats the import. Everything is read before the first write,
-// and the repository is asked there whether the assessment and the evidence of each artifact fit,
-// by the records that are stored and by the slots that their logs have left. The repository checks
+// The second phase of an import: the assessment is written last, and that write is the commit.
+// Everything before it can be written again, so a failed import is repeated as it is. One
+// artifact's evidence is in one list and keeps its seed order. So it is written in order, with the
+// artifacts side by side. Evidence whose id is stored is left as it is, so a run's first approver
+// stays on its record when a second admin repeats the import. Everything is read before the first
+// write. At that point the repository is asked whether the assessment and each artifact's evidence
+// fit. It judges by the stored records and by the slots left in their logs. The repository checks
 // again at each write, which is what holds when two imports run at the same time. The answer says
-// that the assessment is stored, so the import asks at its end whether the project was reset
-// meanwhile, also when it had nothing left to write.
+// that the assessment is stored. So at its end the import asks whether the project was reset
+// meanwhile, even when it had nothing left to write.
 export async function importBundle(deps: AppDeps, bundle: unknown, actor: Actor, origin: "BUNDLED" | "CUSTOM"): Promise<{ assessmentId: string; created: boolean }> {
   const { repo } = deps;
   const stamp = { actor, at: deps.now(), versions: deps.versions ?? CURRENT_VERSIONS };
@@ -651,8 +651,8 @@ export async function importBundle(deps: AppDeps, bundle: unknown, actor: Actor,
   return { assessmentId, created: true };
 }
 
-// The verdict that is computed now is recorded when it differs from the stored one, with a history
-// entry that says what it was. The remediation stays as it is.
+// The verdict computed now is recorded when it differs from the stored one, with a history entry
+// that says what it was. The remediation stays as it is.
 async function recordedIfStale(deps: AppDeps, actor: Actor, state: FindingState): Promise<FindingState> {
   if (!state.stale) {
     return state;
@@ -677,8 +677,8 @@ export async function runAssessment(deps: AppDeps, assessmentId: string, actor: 
   return Promise.all(states.map((state) => recordedIfStale(deps, actor, state)));
 }
 
-// The class of a change comes from the mapping of its element. When an element is mapped more than
-// once, a change is on an applicable claim as soon as one of the mappings is applicable.
+// A change's class comes from its element's mapping. When an element is mapped more than once, a
+// change is on an applicable claim as soon as one of its mappings is applicable.
 function applicabilityByElement(mappings: AssessmentMapping[]): Map<string, "APPLICABLE" | "UNRESOLVED"> {
   const byElement = new Map<string, "APPLICABLE" | "UNRESOLVED">();
   for (const mapping of mappings) {
@@ -702,8 +702,8 @@ function changeGroupsOf(assessment: Assessment, pairs: Map<string, StoredPair>):
   return groups;
 }
 
-// It reads only. The verdicts and the summary are the ones that are computed now, and stale marks a
-// finding whose stored verdict is behind.
+// It only reads. The verdicts and the summary are the ones computed now, and stale marks a finding
+// whose stored verdict is behind.
 export async function getAssessmentView(deps: AppDeps, assessmentId: string): Promise<AssessmentView | undefined> {
   const assessment = await deps.repo.getAssessment(assessmentId);
   if (assessment === undefined) {

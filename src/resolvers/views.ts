@@ -22,8 +22,8 @@ export type FindingRow = {
 };
 
 // The issues that Jira showed to this caller, by their label cg-<key>, each with what its issue
-// property says. A label has a list, so that two issues with one label are both there. undefined:
-// Jira was not asked.
+// property says. A label maps to a list, so two issues with one label both appear. undefined: Jira
+// was not asked.
 export type JiraLookup = Map<string, RemediationIssue[]> | "UNAVAILABLE" | undefined;
 
 export type AssessmentPage = Pick<AssessmentView, "assessment" | "summary" | "specs" | "changeGroups"> & {
@@ -31,7 +31,7 @@ export type AssessmentPage = Pick<AssessmentView, "assessment" | "summary" | "sp
   jiraDoneNotVerified: number | "UNAVAILABLE";
 };
 
-// No summary: the page of an assessment has it.
+// No summary: the assessment page has it.
 export type AssessmentListItem = {
   id: string;
   name: string;
@@ -58,8 +58,8 @@ export type FindingView = {
   closedByCheckAfterWorkItem?: boolean;
 };
 
-// What the panel of a Jira issue is given: the finding whose work item the issue is, or that the
-// issue is the work item of none. The reader is on the issue, so its key is not here.
+// What a Jira issue's panel gets: the finding whose work item the issue is, or the fact that it is
+// no finding's work item. The reader is on the issue, so its key is not here.
 export type IssueFinding =
   | "NOT_LINKED"
   | {
@@ -67,18 +67,17 @@ export type IssueFinding =
       artifactName: string;
       elementId: string;
       verdict: Verdict;
-      // The text of the next step, as the screen of the finding has it.
+      // The next step's text, as the finding screen has it.
       nextStep: string;
-      // The finding is one that the page of its assessment counts under "Done in Jira, not
-      // verified". UNAVAILABLE: Jira gave no status of the work item, which that page shows as an
-      // unavailable work item.
+      // Its assessment page counts the finding under "Done in Jira, not verified". UNAVAILABLE:
+      // Jira gave no status for the work item, which that page shows as an unavailable work item.
       doneInJiraNotVerified: boolean | "UNAVAILABLE";
       // The time of the last check, when a check after the work item resolved the finding.
       resolvedAt?: string;
     };
 
-// A label can be put on any issue, so the issues of a work item are the ones whose property holds
-// what its create wrote.
+// A label can be put on any issue, so a work item's issues are those whose property holds what its
+// create wrote.
 function issuesBoundTo(findingId: string, remediation: Remediation, issues: Map<string, RemediationIssue[]>): RemediationIssue[] {
   return (issues.get(remediationLabel(remediation.correlationKey)) ?? []).filter(
     ({ binding }) => binding?.findingId === findingId && binding.correlationKey === remediation.correlationKey && binding.artifactHash === remediation.forArtifactHash,
@@ -91,14 +90,14 @@ function workItemOf(state: FindingState, jira: JiraLookup, now: string, pendingT
     return "NONE";
   }
   const bound = jira === undefined || jira === "UNAVAILABLE" ? undefined : issuesBoundTo(state.finding.id, remediation, jira);
-  // Two bound issues are never told apart. That holds for a work item whose outcome is open too,
-  // where the next Check again would find both. The view reads only, so the stored state stays as
+  // Two bound issues are never told apart. That also holds for a work item with an open outcome,
+  // where the next Check again would find both. The view only reads, so the stored state stays as
   // it is.
   const isDuplicated = bound !== undefined && bound.length > 1;
   switch (remediation.state) {
     case "PENDING_CREATE":
-      // Until the timeout a create is taken to be under way, and is not looked for. Both times are
-      // in the canonical form, where an earlier instant is a smaller text.
+      // Until the timeout a create counts as under way, and is not searched for. Both times are in
+      // canonical form, where an earlier instant is a smaller text.
       return isDuplicated && now >= instantAfter(remediation.startedAt, pendingTimeoutMs) ? "DUPLICATE" : "PENDING";
     case "UNCERTAIN":
       return isDuplicated ? "DUPLICATE" : "UNCERTAIN";
@@ -109,7 +108,7 @@ function workItemOf(state: FindingState, jira: JiraLookup, now: string, pendingT
       if (isDuplicated) {
         return "DUPLICATE";
       }
-      // The key that is given is the one of the stored issue.
+      // The returned key is the stored issue's key.
       const issue = bound.find((candidate) => candidate.id === remediation.issueId);
       return issue === undefined
         ? "UNAVAILABLE"
@@ -118,8 +117,8 @@ function workItemOf(state: FindingState, jira: JiraLookup, now: string, pendingT
   }
 }
 
-// The caller gives the time and the timeout of a pending create, for the reason that recoveryOf
-// names below.
+// The caller passes a pending create's time and timeout, for the reason that recoveryOf gives
+// below.
 export function toFindingRow(state: FindingState, jira: JiraLookup, now: string, pendingTimeoutMs: number): FindingRow {
   const { finding, live } = state;
   return {
@@ -135,9 +134,9 @@ export function toFindingRow(state: FindingState, jira: JiraLookup, now: string,
   };
 }
 
-// For a create that is under way, the time is startedAt + PENDING_TIMEOUT_MS. The caller gives that
-// timeout: it is in src/app/remediation.ts, a module that reaches node:crypto, which this one must
-// not. Both times are in the canonical form.
+// For a create under way, the time is startedAt + PENDING_TIMEOUT_MS. The caller passes that
+// timeout, because it lives in src/app/remediation.ts. That module reaches node:crypto, which this
+// one must not. Both times are in canonical form.
 export function recoveryOf(remediation: Remediation | undefined, pendingTimeoutMs: number): Recovery | undefined {
   switch (remediation?.state) {
     case "PENDING_CREATE":
@@ -154,12 +153,12 @@ export function recoveryOf(remediation: Remediation | undefined, pendingTimeoutM
   }
 }
 
-// Whether a project has a token for the CI gate. The token itself is never read back. INCOMPLETE is
-// a project record without the token record that it names. Points 8 and 9: UNREADABLE is a record
-// of the token that this version does not write.
+// Whether a project has a CI gate token. The token itself is never read back. INCOMPLETE is a
+// project record without the token record that it names. UNREADABLE is a token record that this
+// version does not write.
 export type CiTokenState = { state: "NONE" } | { state: "ACTIVE"; createdAt: string } | { state: "INCOMPLETE" } | { state: "UNREADABLE" };
 
-// The URL of the gate is for those who may manage the token.
+// The gate's URL is for those who may manage the token.
 export type CiGateView = { canManage: false; token: CiTokenState } | { canManage: true; url: string; token: CiTokenState };
 
 // The one answer that holds the token.

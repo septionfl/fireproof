@@ -33,8 +33,8 @@ module.exports = defineConfig(
     },
   },
   {
-    // package.json has no "type": "module", so Node loads this file as CommonJS, and it is
-    // outside tsconfig.json, so the rules that need type information cannot run on it.
+    // package.json has no "type": "module", so Node loads this file as CommonJS. It is also outside
+    // tsconfig.json, so rules that need type information cannot run on it.
     files: ["eslint.config.js"],
     extends: [tseslint.configs.disableTypeChecked],
     languageOptions: { sourceType: "commonjs", globals: { __dirname: "readonly" } },

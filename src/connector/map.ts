@@ -15,8 +15,8 @@ export type FindingForGraph = {
   checkRuns: readonly CheckRun[];
 };
 
-// The allowlist as a type: a field that is not named here cannot be sent, although a document of
-// Teamwork Graph can hold more (its creator, owners, a description).
+// The allowlist as a type: a field not named here cannot be sent, although a Teamwork Graph
+// document can hold more (its creator, owners, a description).
 export type GraphDocument = {
   schemaVersion: "1.0";
   id: string;
@@ -34,16 +34,16 @@ export type GraphDocument = {
 
 const RESOLVED_ONLY_BY_A_CHECK = "Only a passing check resolves a finding; ContextGuard doesn't change the work item's status in Jira.";
 
-// A path is sent only with the name of a registry claim. Any other path is text written by the
-// author of a custom bundle.
+// A path is sent only with a registry claim's name. Any other path is text written by a custom
+// bundle's author.
 const CUSTOM_CLAIM = "Custom claim";
 
-// A Jira issue key, with the form of a project key of src/rovo/actions.ts. The key becomes part of
-// a link, so a key of another form is left out.
+// A Jira issue key, with the project key form of src/rovo/actions.ts. The key becomes part of a
+// link, so a key of another form is left out.
 const WORK_ITEM_KEY = /^[A-Z][A-Z0-9_]{1,9}-[1-9][0-9]*$/;
 
-// A finding id hashes what the finding is about, so the same bundle in two projects gives the same
-// ids, and a connection covers every project of the site.
+// A finding id hashes what the finding is about. So the same bundle in two projects gives the same
+// ids, and a connection covers every project on the site.
 export function graphObjectId(projectId: string, findingId: string): string {
   return `${projectId}-${findingId}`;
 }
@@ -74,7 +74,7 @@ function earliestOf(first: string, others: readonly string[]): string {
   return others.reduce((earliest, time) => (time < earliest ? time : earliest), first);
 }
 
-// The sync gives every document of a run the one number of that run (sequence.ts).
+// The sync gives every document of a run that run's one number (sequence.ts).
 export type GraphDocumentContent = Omit<GraphDocument, "updateSequenceNumber">;
 
 // Depends on its input only, so two syncs of the same data send the same content.
@@ -92,8 +92,8 @@ export function findingToGraphContent({ projectId, siteUrl, assessmentCreatedAt,
   return {
     schemaVersion: "1.0",
     id: graphObjectId(projectId, finding.id),
-    // Artifact names are not sent, so the key of the work item tells apart the findings of one
-    // claim with one verdict.
+    // Artifact names are not sent, so the work item's key tells apart the findings of one claim
+    // with one verdict.
     displayName: `ContextGuard: ${claim.title} — ${VERDICT_LABELS[verdict]}${workItemKey === undefined ? "" : ` (${workItemKey})`}`,
     url: workItemKey === undefined ? siteUrl : `${siteUrl}/browse/${workItemKey}`,
     createdAt: earliestOf(assessmentCreatedAt, facts),

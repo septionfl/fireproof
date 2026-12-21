@@ -87,8 +87,8 @@ export function isTooLargeToImport(bundleJson: string): boolean {
   return utf8Bytes(JSON.stringify({ bundleJson })) > 400_000;
 }
 
-// The same for a revision, whose envelope has the id of the finding too, and the hash of the
-// artifact that it replaces.
+// The same for a revision, whose envelope also has the finding's id and the hash of the artifact it
+// replaces.
 export function isTooLargeToRevalidate(findingId: string, revisionJson: string, expectedArtifactHash: string): boolean {
   return utf8Bytes(JSON.stringify({ findingId, revisionJson, expectedArtifactHash })) > RUN_CHECK_ENVELOPE_BYTES;
 }
@@ -109,10 +109,10 @@ export function evidenceSourceLabel(
 
 export type RecoveryAction = "CHECK_AGAIN" | "CREATE_ANYWAY";
 
-// Until retryNotBefore a work item with an open outcome is only waited for, and from then on both
-// actions are offered, for PENDING_CREATE and for UNCERTAIN. Without such a work item there is no
-// recovery, and nothing to check again. Both times are in the canonical form, where an earlier
-// instant is a smaller text.
+// Until retryNotBefore, a work item with an open outcome is only waited for. From then on both
+// actions are offered, for PENDING_CREATE and UNCERTAIN alike. Without such a work item there is no
+// recovery, and nothing to check again. Both times are in canonical form, where an earlier instant
+// is a smaller text.
 export function recoveryActions(recovery: Recovery | undefined, now: string): RecoveryAction[] {
   return recovery !== undefined && now >= recovery.retryNotBefore ? ["CHECK_AGAIN", "CREATE_ANYWAY"] : [];
 }
@@ -123,8 +123,8 @@ export function newestFirst(assessments: readonly AssessmentListItem[]): Assessm
   return [...assessments].sort((one, other) => (one.createdAt < other.createdAt ? 1 : one.createdAt > other.createdAt ? -1 : 0));
 }
 
-// What a Select reports comes from the host page over the bridge: it is no object that was given
-// as an option, and its type is not checked. It counts when its value is the value of an option.
+// What a Select reports comes from the host page over the bridge. It is not an object that was
+// given as an option, and its type is unchecked. It counts when its value equals an option's value.
 export function chosenValue<V extends string>(options: readonly { value: V }[], chosen: unknown): V | undefined {
   if (typeof chosen !== "object" || chosen === null || !("value" in chosen)) {
     return undefined;
@@ -136,7 +136,7 @@ export function chosenValue<V extends string>(options: readonly { value: V }[], 
 // What needs the reader first stands first.
 const DISPLAY_RANK: Record<Verdict, number> = { CONFLICT: 0, REVALIDATE: 1, UNKNOWN: 2, VERIFIED: 3, RETAINED: 3, NOT_APPLICABLE: 3 };
 
-// The texts are compared as they are, so the order is the same for every locale of a browser.
+// The texts are compared as they are, so the order is the same in every browser locale.
 function plainOrder(one: string, other: string): number {
   return one < other ? -1 : one > other ? 1 : 0;
 }
@@ -151,8 +151,8 @@ export function displayOrder(rows: readonly FindingRow[]): FindingRow[] {
   );
 }
 
-// The three buttons of the panel of a finding: "Run check", "Update artifact and revalidate" and
-// "Create work item".
+// The three buttons of a finding's panel: "Run check", "Update artifact and revalidate" and "Create
+// work item".
 export type FindingAction = "RUN_CHECK" | "REVALIDATE" | "CREATE_WORK_ITEM";
 
 type FindingToActOn = { verdict: Verdict; workItem: WorkItemView; hasRecovery: boolean; offersCreate: boolean; offersCheck: boolean };
@@ -180,7 +180,7 @@ function nextStep({ verdict, workItem, hasRecovery, offersCreate, offersCheck }:
   }
 }
 
-// The one button of the panel that is primary, or none.
+// The panel's one primary button, or none.
 export function recommendedAction(finding: FindingToActOn): FindingAction | undefined {
   return nextStep(finding).action;
 }
@@ -202,10 +202,10 @@ export function cardinalityGloss(min: number, max: MaxCard): string | undefined 
   return CARDINALITY_GLOSSES[cardinalityText({ min, max })];
 }
 
-// The line of a rule on the screen of a finding. described is what describeConstraint of the engine
-// gives for the constraint: this module imports nothing but types, and the wording of a rule stays
-// the engine's. The meaning follows the cardinality, which that text begins with, and stands before
-// a condition.
+// A rule's line on a finding screen. described is what the engine's describeConstraint returns for
+// the constraint. This module imports only the engine's types, so a rule's wording stays the
+// engine's. The meaning follows the cardinality, which that text begins with, and comes before a
+// condition.
 export function ruleText(constraint: Constraint, described: string): string {
   if (constraint.kind !== "ELEMENT") {
     return described;
@@ -215,19 +215,19 @@ export function ruleText(constraint: Constraint, described: string): string {
   return gloss === undefined || !described.startsWith(cardinality) ? described : `${cardinality} (${gloss})${described.slice(cardinality.length)}`;
 }
 
-// A time that a screen shows, as a date and a time of the reader. What is compared stays in the
-// canonical form. A text that is no time is shown as it is.
+// A time shown on a screen, as the reader's date and time. What is compared stays in canonical
+// form. A text that is not a time is shown as it is.
 export function formatTime(iso: string, locale?: string, timeZone?: string): string {
   return timeText(iso, "short", locale, timeZone);
 }
 
 const DAY_OF_A_STORED_TIME = /^(\d{4})-(\d{2})-(\d{2})/;
 
-// Date reads a day that the calendar does not have as a later day, 30 February as 2 March. So the
-// day of the text is made a date, and it counts when that date has the same year, month and day. A
-// stored time begins with its day; a text that does not has no day to check, and is no time.
-// Date.UTC reads the years 0 to 99 as 1900 to 1999, and setUTCFullYear takes a year as it is. A
-// stored time has a year from 0001 to 9999.
+// Date reads a day the calendar does not have as a later day, 30 February as 2 March. So the text's
+// day is made into a date, which counts only if it has the same year, month and day. A stored time
+// begins with its day. A text that does not has no day to check, and is not a time. Date.UTC reads
+// the years 0 to 99 as 1900 to 1999, while setUTCFullYear takes a year as it is. A stored time has
+// a year from 0001 to 9999.
 function instantOf(iso: string): Date | undefined {
   const day = DAY_OF_A_STORED_TIME.exec(iso);
   if (day === null) {
@@ -247,19 +247,19 @@ function timeText(iso: string, timeStyle: "short" | "medium", locale: string | u
   return instant === undefined ? iso : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle, timeZone }).format(instant);
 }
 
-// What a check resolves is the finding, and ContextGuard changes no status in Jira. The screen of
-// the finding and the panel of an issue say it with this one text.
+// A check resolves the finding, and ContextGuard changes no status in Jira. The finding screen and
+// the issue panel both say so with this one text.
 export function resolvedByCheckText(checkedAt: string): string {
   return `Finding resolved by a check run on ${formatTime(checkedAt)}. ContextGuard doesn’t change the work item’s status in Jira.`;
 }
 
-// The text for a status that Jira did not give. The panel of an issue has it too.
+// The text for a status that Jira did not give. The issue panel uses it too.
 export const JIRA_STATUS_UNAVAILABLE = "Jira status unavailable";
 
-// The options of the Select that changes to another assessment, newest first, each with the name
-// and the time of its assessment. Labels that would be the same have the time with its second, so
-// that two imports of one name in one minute can be told apart. Labels that are still the same are
-// numbered in the order of createdAt, and the first of them has no number.
+// The options of the Select that switches to another assessment, newest first, each with its
+// assessment's name and time. Labels that would be equal show the time with seconds, so two imports
+// with one name in one minute can be told apart. Labels that are still equal are numbered in
+// createdAt order, and the first has no number.
 export function assessmentOptions(assessments: readonly AssessmentListItem[], locale?: string, timeZone?: string): { label: string; value: string }[] {
   const labelOf = (item: AssessmentListItem, timeStyle: "short" | "medium"): string => `${item.name} · ${timeText(item.createdAt, timeStyle, locale, timeZone)}`;
   const newest = newestFirst(assessments);
@@ -272,16 +272,15 @@ export function assessmentOptions(assessments: readonly AssessmentListItem[], lo
   });
 }
 
-// A zero-width space after every dot, so that the cell of a claim breaks after a dot and not within
-// a word. It is for that cell alone: no value that is stored or sent has it.
+// A zero-width space after every dot, so that a claim cell breaks after a dot and not within a
+// word. It is for that cell alone; no stored or sent value has it.
 export function breakableClaim(elementId: string): string {
   return elementId.replaceAll(".", ".\u200B");
 }
 
-// The names of the two claims of the sample, word for word. A name is for the reader of a screen.
-// What is stored, what the agent says and what a work item says keep the path. The names are in a
-// Map: a path is a text of a bundle, and an object would answer "constructor" with a member of its
-// own.
+// The sample's two claim names, word for word. A name is for a screen's reader. What is stored,
+// what the agent says and what a work item says keep the path. The names are in a Map because a
+// path is bundle text, and an object would answer "constructor" with its own member.
 const CLAIM_NAMES: ReadonlyMap<string, string> = new Map([
   ["MedicationRequest.requester", "Who requested the medication"],
   ["MedicationRequest.dosageInstruction", "Dosage instructions"],
@@ -291,18 +290,17 @@ export function claimName(elementId: string): string | undefined {
   return CLAIM_NAMES.get(elementId);
 }
 
-// The line that names the claim of a finding, in the panel of its decision and in the panel of an
-// issue: "<name> in <artifactName>", with the path where the claim has no name.
+// The line that names a finding's claim, in its decision panel and in the issue panel: "<name> in
+// <artifactName>", with the path where the claim has no name.
 export function claimHeading(elementId: string, artifactName: string): string {
   return `${claimName(elementId) ?? elementId} in ${artifactName}`;
 }
 
-// The Rovo agent that the page of an assessment opens. rovo.open takes an agent of the same app by
-// the key and the name of its module, and tests/rovo/manifest.test.ts holds these two to
-// manifest.yml.
+// The Rovo agent that an assessment page opens. rovo.open takes an agent of the same app by its
+// module's key and name. tests/rovo/manifest.test.ts holds these two to manifest.yml.
 export const ASSURANCE_AGENT: { agentKey: string; agentName: string } = { agentKey: "contextguard-assistant", agentName: "ContextGuard Assurance Agent" };
 
-// The question that the page hands to the agent. The key is the one of the Forge context.
+// The question that the page hands to the agent. The key comes from the Forge context.
 export function questionForAgent(projectKey: string): string {
   return `Summarize the ContextGuard assessment for Jira project ${projectKey}: which claims need action, and which work items are Done in Jira but not verified.`;
 }

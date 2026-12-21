@@ -42,17 +42,18 @@ type HandlerName = "onConnectionChange" | "taskRunner";
 // Reads that are tried again after a failure (retried-reads.ts).
 type Reads = Pick<ConnectorKv, "get">;
 
-// step marks a failure beside the sync: the release of the lease, or the last check of the marker
-// before a retryable failure. Neither changes what the run reports. The counts are what an
-// unfinished sync had counted so far.
+// step marks a failure beside the sync: the lease release, or the last marker check before a
+// retryable failure. Neither changes what the run reports. The counts are what an unfinished sync
+// had counted so far.
 type Failure = Partial<SyncCounts> & { error: string; key?: string; operation?: GraphOperation; status?: number; gateway?: string; jira?: string; step?: "releaseLease" | "checkMarkerAgain" };
 
-// The log describes an id that was not taken by its shape, never by its value. other: a character
-// that is no letter, digit, dot, underscore, hyphen, colon or slash.
+// The log describes a rejected id by its shape, never by its value. other: a character that is not
+// a letter, digit, dot, underscore, hyphen, colon or slash.
 type ShapeOfAnId = { type: string; length?: number; colon?: boolean; slash?: boolean; other?: boolean };
 
-// Lets the log say why a request was not taken without quoting it. fields: those that failed.
-// topLevelFields: the known names among the fields that came. fieldsNotNamed: how many others came.
+// Lets the log say why a request was rejected without quoting it. fields: those that failed.
+// topLevelFields: the known names among the fields that arrived. fieldsNotNamed: how many others
+// arrived.
 type NotUnderstood = { error: "RequestNotUnderstood"; fields: string[]; request: string; topLevelFields: string[]; fieldsNotNamed?: number; connectionId: ShapeOfAnId };
 
 // A sync is logged as counts and a failure as an error name. No line holds a document, a request,
@@ -68,8 +69,8 @@ export type ConnectorAnswer = { success: boolean; message?: string };
 // The text for a failure without a text of its own.
 const FAILED: ConnectorAnswer = { success: false, message: COULD_NOT_COMPLETE };
 
-// A typed literal instead of the SDK constant: this module loads without the Forge runtime, and the
-// type still refuses a value that the SDK does not have.
+// A typed literal instead of the SDK constant, because this module loads without the Forge runtime.
+// The type still refuses a value that the SDK does not have.
 const FULL_INGESTION: types.ForgeTaskType = "entity_ingestion_full";
 // A run is asked for every 5 minutes. When a run comes is up to the platform.
 const REQUESTED_INTERVAL: types.ScheduleInterval = { value: 5, timeUnit: "minutes" };
@@ -83,8 +84,8 @@ function isWellFormedText(text: string): boolean {
   return !SURROGATE_WITHOUT_ITS_PAIR.test(text);
 }
 
-// The SDK takes any text that is not blank as a connection id (validateRequiredString) and sends it
-// in a header. Keys hold only its digest, so only its length is limited.
+// The SDK accepts any non-blank text as a connection id (validateRequiredString) and sends it in a
+// header. Keys hold only its digest, so only its length is limited.
 const ConnectionIdSchema = z.string().max(1024).regex(/\S/).refine(isWellFormedText);
 // Scan and execution ids have no documented form. They are never put in a key as they are, and go
 // back unchanged.
@@ -109,7 +110,7 @@ type TaskRun = z.infer<typeof TaskRunSchema>;
 // The TaskInfo names its connection by digest, as the keys do.
 const TaskInfoSchema = z.strictObject({ taskId: z.string(), connection: z.string(), taskType: z.literal(FULL_INGESTION) });
 
-// A zod message can quote the value, so the log gets only the names of the fields that failed.
+// A zod message can quote the value, so the log gets only the names of the failed fields.
 function fieldsOf(error: z.ZodError): string[] {
   return [...new Set(error.issues.flatMap((issue) => (typeof issue.path[0] === "string" ? [issue.path[0]] : [])))];
 }
@@ -129,7 +130,7 @@ function shapeOfAnId(id: unknown): ShapeOfAnId {
 
 const FieldsOfARequestSchema = z.record(z.string(), z.unknown());
 // A field name comes from the caller and can be a value too. The log names only the fields that
-// Forge sends for a change or a run, and payload, under which a wrongly nested request comes. Every
+// Forge sends for a change or a run, plus payload, where a wrongly nested request arrives. Every
 // other field is only counted.
 const FIELDS_KNOWN_OF_A_REQUEST: ReadonlySet<string> = new Set([
   "action",
@@ -188,7 +189,7 @@ async function storeTheConnection({ kv, newTaskId, newGeneration }: ConnectorDep
 
 async function scheduleTheTask({ graph }: ConnectorDeps, { connectionId, taskId }: Connection): Promise<void> {
   const answer = await graph.scheduleOrUpdateTask({ connectionId, scheduleInterval: REQUESTED_INTERVAL, task: { taskType: FULL_INGESTION, taskId } });
-  // An answer of the orchestration has no field success; error marks a failure.
+  // An orchestration answer has no success field; error marks a failure.
   if (answer.error !== undefined) {
     throw refusalOf("scheduleOrUpdateTask", answer.originalError);
   }
@@ -196,13 +197,13 @@ async function scheduleTheTask({ graph }: ConnectorDeps, { connectionId, taskId 
 
 const PAUSE_BETWEEN_LEASE_TRIES_MS = 2000;
 
-// The function of onConnectionChange has 25 seconds (Forge invocation limits). Lease tries, and the
-// tombstone write of a DELETED, end 12 seconds after the start. The longest work after that, a
-// CREATED that gets the lease at its last try and clears a dead record, needs about 14 calls in a
-// row; at 400 ms each, a simulated value and not a measurement, it ends by about 18 seconds.
+// The onConnectionChange function has 25 seconds (Forge invocation limits). Lease tries, and a
+// DELETED's tombstone write, end 12 seconds after the start. The longest work after that is a
+// CREATED that gets the lease at its last try and clears a dead record. It needs about 14 calls in
+// a row. At 400 ms each, a simulated value and not a measurement, it ends by about 18 seconds.
 const LEASE_TRIES_OF_A_CHANGE_END_MS = 12 * 1000;
 
-// A run waits for the lease for a minute of the 900 seconds of its function (manifest.yml).
+// A run waits up to a minute for the lease, out of its function's 900 seconds (manifest.yml).
 const LEASE_TRIES_OF_A_RUN_END_MS = 60 * 1000;
 
 // The time of a step ran out before its first try, or before its tombstone write ended.
@@ -219,7 +220,7 @@ function ensureBefore(deps: ConnectorDeps, end: number): void {
   }
 }
 
-// triesEnd is in ms by the clock of this function. The time is checked before every try, also the
+// triesEnd is in ms by this function's clock. The time is checked before every try, including the
 // first and one after a pause that ended late.
 async function triedWhileTheLeaseIsHeld(deps: ConnectorDeps, triesEnd: number, tryOnce: () => Promise<void>): Promise<void> {
   let heldAtATry = false;
@@ -246,11 +247,11 @@ async function underTheLease(deps: ConnectorDeps, connectionId: string, startedA
   await triedWhileTheLeaseIsHeld(deps, startedAt + LEASE_TRIES_OF_A_CHANGE_END_MS, () => withLease(leaseOf(deps, "onConnectionChange"), connectionId, work));
 }
 
-// Atlassian deletes the graph data of a deleted connection, so only the connector's own state goes.
-// Scan markers are left: they hold the generation, and expire. Tombstones stay (I3, I4). The record
-// goes last, so a clearing that stops early leaves a dead record, by which the next CREATED or
-// DELETED clears the rest. One delete at a time: a delete still under way when the function ends
-// can go on after the lease is given back, and remove what a later change stored.
+// Atlassian deletes a deleted connection's graph data, so only the connector's own state goes. Scan
+// markers are left: they hold the generation, and expire. Tombstones stay (I3, I4). The record goes
+// last, so a clearing that stops early leaves a dead record. The next CREATED or DELETED uses that
+// record to clear the rest. Deletes run one at a time. A delete still under way when the function
+// ends can continue after the lease is released, and remove what a later change stored.
 async function clearTheState(kv: ConnectorKv, connectionId: string, stored: Connection | undefined): Promise<void> {
   if (stored !== undefined) {
     await kv.delete(taskKey(stored.taskId));
@@ -264,9 +265,9 @@ async function writeTheTaskInfo(kv: ConnectorKv, { connectionId, taskId }: Conne
   await kv.set(taskKey(taskId), { taskId, connection: digestOf(connectionId), taskType: FULL_INGESTION });
 }
 
-// Two CREATED can get the lease in another order than they began. The older one keeps the newer
-// connection as it is, and only makes sure that its TaskInfo and schedule exist. A schedule cannot
-// be read, so it is asked for again under the same task id, which updates it.
+// Two CREATED can get the lease in a different order than they began. The older one leaves the
+// newer connection as it is, and only makes sure its TaskInfo and schedule exist. A schedule cannot
+// be read, so it is requested again under the same task id, which updates it.
 async function keepTheNewerConnection(deps: ConnectorDeps, connection: Connection): Promise<void> {
   if (!(await isTaskOfTheConnection(deps.kv, connection))) {
     await writeTheTaskInfo(deps.kv, connection);
@@ -275,8 +276,8 @@ async function keepTheNewerConnection(deps: ConnectorDeps, connection: Connectio
 }
 
 // CREATED decides under the lease before it writes anything, so it has nothing to undo. A tombstone
-// that counts against it fails it, and a dead record that a DELETED left is cleared first.
-// createdAt is the start of the function, in ms by its clock.
+// that counts against it fails it. A dead record that a DELETED left is cleared first. createdAt is
+// the function's start, in ms by its clock.
 async function connect(deps: ConnectorDeps, connectionId: string, createdAt: number): Promise<void> {
   await underTheLease(deps, connectionId, createdAt, async () => {
     const tombstones = await everyTombstoneOf(deps.kv, connectionId);
@@ -299,7 +300,8 @@ async function connect(deps: ConnectorDeps, connectionId: string, createdAt: num
 }
 
 // UPDATED writes nothing, so one that runs after a DELETED cannot bring the connection back. It
-// schedules no dead connection, and no task without a TaskInfo: every run of that would fail.
+// schedules neither a dead connection nor a task without a TaskInfo, since every run of such a task
+// would fail.
 async function scheduleAgain(deps: ConnectorDeps, connectionId: string, startedAt: number): Promise<void> {
   await underTheLease(deps, connectionId, startedAt, async () => {
     const connection = await liveConnection(deps.kv, connectionId);
@@ -314,9 +316,9 @@ async function scheduleAgain(deps: ConnectorDeps, connectionId: string, startedA
 }
 
 // DELETED writes its tombstone first, without the lease, so that a run holding the lease stops
-// (I4). Under the lease it then clears the state, unless the record is of a CREATED that began 30
-// seconds or more after it (I2). As the only guard of I4, the tombstone is written up to 3 times
-// until 12 seconds after the start, and a read is tried again only after a pause that ends in time.
+// (I4). Under the lease it then clears the state, unless the record belongs to a CREATED that began
+// 30 seconds or more after it (I2). The tombstone is I4's only guard, so it is written up to 3
+// times until 12 seconds after the start. A read is retried only after a pause that ends in time.
 async function forgetConnection(deps: ConnectorDeps, connectionId: string, deletedAt: number): Promise<void> {
   const triesEnd = deletedAt + LEASE_TRIES_OF_A_CHANGE_END_MS;
   const checkTheTime = (): void => {
@@ -340,7 +342,7 @@ async function forgetConnection(deps: ConnectorDeps, connectionId: string, delet
   });
 }
 
-// A change sends no document. The first run of the task does, as the one writer of the connection.
+// A change sends no document. The task's first run does, as the connection's one writer.
 export async function onConnectionChange(deps: ConnectorDeps, request: unknown): Promise<ConnectorAnswer> {
   const startedAt = Date.parse(deps.now());
   const parsed = ConnectionChangeSchema.safeParse(request);
@@ -387,18 +389,18 @@ function reasonOfAStatus(status: number): FailureReason {
   return status >= 400 && status < 500 ? "NON_RETRYABLE_ERROR" : "RETRYABLE_ERROR";
 }
 
-// @forge/teamwork-graph 5.5.0 checks a request before it sends it, and throws an error with this
-// code (out/utils/errors.js). The code, unlike the class, needs no Forge runtime to import and
-// stays the same whatever a bundler does to the name of the class.
+// Version 5.5.0 of @forge/teamwork-graph checks a request before sending it, and throws an error
+// with this code (out/utils/errors.js). Unlike the class, the code needs no Forge runtime to
+// import. It also stays the same whatever a bundler does to the class name.
 const RefusedByTheSdkSchema = z.object({ code: z.literal("VALIDATION_ERROR") });
 
 function isRefusedByTheSdk(error: unknown): boolean {
   return error instanceof Error && RefusedByTheSdkSchema.safeParse(error).success;
 }
 
-// Not to try again: a connection that is gone, a sync with every document rejected, and a request
-// that the SDK refuses before sending. RETRYABLE_ERROR is the reason of Teamwork Graph for any
-// other error, such as a refusal without a status or a run that waited a minute for the lease.
+// Not to retry: a connection that is gone, a sync with every document rejected, and a request that
+// the SDK refuses before sending. RETRYABLE_ERROR is Teamwork Graph's reason for any other error.
+// Examples are a refusal without a status, or a run that waited a minute for the lease.
 function failureReasonOf(error: unknown): FailureReason {
   if (error instanceof SyncFailed) {
     return failureReasonOf(error.cause);
@@ -440,7 +442,7 @@ async function isDone(kv: Reads, ofTheScan: string, { generation }: Connection):
   return (await kv.get(ofTheScan)) === generation;
 }
 
-// Forge delivers a scan again soon after the first delivery, so a marker is of use only briefly.
+// Forge redelivers a scan soon after the first delivery, so a marker is useful only briefly.
 // Storage expires it, so nothing lists or deletes markers.
 const MARKER_KEPT_HOURS = 24;
 
@@ -449,17 +451,17 @@ function leaseOf({ kv, now, newLeaseOwner, log }: ConnectorDeps, handler: Handle
     kv,
     now,
     newLeaseOwner,
-    // A release that failed gets a log line of its own; the result of the work stands.
+    // A failed release gets its own log line; the work's result stands.
     leaseNotReleased: (error) => {
       log({ handler, ...failureOf(error), step: "releaseLease" });
     },
   };
 }
 
-// Teamwork Graph keeps the latest status of a scan, so a delivery again must not report a failure
-// after another run reported success. Before it reports a failure to try again, a run reads the
-// marker once more: an earlier answer "not stored" may have come after the other run wrote it. If
-// this check fails, the failure that the run had is reported.
+// Teamwork Graph keeps a scan's latest status, so a redelivery must not report a failure after
+// another run reported success. Before reporting a retryable failure, a run reads the marker once
+// more. An earlier "not stored" answer may have come after the other run wrote it. If this check
+// fails, the run reports its own failure.
 async function isDoneAfterAll({ log }: ConnectorDeps, reads: Reads, run: TaskRun, known: Connection | undefined): Promise<boolean> {
   try {
     const connection = known ?? (await connectionOfTheRun(reads, run));
@@ -483,7 +485,7 @@ async function syncOfTheScan(deps: ConnectorDeps, reads: Reads, connection: Conn
 
 async function outcomeOf(deps: ConnectorDeps, run: TaskRun): Promise<TaskOutcome> {
   const startedAt = Date.parse(deps.now());
-  // Tried again: the reads that decide whether a scan is done (TaskInfo, connection and marker).
+  // Retried: the reads that decide whether a scan is done (TaskInfo, connection and marker).
   const reads = retriedReads(deps.kv, deps.pause);
   let known: Connection | undefined;
   try {
@@ -498,8 +500,8 @@ async function outcomeOf(deps: ConnectorDeps, run: TaskRun): Promise<TaskOutcome
     if (await isDone(reads, ofTheScan, connection)) {
       return { status: "success" };
     }
-    // Tries the lease for up to a minute while the marker is not stored, then reports a failure to
-    // try again. Taking a lease writes state, so the connection is read first.
+    // Tries the lease for up to a minute while the marker is not stored, then reports a retryable
+    // failure. Taking a lease writes state, so the connection is read first.
     await triedWhileTheLeaseIsHeld(deps, startedAt + LEASE_TRIES_OF_A_RUN_END_MS, async () => {
       await ensureStillConnected(deps.kv, connection);
       try {
@@ -522,7 +524,7 @@ async function outcomeOf(deps: ConnectorDeps, run: TaskRun): Promise<TaskOutcome
   }
 }
 
-// Spec, "taskRunner": the scan id and the execution id go back as they came.
+// The scan id and the execution id go back as they came.
 async function isReported({ graph, log }: ConnectorDeps, { scanId, taskExecutionId, connectionId, taskId }: TaskRun, outcome: TaskOutcome): Promise<boolean> {
   try {
     const answer = await graph.updateTaskStatus({ scanId, taskExecutionId, connectionId, ...outcome, task: { taskId } });
@@ -536,7 +538,7 @@ async function isReported({ graph, log }: ConnectorDeps, { scanId, taskExecution
   return false;
 }
 
-// Every run reports its status before it answers, also a run that failed.
+// Every run reports its status before it answers, even a failed one.
 export async function taskRunner(deps: ConnectorDeps, request: unknown): Promise<ConnectorAnswer> {
   const parsed = TaskRunSchema.safeParse(request);
   if (!parsed.success) {

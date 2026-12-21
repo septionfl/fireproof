@@ -18,7 +18,7 @@ import { seqGen } from "../helpers/generation-ids";
 import { buildMaxBundle } from "../helpers/max-bundle";
 import { observedKv } from "../helpers/observed-kv";
 
-// Stage B of the CI gate: a pipeline sends one artifact of an assessment that a project admin
+// The artifact gate: a pipeline sends one artifact of an assessment that a project admin
 // imported, ContextGuard checks it on the server as "Update artifact and revalidate" does, and
 // answers with the gate of the assessment after the checks.
 

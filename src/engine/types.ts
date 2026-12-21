@@ -47,9 +47,9 @@ export type InvariantDef = {
   elementIds: string[];
 };
 
-// A snapshot holds the content of a specification only. Where and when it was imported is kept with
-// the assessment, so one definition from two bundles is stored once. The fields type, kind,
-// derivation and fhirVersion let resolveConstraint refuse a definition that it does not support.
+// A snapshot holds only a specification's content. Where and when it was imported is kept with the
+// assessment, so one definition from two bundles is stored once. The fields type, kind, derivation
+// and fhirVersion let resolveConstraint refuse a definition that it does not support.
 export type SpecSnapshot = {
   hash: string;
   canonical: string;
@@ -64,13 +64,13 @@ export type SpecSnapshot = {
 
 export type Card = { min: number; max: MaxCard };
 
-// A change that the engine does not evaluate is still reported, so that it can be shown as not
-// evaluated. supported says whether the registry recognizes the invariant, and
+// A change that the engine does not evaluate is still reported, so it can be shown as not
+// evaluated. supported says whether the registry recognizes the invariant.
 // UNSUPPORTED_FIELD_CHANGED stands for a change in the rest of the element definition, which
-// otherHash covers. A condition that changes is an event of its own, because the cardinality can
-// stay the same when it does.
-// The function diffSnapshots produces these, but the types are here and not in diff.ts, because the
-// frontend describes changes and diff.ts reaches node:crypto through the registry lookups.
+// otherHash covers. A changed condition is a separate event, because the cardinality can stay the
+// same when it changes. The function diffSnapshots produces these, but the types live here, not in
+// diff.ts. The frontend describes changes, and diff.ts reaches node:crypto through the registry
+// lookups.
 export type Change =
   | { type: "CARDINALITY_CHANGED"; elementId: string; from: Card; to: Card; direction: "TIGHTENED" | "RELAXED" | "MIXED" }
   | { type: "ELEMENT_ADDED" | "ELEMENT_REMOVED"; elementId: string }
@@ -79,16 +79,16 @@ export type Change =
   | { type: "UNSUPPORTED_FIELD_CHANGED"; elementId: string };
 
 // The first class says that the engine supports the change. Whether the evidence still holds is
-// read from the verdict, so the class is not called evaluated. The function classifyChange gives
-// these, but the type is here and not in classify.ts, because the frontend labels the classes and
+// read from the verdict, so the class is not called evaluated. The function classifyChange returns
+// these, but the type lives here, not in classify.ts. The frontend labels the classes, and
 // classify.ts reaches node:crypto through resolveConstraint.
 export type ChangeClass = "MAPPED_SUPPORTED" | "MAPPED_UNRESOLVED" | "SUPPORTED_UNMAPPED" | "NOT_EVALUATED";
 
 export type ConditionalRule = { invariantKey: string; field: "intent"; values: string[]; validValues: string[] };
 
-// The representation is the JSON form of the element, one value or an array. The base FHIR element
-// sets it, not max in the profile: an element that repeats in the base resource is an array even
-// where a profile limits it to 0..1.
+// The representation is the element's JSON form, one value or an array. The base FHIR element sets
+// it, not the profile's max. An element that repeats in the base resource is an array even where a
+// profile limits it to 0..1.
 export type ElementConstraint = {
   kind: "ELEMENT";
   profileCanonical: string;

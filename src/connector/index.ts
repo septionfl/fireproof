@@ -18,8 +18,8 @@ function log(line: ConnectorLogLine): void {
   console.info(JSON.stringify(line));
 }
 
-// asApp: no person asks for a sync. Jira's server info is asked for only when the gateway gives no
-// site; it reads no project data and needs no scope.
+// asApp: no person asks for a sync. Jira's server info is requested only when the gateway gives no
+// site. It reads no project data and needs no scope.
 function siteUrl(): Promise<string> {
   const cloudId = getAppContext().installation?.contexts.find((context) => context.cloudId !== undefined)?.cloudId;
   return siteUrlOf(
@@ -54,7 +54,7 @@ const deps: ConnectorDeps = {
   log,
 };
 
-// The functions connector-change and connector-task of manifest.yml. Neither throws: every error
+// The connector-change and connector-task functions in manifest.yml. Neither throws: every error
 // ends in the answer and in the log.
 export function onConnectionChange(request: unknown): Promise<ConnectorAnswer> {
   return changeOfAConnection(deps, request);

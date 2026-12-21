@@ -4,8 +4,8 @@ import type { ElementConstraint, Proven } from "./types";
 type CheckInputCode = "NOT_A_RESOURCE" | "RESOURCE_TYPE_MISMATCH";
 
 // The app layer turns this error into an InputError, and the handler shows its message to the user
-// as INPUT_INVALID. The text is the one for a revision that is not a resource of the right type.
-// The type that it names comes from the rule, so the message carries nothing from the input.
+// as INPUT_INVALID. The text is for a revision that is not a resource of the right type. The type
+// that it names comes from the rule, so the message carries nothing from the input.
 export class CheckInputError extends Error {
   readonly code: CheckInputCode;
 
@@ -61,8 +61,8 @@ function observeItems(items: readonly unknown[], invalidItemDetail: ItemValidato
 }
 
 function observeComplex(value: unknown, extensionPair: unknown, constraint: ElementConstraint): ElementObservation {
-  // A type without a validator is refused before the data is read, so that the engine gives no
-  // count, not even 0, for a type that it cannot validate.
+  // A type without a validator is refused before the data is read. So the engine gives no count,
+  // not even 0, for a type it cannot validate.
   const invalidItemDetail = itemValidatorOf(constraint.allowedTypes[0]);
   if (invalidItemDetail === undefined) {
     return invalidShape("TYPE_NOT_SUPPORTED");
@@ -106,7 +106,7 @@ function isFiniteNumber(value: unknown): boolean {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-// The check of a value for each primitive type below. Another type has none.
+// The value check for each primitive type below. Other types have none.
 function valueCheckOf(type: string): ValueCheck | undefined {
   switch (type) {
     case "date":
@@ -134,7 +134,7 @@ function valueCheckOf(type: string): ValueCheck | undefined {
   }
 }
 
-// The pair of a primitive is valid with a non-empty extension list or with an id.
+// A primitive's pair is valid with a non-empty extension list or with an id.
 function isExtensionPair(extensionPair: unknown): boolean {
   return (
     isPlainObject(extensionPair) &&
@@ -142,9 +142,8 @@ function isExtensionPair(extensionPair: unknown): boolean {
   );
 }
 
-// A position is there when its value or its pair is valid. A value or a pair that is given and not
-// valid makes the shape invalid, whatever the other one is, so that such a position is never
-// counted.
+// A position is present when its value or its pair is valid. A given but invalid value or pair
+// makes the shape invalid, whatever the other one is. So such a position is never counted.
 function invalidPositionDetail(isValidValue: ValueCheck, value: unknown, extensionPair: unknown): string | undefined {
   if (!isAbsent(value) && !isValidValue(value)) {
     return "BAD_VALUE";
@@ -156,9 +155,9 @@ function isEmptyArray(value: unknown): boolean {
   return Array.isArray(value) && value.length === 0;
 }
 
-// The values and the pairs of an array of primitives are two arrays, and one position is the same
-// index in both. null stands at a position for the one that is absent, so a position where both are
-// null holds nothing.
+// An array of primitives keeps its values and its pairs in two arrays, and one position is the same
+// index in both. At a position, null stands for the absent one, so a position where both are null
+// holds nothing.
 function observePrimitiveArray(value: unknown, extensionPair: unknown, isValidValue: ValueCheck): ElementObservation {
   if (isEmptyArray(value) || isEmptyArray(extensionPair)) {
     return invalidShape("EMPTY_ARRAY");
@@ -224,8 +223,8 @@ function fieldsOfResource(resource: unknown, elementId: string): Record<string, 
 }
 
 // The shape is judged by valueKind and allowedTypes, not by what the JSON happens to hold. The
-// property has the name that follows the first dot of the element id, and the extension pair of a
-// primitive is the property with "_" before that name.
+// property's name is what follows the element id's first dot. A primitive's extension pair is the
+// property with "_" before that name.
 function observeFields(fields: Record<string, unknown>, constraint: ElementConstraint): ElementObservation {
   const name = constraint.elementId.slice(constraint.elementId.indexOf(".") + 1);
   const value = fields[name];
@@ -239,8 +238,8 @@ export function observeElement(resource: unknown, constraint: ElementConstraint)
   return observeFields(fieldsOfResource(resource, constraint.elementId), constraint);
 }
 
-// A conditional rule is compared by intent (relate), so an EXACT observation carries the intent of
-// the resource when it is a string.
+// A conditional rule is compared by intent (relate), so an EXACT observation carries the resource's
+// intent when it is a string.
 export function runTargetedCheck(resource: unknown, constraint: ElementConstraint): Proven {
   const fields = fieldsOfResource(resource, constraint.elementId);
   const observation = observeFields(fields, constraint);

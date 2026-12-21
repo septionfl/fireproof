@@ -18,8 +18,8 @@ function isPrimitiveType(type: string): boolean {
   return /^[a-z]/.test(type);
 }
 
-// An element without a type (one that has a contentReference, for example) is no candidate, and
-// every() alone would let an empty list through.
+// An element without a type (one with a contentReference, for example) is no candidate, and every()
+// alone would let an empty list through.
 function isOneKindOfType(types: readonly string[]): boolean {
   return types.length > 0 && (types.every(isPrimitiveType) || types.every((type) => !isPrimitiveType(type)));
 }
@@ -39,8 +39,8 @@ function isUnconditionalAndUnsliced(element: ElementDef): boolean {
   return !element.sliced && element.condition.length === 0;
 }
 
-// The registry does not hold a candidate yet, so these are the conditions of the registry, applied
-// to the two versions of the element.
+// The registry does not hold a candidate yet, so these are the registry's conditions, applied to
+// the element's two versions.
 function candidatesOf({ source, target }: SpecPair): Candidate[] {
   return diffSnapshots(source, target).flatMap((change) => {
     const sourceElement = source.elements.find((element) => element.id === change.elementId);
@@ -75,9 +75,9 @@ export function findTighteningCandidates(pairs: SpecPair[]): Candidate[] {
     .sort((left, right) => compareText(left.profileCanonical, right.profileCanonical) || compareText(left.elementId, right.elementId));
 }
 
-// A claim gets its JSON form from base.max of the element ("1" is SINGLE, anything else is ARRAY),
-// and normalizeSnapshot leaves base out, so the CLI reads it from the file. Each element is read on
-// its own, so an element without a readable base.max is the only one that is printed as unknown.
+// A claim gets its JSON form from the element's base.max ("1" is SINGLE, anything else is ARRAY).
+// normalizeSnapshot leaves base out, so the CLI reads it from the file. Each element is read on its
+// own, so only an element without a readable base.max is printed as unknown.
 const ElementListSchema = z.object({ snapshot: z.object({ element: z.array(z.unknown()) }) });
 const ElementBaseMaxSchema = z.object({ id: z.string(), base: z.object({ max: z.string() }) });
 

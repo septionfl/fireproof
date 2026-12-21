@@ -20,11 +20,11 @@ test("the example workflow takes the URL and the token from secrets, and the id 
   expect(workflow).not.toContain("cg1_");
 });
 
-// Stage B: the workflow that sends an artifact keeps the same secrets, and the name of the artifact
-// and the path of its file are no secrets. It sends one artifact with a POST, and the answer to it
-// is its result, with the exits of the workflow for GET: a GET after it would answer for
-// whatever another pipeline or a revalidation in the app stored in between.
-test("the example workflow of stage B takes the URL and the token from secrets, posts one artifact, and ends with the answer to it", () => {
+// The artifact gate: the workflow that sends an artifact keeps the same secrets, and the name of
+// the artifact and the path of its file are no secrets. It sends one artifact with a POST, and the
+// answer to it is its result, with the exits of the read-only gate's workflow: a GET after it
+// would answer for whatever another pipeline or a revalidation in the app stored in between.
+test("the example workflow of the artifact gate takes the URL and the token from secrets, posts one artifact, and ends with the answer to it", () => {
   const workflow = textOf("examples/github-actions/contextguard-gate-with-artifact.yml");
   const gate = textOf("examples/github-actions/contextguard-gate.yml");
   const lastLines = (text: string): string[] => text.trimEnd().split(/\r?\n/).slice(-2);
@@ -57,7 +57,7 @@ function stepsThatCallTheGate(workflow: string): string[][] {
 // never checked. jq -e exits with 4 when select gives no value, as for an empty file or one of
 // several values, and the step ends with exit 2 before the POST, with a text that holds nothing of
 // the file.
-test("the workflow of stage B builds the body only from an artifact file of exactly one JSON value, and ends with exit 2 before the POST otherwise", () => {
+test("the workflow of the artifact gate builds the body only from an artifact file of exactly one JSON value, and ends with exit 2 before the POST otherwise", () => {
   const [lines = []] = stepsThatCallTheGate(textOf("examples/github-actions/contextguard-gate-with-artifact.yml"));
   const body = lines.findIndex((line) => line.endsWith("> body.json || { echo \"ContextGuard could not check the artifact.\"; exit 2; }"));
   const post = lines.findIndex((line) => line.includes("curl ") && line.includes("-X POST"));

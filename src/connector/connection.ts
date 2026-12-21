@@ -8,11 +8,11 @@ import { storedAs } from "./stored";
 // The SDK accepts only a UUID as a task id (out/utils/validators.js).
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// The raw connection id is stored in this record only; keys hold its digest. Every CREATED draws a
-// new generation, and a run keeps the generation it started with, so a connection that was deleted
-// and created again under the same id is not the connection of that run.
-// createdAt: when the CREATED of this record began, in ms by its own clock. tombstonesSeen: how
-// many tombstones it found, at places 0 to tombstonesSeen - 1.
+// Only this record stores the raw connection id; keys hold its digest. Every CREATED draws a new
+// generation, and a run keeps the generation it started with. So a connection deleted and created
+// again under the same id is not that run's connection. createdAt: when this record's CREATED
+// began, in ms by its own clock. tombstonesSeen: how many tombstones it found, at places 0 to
+// tombstonesSeen - 1.
 const ConnectionSchema = z.strictObject({
   connectionId: z.string(),
   taskId: z.string().regex(UUID),
@@ -27,9 +27,9 @@ export type Created = { createdAt: number; tombstonesSeen: number };
 
 export type ConnectionOfARun = Pick<Connection, "connectionId" | "generation">;
 
-// The connection is not live: it is not stored, a DELETED came after its CREATED, it has another
-// generation or task than the caller holds, or a tombstone counts against it. Nothing may be sent
-// then: Atlassian deletes the documents of a deleted connection, and a document sent later stays.
+// The connection is not live. It is not stored, a DELETED came after its CREATED, its generation or
+// task differs from the caller's, or a tombstone counts against it. Nothing may be sent then:
+// Atlassian deletes a deleted connection's documents, and a document sent later stays.
 export class ConnectionGone extends Error {
   constructor() {
     super("the connection is not stored as the caller knows it");
@@ -60,8 +60,8 @@ const TombstoneSchema = z.strictObject({ id: z.string(), deletedAt: z.number().i
 
 type Tombstone = z.infer<typeof TombstoneSchema>;
 
-// The assumption of the lease (lease.ts): two functions that run at the same time have clocks less
-// than 30 seconds apart.
+// The lease's assumption (lease.ts): two functions that run at the same time have clocks less than
+// 30 seconds apart.
 const CLOCKS_APART_MS = 30 * 1000;
 
 // A tombstone counts against a CREATED, and its connection, unless its DELETED began 30 seconds or
@@ -85,8 +85,8 @@ async function tombstoneAt(kv: Readable, connectionId: string, place: number): P
   return stored === undefined ? undefined : storedAs(TombstoneSchema, key, stored);
 }
 
-// A CREATED reads every tombstone of its connection. Reading 8 places at a time makes every 8
-// tombstones cost the time of one read, not of 8.
+// A CREATED reads every tombstone of its connection. Reading 8 places at a time makes 8 tombstones
+// cost one read's time, not 8.
 const PLACES_READ_AT_ONCE = 8;
 
 // Stops at the first place that was empty when it was read. A later place that is filled by then is
@@ -105,7 +105,7 @@ export async function everyTombstoneOf(kv: Readable, connectionId: string): Prom
   }
 }
 
-// At most this many writes in all, with the pause of a read (retried-reads.ts) after a failure.
+// At most this many writes in all, with a read's pause (retried-reads.ts) after a failure.
 const WRITES_OF_A_TOMBSTONE = 3;
 const PAUSE_AFTER_A_FAILED_WRITE_MS = 200;
 
@@ -118,8 +118,8 @@ async function isFilled({ reads, checkTheTime }: TombstoneStorage, connectionId:
   return (await reads.get(tombstoneKey(connectionId, place))) !== undefined;
 }
 
-// The filled places are always 0 to n - 1: a DELETED writes a place only after it found the place
-// before it filled, and nothing empties a place. So the first empty place is found by doubling the
+// The filled places are always 0 to n - 1. A DELETED writes a place only after finding the previous
+// place filled, and nothing empties a place. So the first empty place is found by doubling the
 // distance, then by bisection. Precondition: from is 0, or the place before it is filled.
 async function firstEmptyPlace(storage: TombstoneStorage, connectionId: string, from: number): Promise<number> {
   let filled = from - 1;
@@ -145,11 +145,11 @@ async function holdsTheTombstone({ reads, checkTheTime }: TombstoneStorage, conn
   return (await tombstoneAt(reads, connectionId, place))?.id === id;
 }
 
-// The tombstone goes to the first empty place as a key that must be new. Of two DELETED that write
-// one place, storage takes one and refuses the other, which moves on (a test on a tenant had one
-// winner in each of six races). A failed write may have been stored with its answer lost, so the
-// same place is tried again; when storage then refuses it as filled and the place holds this id,
-// the write is done. Every other refusal moves on to the next empty place.
+// The tombstone goes to the first empty place as a key that must be new. If two DELETED write one
+// place, storage takes one and refuses the other, which moves on. A tenant test had one winner in
+// each of six races. A failed write may have been stored with its answer lost, so the same place is
+// tried again. If storage then refuses it as filled and the place holds this id, the write is done.
+// Every other refusal moves on to the next empty place.
 export async function writeTombstone(storage: TombstoneStorage, connectionId: string, tombstone: Tombstone): Promise<void> {
   let place = await firstEmptyPlace(storage, connectionId, 0);
   let failedAtThisPlace = false;
@@ -195,8 +195,8 @@ export function isDeletedAmong({ createdAt, tombstonesSeen }: Connection, tombst
   return tombstonesFromPlace0.slice(tombstonesSeen).some((tombstone) => countsAgainst(tombstone, createdAt));
 }
 
-// The record is read first. No tombstone is ever deleted, so one missing at its read was missing at
-// the read of the record too.
+// The record is read first. No tombstone is ever deleted, so one missing when read was also missing
+// when the record was read.
 export async function liveConnection(kv: Readable, connectionId: string): Promise<Connection | undefined> {
   const stored = await storedConnection(kv, connectionId);
   return stored === undefined || (await isDeletedSinceItsCreated(kv, connectionId, stored)) ? undefined : stored;

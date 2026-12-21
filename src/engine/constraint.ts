@@ -63,10 +63,10 @@ function isSupportedSpec(spec: SpecSnapshot, elementId: string): boolean {
   );
 }
 
-// An error invariant on any element that is not registered for this profile and names the element
-// may bind it with a rule that ContextGuard does not evaluate. The name has to be a whole word
-// (\brequester\b). Comparing the words of the expression gives the same answer without a pattern
-// built from an element id.
+// An error invariant may name the element from any element, without being registered for this
+// profile. It may then bind the element with a rule that ContextGuard does not evaluate. The name
+// must be a whole word (\brequester\b). Comparing the expression's words gives the same answer
+// without a pattern built from an element id.
 function unregisteredInvariantNaming(spec: SpecSnapshot, elementId: string): InvariantDef | undefined {
   const elementName = elementId.slice(elementId.lastIndexOf(".") + 1);
   return spec.invariants.find(
@@ -122,8 +122,8 @@ export function resolveConstraint(spec: SpecSnapshot, elementId: string): Constr
   }
 
   // The next three guards come after the rules above, which keeps the details that the tests
-  // expect: a profile under another canonical is NOT_IN_REGISTRY, and the invariant guard would
-  // answer first for it.
+  // expect. A profile under another canonical is NOT_IN_REGISTRY, and the invariant guard would
+  // otherwise answer first for it.
   if (claim.valueKind === "complex" && !claim.allowedTypes.every((type) => COMPLEX_TYPES_WITH_SHAPE_VALIDATOR.includes(type))) {
     return unsupported("TYPE_NOT_SUPPORTED");
   }

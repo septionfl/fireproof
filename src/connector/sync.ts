@@ -19,8 +19,8 @@ export type SyncCounts = { accepted: number; rejected: number; unreadableProject
 
 export type GraphOperation = keyof GraphPort;
 
-// Teamwork Graph did not do what a call asked for. The text of its answer can quote the request,
-// so the error holds the name of the call and the HTTP status, and nothing else of the answer.
+// Teamwork Graph did not do what a call asked for. Its answer's text can quote the request, so the
+// error holds only the call's name and the HTTP status.
 export class GraphRefused extends Error {
   readonly operation: GraphOperation;
   readonly status: number | undefined;
@@ -33,8 +33,8 @@ export class GraphRefused extends Error {
   }
 }
 
-// @forge/teamwork-graph 5.5.0 gives the error that it caught as originalError; for an answer of
-// the platform that is a ForgeTeamWorkGraphAPIError, which has the HTTP status.
+// Version 5.5.0 of @forge/teamwork-graph passes the error it caught as originalError. For a
+// platform answer that is a ForgeTeamWorkGraphAPIError, which has the HTTP status.
 const WithStatusSchema = z.object({ status: z.number().int() });
 
 export function refusalOf(operation: GraphOperation, originalError: unknown): GraphRefused {
@@ -49,7 +49,7 @@ export class EveryDocumentRejected extends Error {
   }
 }
 
-// counts: what the batches before counted, so that the log of the failure has those numbers too.
+// counts: what the earlier batches counted, so the failure's log line has those numbers too.
 export class SyncFailed extends Error {
   readonly counts: SyncCounts;
 
@@ -60,16 +60,16 @@ export class SyncFailed extends Error {
   }
 }
 
-// setObjects takes at most 100 objects in a call (out/utils/validators.js of the SDK).
+// setObjects takes at most 100 objects per call (the SDK's out/utils/validators.js).
 const MAX_PER_REQUEST = 100;
 
 function chunksOf<Item>(items: readonly Item[], size: number): Item[][] {
   return Array.from({ length: Math.ceil(items.length / size) }, (_, index) => items.slice(index * size, (index + 1) * size));
 }
 
-// A full sync as an upsert: one document for every finding, all with the number of the run, which
-// is stored before the first batch. Nothing is deleted: the document of a finding that is gone
-// stays until the admin disconnects.
+// A full sync as an upsert: one document per finding, all with the run's number, which is stored
+// before the first batch. Nothing is deleted: a gone finding's document stays until the admin
+// disconnects.
 export async function syncFindings({ graph, kv, findings, now }: SyncDeps, connection: ConnectionOfARun): Promise<SyncCounts> {
   const startedAt = now();
   const { findings: ofTheSite, unreadableProjects, unreadableFindings } = await findings();
@@ -84,7 +84,7 @@ export async function syncFindings({ graph, kv, findings, now }: SyncDeps, conne
     const updateSequenceNumber = await reserveSequenceOfTheRun(kv, connection, contents, startedAt);
     const documents = contents.map((content) => ({ ...content, updateSequenceNumber }));
     for (const batch of chunksOf(documents, MAX_PER_REQUEST)) {
-      // A batch whose read of the connection came just before a DELETED is still sent: 100 at most.
+      // A batch whose connection read came just before a DELETED is still sent: 100 at most.
       await ensureStillConnected(kv, connection);
       const answer = await graph.setObjects({ connectionId: connection.connectionId, objects: batch });
       if (!answer.success) {

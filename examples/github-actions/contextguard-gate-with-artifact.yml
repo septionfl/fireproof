@@ -1,7 +1,7 @@
-# ContextGuard release gate (stage B): the pipeline sends a new revision of one artifact of an
-# assessment, and ContextGuard checks it on the server and answers with the gate of the assessment
-# after its checks. That answer is the result of the workflow. See "Use ContextGuard as a release
-# gate in CI" in the README.
+# ContextGuard release gate (with an artifact): the pipeline sends a new revision of one artifact
+# of an assessment, and ContextGuard checks it on the server and answers with the gate of the
+# assessment after its checks. That answer is the result of the workflow. See "Use ContextGuard as
+# a release gate in CI" in the README.
 #
 # The URL of the gate and the token are secrets: whoever has the URL can send tokens to it, and
 # every call with a token of the right form costs at least one read of the app storage of the Jira

@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { KeyExistsError, type KvLike } from "../adapters/kv-types";
 import type { CiTokenState } from "../resolvers/views";
+import { INCOMPLETE_TOKEN_TEXT, UNREADABLE_TOKEN_TEXT } from "./token-texts";
 
 // The prefix lets secret scanning recognise a token; the rest is 32 random bytes.
 const TOKEN_PREFIX = "cg1_";
@@ -13,8 +14,8 @@ const BEARER = /^Bearer (cg1_[A-Za-z0-9_-]{43})$/;
 // only.
 export type NotAcceptedReason = "NO_SINGLE_HEADER" | "MALFORMED" | "UNKNOWN" | "NOT_ACTIVE" | "UNREADABLE";
 
-// The record that could not be read, for the log: an admin replaces it by revoking the token in
-// Settings. The key of a token record holds the hash, so only the key of a project record is named.
+// The unreadable record, for the log: an admin replaces it by revoking the token in Settings. A
+// token record's key holds the hash, so only a project record's key is named.
 export type UnreadableRecord = { record: "TOKEN" } | { record: "PROJECT"; key: string };
 
 export class TokenNotAcceptedError extends Error {
@@ -40,26 +41,25 @@ export class TokenAlreadyActiveError extends Error {
 // it, which deletes what is left.
 export class TokenIncompleteError extends Error {
   constructor() {
-    super("The last token was not stored completely. Revoke it before you create a new one.");
+    super(INCOMPLETE_TOKEN_TEXT);
     this.name = "TokenIncompleteError";
   }
 }
 
-// A record of the token that this version does not write. A reset leaves it, so the text names the
+// A token record that this version does not write. A reset leaves it, so the text names the
 // revocation, which deletes it.
 export class TokenUnreadableError extends Error {
   constructor() {
-    super("The stored token could not be read. Revoke it before you create a new one.");
+    super(UNREADABLE_TOKEN_TEXT);
     this.name = "TokenUnreadableError";
   }
 }
 
-// The project of a token has the form that resolveCaller takes.
+// A token's project has the form that resolveCaller takes.
 const TokenRecordSchema = z.strictObject({ projectId: z.string().regex(/^\d+$/), createdAt: z.iso.datetime() });
 const ProjectRecordSchema = z.strictObject({ tokenHash: z.string().regex(/^[0-9a-f]{64}$/), createdAt: z.iso.datetime() });
 
-// Both keys are outside v1:p:, so the query of the connector and a reset of the project leave them
-// alone.
+// Both keys are outside v1:p:, so the connector's query and a project reset leave them alone.
 function tokenKeyOf(tokenHash: string): string {
   return `v1:ci:token:${tokenHash}`;
 }
@@ -76,8 +76,8 @@ export function newCiToken(): string {
   return `${TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
 }
 
-// Nothing is read before the header has the form of a token, because whoever has the URL can call
-// the gate, and every read comes from the budget of app storage that the UI and the connector use.
+// Nothing is read before the header has a token's form. Whoever has the URL can call the gate, and
+// every read draws on the app storage budget that the UI and the connector share.
 export function tokenOfHeaders(headers: Record<string, string[]>): string {
   const values = Object.entries(headers)
     .filter(([name]) => name.toLowerCase() === "authorization")
@@ -93,10 +93,10 @@ export function tokenOfHeaders(headers: Record<string, string[]>): string {
   return token;
 }
 
-// The two keys are written one after the other, without a transaction, so a token is active only
-// when both are there and name each other, as the gate needs them. A project record without such a
-// token record is a create that stopped after its first write. A record that this version does not
-// write is a state of its own, which a revocation clears.
+// The two keys are written one after another, without a transaction. So a token is active only when
+// both exist and name each other, as the gate needs them. A project record without such a token
+// record is a create that stopped after its first write. A record that this version does not write
+// is a separate state, which a revocation clears.
 export async function tokenStateOf(kv: KvLike, projectId: string): Promise<CiTokenState> {
   const stored = await kv.get(projectKeyOf(projectId));
   if (stored === undefined) {
@@ -120,7 +120,7 @@ export async function tokenStateOf(kv: KvLike, projectId: string): Promise<CiTok
   return { state: "ACTIVE", createdAt: record.data.createdAt };
 }
 
-// One token a project. The key of the project is claimed first, so of two creates only one stores a
+// One token per project. The project key is claimed first, so of two creates only one stores a
 // token.
 export async function createToken(kv: KvLike, projectId: string, token: string, createdAt: string): Promise<void> {
   const { state } = await tokenStateOf(kv, projectId);
@@ -142,9 +142,9 @@ export async function createToken(kv: KvLike, projectId: string, token: string, 
   await kv.set(tokenKeyOf(tokenHash), { projectId, createdAt });
 }
 
-// The key of the project goes first, and the check needs both keys, so the token is revoked from
-// the first delete on. A record that cannot be read is deleted too; a token key left behind is
-// never accepted. A token record that names another project is that project's token, which stays.
+// The project key goes first, and the check needs both keys, so the token is revoked from the first
+// delete on. An unreadable record is deleted too; a token key left behind is never accepted. A
+// token record that names another project is that project's token, which stays.
 export async function revokeToken(kv: KvLike, projectId: string): Promise<void> {
   const key = projectKeyOf(projectId);
   const stored = await kv.get(key);

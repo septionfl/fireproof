@@ -6,22 +6,22 @@ import { fail, ok, type Result } from "./result";
 
 export type Caller = { projectId: string; actor: Actor; permissions: Set<Permission> };
 
-// The id goes into the key of every stored value and into the path of a Jira request.
+// The id goes into every stored value's key and into a Jira request's path.
 const PROJECT_ID = /^\d+$/;
 
-// One message stands for every context that cannot be used. The panel of an issue has it for a
-// context that names no issue.
+// One message stands for every unusable context. An issue's panel uses it for a context that names
+// no issue.
 export const CONTEXT_CANNOT_BE_USED = "Open ContextGuard from a Jira project.";
 
-// The project and the account come from the Forge context and never from the payload, and the
-// permissions are the ones that Jira gives this user in that project. The history and the check
-// runs tell the CI pipeline by its actor, so no user acts with that account id, and what a user
-// writes is never shown as the pipeline.
+// The project and the account come from the Forge context, never from the payload. The permissions
+// are the ones Jira gives this user in that project. The history and the check runs identify the CI
+// pipeline by its actor. So no user acts with that account id, and nothing a user writes is shown
+// as the pipeline.
 export async function resolveCaller(jira: JiraClient, req: RequestLike): Promise<Result<Caller>> {
   const projectId = req.context.extension?.project?.id;
   const accountId = req.context.accountId;
   if (typeof projectId !== "string" || !PROJECT_ID.test(projectId) || typeof accountId !== "string" || accountId === "" || accountId === CI_ACTOR_ID) {
-    // A missing account, and one that is not of a user, have no message of their own.
+    // A missing account, and one that is not a user's, have no message of their own.
     return fail("FORBIDDEN", CONTEXT_CANNOT_BE_USED);
   }
   return ok({ projectId, actor: { accountId }, permissions: await jira.myPermissions(projectId) });

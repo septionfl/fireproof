@@ -28,7 +28,7 @@ export type EvidenceProvenance =
   | { origin: "SIMULATED"; executionRef: string; executedAt: string };
 
 // createdAt and createdBy say when and by whom the record was written. They are not part of what
-// the record is, so a second write of the same evidence gives the first record.
+// the record is, so a second write of the same evidence returns the first record.
 export type EvidenceRecord = {
   id: string;
   assessmentId: string;
@@ -102,15 +102,14 @@ export type HistoryEntry = Recorded & {
   trigger: "IMPORT" | "CHECK" | "REASSESS";
 };
 
-// UNCERTAIN is a create whose outcome is not known. CREATED has createdAt, so that a check run can
-// be told to be later than the work item.
+// UNCERTAIN is a create with an unknown outcome. CREATED has createdAt, so a check run can be shown
+// to be later than the work item.
 export type Remediation =
   | { state: "PENDING_CREATE"; correlationKey: string; startedAt: string; forArtifactHash: string }
   | { state: "UNCERTAIN"; correlationKey: string; since: string; retryNotBefore: string; forArtifactHash: string }
   | { state: "CREATED"; correlationKey: string; issueId: string; issueKey: string; createdAt: string; forArtifactHash: string };
 
-// The verdict that is shown is computed when the finding is read. recorded is what the history saw
-// last.
+// The shown verdict is computed when the finding is read. recorded is what the history saw last.
 export type Finding = {
   id: string;
   assessmentId: string;
@@ -123,8 +122,8 @@ export type Finding = {
   revision: number;
 };
 
-// One run of a check. Evidence is addressed by its content, so two runs with the same outcome share
-// one evidence record, and only the runs show that the second one took place.
+// One check run. Evidence is addressed by its content, so two runs with the same outcome share one
+// evidence record. Only the runs show that the second one took place.
 export type CheckRun = {
   at: string;
   actor: string;
@@ -136,8 +135,9 @@ export type CheckRun = {
   result: Relation;
 };
 
-// The views of the resolvers take the next three types, and evaluate.ts and assessment.ts reach
-// node:crypto through the hashes, so the types are here, in a module that reaches no Node built-in.
+// The resolvers' views take the next three types, while evaluate.ts and assessment.ts reach
+// node:crypto through the hashes. So the types live here, in a module that reaches no Node
+// built-in.
 
 // The verdict as it is computed now, with what the user is told about it.
 export type LiveVerdict = Recorded & {
@@ -161,13 +161,13 @@ export type AssessmentView = {
 };
 
 // The records as they are stored. The KVS repository reads every record through its schema, and
-// each repository checks with the same schema what it is given to store, so the schemas are here
-// and not in the adapter. The compiler checks each one against its type in one direction only: what
-// the schema gives fits the type. A value of the type that the schema refuses shows up in a round
-// trip (tests/app/repository.contract.ts). A time is stored in the one form that toISOString
-// writes, so that two stored times are the same instant exactly when they are the same text, and a
-// later instant is a greater text. accessedAt of a spec is not among them: it is the day on which a
-// definition was accessed, a calendar date and no instant.
+// each repository uses the same schema to check what it is asked to store. So the schemas live
+// here, not in the adapter. The compiler checks each schema against its type in one direction only:
+// what the schema produces fits the type. A value of the type that the schema refuses shows up in a
+// round trip (tests/app/repository.contract.ts). A time is stored in the one form that toISOString
+// writes. So two stored times are the same instant exactly when they are the same text, and a later
+// instant is a greater text. A spec's accessedAt is not such a time: it is the day a definition was
+// accessed, a calendar date and no instant.
 const InstantSchema = z.string().refine(isCanonicalInstant);
 
 const CountSchema = z.int().nonnegative();
@@ -175,8 +175,8 @@ const MaxCardSchema = z.union([CountSchema, z.literal("*")]);
 const CardSchema = z.strictObject({ min: CountSchema, max: MaxCardSchema });
 
 // The fields min and max are checked against each other, as for an observation and a constraint.
-// normalizeSnapshot refuses such an element (INVALID_CARDINALITY), so no spec that the app writes
-// has one.
+// normalizeSnapshot refuses an element with an inverted range (INVALID_CARDINALITY), so no spec
+// that the app writes has one.
 function rejectInvertedRange(range: { min: number; max: MaxCard }, ctx: z.core.$RefinementCtx): void {
   if (range.max !== "*" && range.min > range.max) {
     ctx.addIssue("min must not be greater than max");

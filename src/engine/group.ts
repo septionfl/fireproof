@@ -1,6 +1,6 @@
 import type { Verdict } from "./types";
 
-// The frontend takes the groups and their labels from this module, so it imports nothing but types.
+// The frontend takes the groups and their labels from this module, so it imports only types.
 
 export type VerdictGroup = "STILL_VALID" | "NEEDS_ACTION" | "NEEDS_CONTEXT" | "EXCLUDED";
 

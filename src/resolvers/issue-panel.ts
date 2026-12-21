@@ -9,11 +9,11 @@ import { openKvsRepository } from "../adapters/kvs-repo";
 import { issueFinding, type ReadDeps } from "./handlers";
 
 const deps: ReadDeps = {
-  // Opening a repository writes nothing. The id of a new generation is drawn by a reset only, which
-  // this function cannot ask for.
+  // Opening a repository writes nothing. Only a reset draws a new generation id, and this function
+  // cannot ask for one.
   repoFor: (projectId) => openKvsRepository(kvsAsKvLike, projectId, () => randomBytes(16).toString("hex")),
-  // asUser: Jira answers for the person who is looking at the issue, so the permissions are theirs.
-  // assumeTrustedRoute does not validate; the client checks every value that it puts into a path.
+  // asUser: Jira answers for the person looking at the issue, so the permissions are theirs.
+  // assumeTrustedRoute does not validate; the client checks every value it puts into a path.
   jira: createJiraClient((path, init) =>
     api.asUser().requestJira(assumeTrustedRoute(path), {
       method: init?.method ?? "GET",
@@ -24,8 +24,8 @@ const deps: ReadDeps = {
   now: () => new Date().toISOString(),
 };
 
-// The function issue-panel of manifest.yml, behind the panel of a Jira issue. It has the one
-// definition issueFinding, which reads only, and none of the project page.
+// The issue-panel function in manifest.yml, behind a Jira issue's panel. Its one definition is
+// issueFinding, which only reads, and it has none of the project page's definitions.
 const resolver = new Resolver();
 
 resolver.define("issueFinding", (req) => issueFinding(deps, req));

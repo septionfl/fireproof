@@ -2,40 +2,39 @@ import { useLayoutEffect, useRef, useState } from "react";
 
 import type { Settled } from "./api";
 
-// The app has one write at a time. A write is a call that changes what is stored: the three of the
-// screen of a finding, the sample, an import and a reset. Two at once went wrong: a write of a
-// finding whose handler waited for Jira wrote into the dataset of after a reset, and the
-// confirmation of a modal that was cancelled reset the data under a check. So App keeps the write
-// that is under way, above the screens, and while there is one no screen begins another. Two tabs
-// stay a limit. Creating and revoking the token of the CI gate are writes too.
+// The app has one write at a time. A write is a call that changes what is stored: the three on a
+// finding screen, the sample, an import and a reset. Two at once went wrong. A finding write whose
+// handler waited for Jira wrote into the dataset after a reset. And a cancelled modal's
+// confirmation reset the data under a check. So App keeps the write under way, above the screens,
+// and while there is one no screen begins another. Two tabs remain a limit. Creating and revoking
+// the CI gate token are writes too.
 export type Write = { kind: "CHECK" | "REVALIDATION" | "WORK_ITEM" | "SAMPLE" | "IMPORT" | "RESET" | "CREATE_TOKEN" | "REVOKE_TOKEN" };
 
-// What the resolver refused of a write whose screen can no longer show it. It has an id, so that
-// its Dismiss takes away this message and not the one of a later write.
+// What the resolver refused of a write whose screen can no longer show it. It has an id, so its
+// Dismiss removes this message and not a later write's.
 export type FailedWrite = { id: number; message: string };
 
 export type Writes = {
-  // The write that was sent and is not answered, of whichever screen sent it. A callback asks this
-  // one. A document is drawn from what App hands down, or from the state of the guard of a finding.
+  // The write that was sent and not yet answered, from whichever screen sent it. A callback asks
+  // this one. A document is drawn from what App hands down, or from a finding guard's state.
   underWay: Write | undefined;
-  // What the screen of a finding that is mounted does when the write is answered. Undefined while
-  // no such screen is there.
+  // What a mounted finding screen does when the write is answered. Undefined while no such screen
+  // is mounted.
   whenAnswered: (() => void) | undefined;
-  // The call is sent. What App still shows of an earlier failure goes with it.
+  // The call is sent. Whatever App still shows of an earlier failure is cleared with it.
   begin: (kind: Write["kind"]) => Write;
   // The answer has come: the write is over for every screen.
   end: () => void;
   failedUnseen: (message: string) => void;
-  // The writes of the token that have ended, answered, refused or lost, of whichever Settings sent
-  // them. A reading of the token that began before the last of them may show a state that is gone,
-  // also in a Settings that was opened again while the write was under way.
+  // Token writes that have ended (answered, refused or lost), from whichever Settings sent them. A
+  // token reading that began before the last of them may show a state that is gone. That holds even
+  // in a Settings reopened while the write was under way.
   tokenWritesEnded: number;
 };
 
-// One for a session of the app. underWay, unseenFailure and the two counts are what App draws.
-// datasetWritesEnded counts the samples, imports and resets that have ended, answered, refused or
-// lost: one that is lost may have changed the assessments, so a list of them is read again after
-// each.
+// One per app session. underWay, unseenFailure and the two counts are what App draws.
+// datasetWritesEnded counts the samples, imports and resets that have ended (answered, refused or
+// lost). A lost one may have changed the assessments, so their list is read again after each.
 export function useWrites(): {
   writes: Writes;
   underWay: Write | undefined;
@@ -88,8 +87,8 @@ export function useWrites(): {
   return { writes, underWay, unseenFailure, dismiss, tokenWritesEnded, datasetWritesEnded };
 }
 
-// Whether the component is there. A layout effect sets it: its cleanup runs when the component is
-// taken away, and the one of an effect some time after that.
+// Whether the component is mounted. A layout effect sets it: its cleanup runs when the component is
+// removed, and a plain effect's cleanup runs some time after that.
 export function useIsThere(): () => boolean {
   const isThere = useRef(false);
 
@@ -104,9 +103,9 @@ export function useIsThere(): () => boolean {
 }
 
 type ModalState = {
-  // The token of the modal that is open.
+  // The open modal's token.
   session: number | undefined;
-  // What was refused of the call of that modal.
+  // What was refused of that modal's call.
   failure: string | undefined;
 };
 
@@ -116,19 +115,20 @@ export type WriteModal = {
   open: () => void;
   // Cancel, and Esc.
   close: (session: number) => void;
-  // Whether this is the modal that is open, on a component that is there.
+  // Whether this is the open modal, on a mounted component.
   isOpen: (session: number) => boolean;
   // A refusal of the screen itself, which sends nothing.
   refuse: (session: number, failure: string) => void;
-  // call sends the write of this modal, and whenDone has what the resolver answered when it was done.
+  // call sends this modal's write, and whenDone receives what the resolver answered when it was
+  // done.
   send: <T>(session: number, kind: Write["kind"], call: (onSettled: (settled: Settled<T>) => void) => void, whenDone: (data: T) => void) => void;
 };
 
-// The modal of an import and the one of a reset, each of which asks and then sends one write. As
-// the modals of a finding, every opening is a session with a token, and a callback of a session
-// that is over, or of a component that was taken away, does nothing.
+// The import modal and the reset modal, each of which asks and then sends one write. As with a
+// finding's modals, every opening is a session with a token. A callback from an ended session, or
+// from a removed component, does nothing.
 export function useWriteModal(writes: Writes): WriteModal {
-  // now is the modal at this moment, which a callback asks; drawn is the one of the newest document.
+  // now is the current modal, which a callback reads; drawn is the newest document's modal.
   const [drawn, setDrawn] = useState<ModalState>({ session: undefined, failure: undefined });
   const now = useRef(drawn);
   const sessionsOpened = useRef(0);
@@ -143,8 +143,8 @@ export function useWriteModal(writes: Writes): WriteModal {
     return isThere() && now.current.session === session;
   }
 
-  // The button that opens the modal waits for every write of the app. A click that arrives while
-  // the modal is open leaves that modal as it is.
+  // The button that opens the modal waits for every app write. A click that arrives while the modal
+  // is open leaves that modal as it is.
   function open(): void {
     if (!isThere() || writes.underWay !== undefined || now.current.session !== undefined) {
       return;
@@ -174,8 +174,8 @@ export function useWriteModal(writes: Writes): WriteModal {
     call((settled) => {
       if (settled.status === "loaded") {
         close(session);
-        // whenDone takes the user to another screen. The write is over after that, so that a
-        // finding that is shown now is not read again for nothing.
+        // whenDone takes the user to another screen. The write ends after that, so a finding shown
+        // now is not read again for nothing.
         whenDone(settled.data);
         writes.end();
         return;

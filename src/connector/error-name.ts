@@ -1,6 +1,7 @@
 // Whoever throws an error chooses its name, so a name can carry a value. A log line names an error
-// only by a name of this list: JavaScript, fetch, the connector, the storage and app layers that it
-// reads through, and @forge/kvs 2.1.4, @forge/teamwork-graph 5.5.0 and @forge/api 8.6.1.
+// only by a name from this list. The list covers JavaScript, fetch, the connector, and the storage
+// and app layers it reads through. It also covers @forge/kvs 2.1.4, @forge/teamwork-graph 5.5.0 and
+// @forge/api 8.6.1.
 const KNOWN_NAMES: ReadonlySet<string> = new Set([
   "Error",
   "TypeError",

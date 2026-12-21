@@ -23,7 +23,7 @@ const FILTER_OPTIONS: readonly { label: string; value: Filter }[] = [
 const FINDINGS_HEAD = {
   cells: [
     // Without a width the table gave the room to the reasons, and a short artifact name wrapped.
-    // The width is a percentage of the table; a long name still wraps, and none is cut.
+    // The width is a percentage of the table. A long name still wraps, and none is cut.
     { key: "artifact", content: "Artifact", width: 15 },
     { key: "claim", content: "Claim" },
     { key: "verdict", content: "Verdict" },
@@ -34,13 +34,13 @@ const FINDINGS_HEAD = {
   ],
 };
 
-// The border of a card of the summary. Version 12.6.1 of @forge/react has no radius
-// "border.radius.200", so the radius is "radius.large".
+// A summary card's border. Version 12.6.1 of @forge/react has no "border.radius.200" radius, so the
+// radius is "radius.large".
 const CARD = xcss({ borderColor: "color.border", borderWidth: "border.width", borderStyle: "solid", borderRadius: "radius.large", padding: "space.150" });
 
 type Props = { assessmentId: string; onInspect: (findingId: string) => void };
 
-// The screen is mounted anew for another assessment, so it starts as loading each time.
+// The screen remounts for another assessment, so it starts as loading each time.
 export function AssessmentDetail({ assessmentId, onInspect }: Props) {
   const [page, setPage] = useState<Loaded<AssessmentPage>>({ status: "loading" });
 
@@ -71,7 +71,7 @@ export function AssessmentDetail({ assessmentId, onInspect }: Props) {
 
 function PageOfAssessment({ page, onInspect }: { page: AssessmentPage; onInspect: (findingId: string) => void }) {
   const [filter, setFilter] = useState<Filter>("ALL");
-  // The rows that the filter leaves, with what needs the reader first.
+  // The rows that the filter leaves, with what the reader needs first.
   const shown = displayOrder(page.findings.filter((finding) => filter === "ALL" || verdictGroup(finding.verdict) === filter));
 
   return (
@@ -118,8 +118,8 @@ function PageOfAssessment({ page, onInspect }: { page: AssessmentPage; onInspect
   );
 }
 
-// The number, or the text that Jira gave no status. A number above zero is a warning, and zero is a
-// quiet line.
+// The number, or the text saying that Jira gave no status. A number above zero is a warning, and
+// zero is a quiet line.
 function DoneNotVerified({ count }: { count: AssessmentPage["jiraDoneNotVerified"] }) {
   if (count === "UNAVAILABLE") {
     return <Text>{JIRA_STATUS_UNAVAILABLE}</Text>;
@@ -134,8 +134,8 @@ function DoneNotVerified({ count }: { count: AssessmentPage["jiraDoneNotVerified
   );
 }
 
-// The path breaks after a dot in this cell alone, so that a long claim does not widen the table. A
-// claim that has a name shows it, with the path below it.
+// The path breaks after a dot in this cell only, so a long claim does not widen the table. A named
+// claim shows its name, with the path below it.
 function claimCell(elementId: string) {
   const name = claimName(elementId);
   const path = breakableClaim(elementId);
@@ -178,8 +178,8 @@ function rowOf(finding: FindingRow, onInspect: (findingId: string) => void) {
   };
 }
 
-// The line is "<label>: <n> change events", over a list that folds. UI Kit has no component that
-// folds, so the line is a button that shows and hides the list.
+// The line is "<label>: <n> change events", over a collapsible list. UI Kit has no collapsible
+// component, so the line is a button that shows and hides the list.
 function ChangeEvents({ label, events }: { label: string; events: AssessmentPage["changeGroups"][ChangeClass] }) {
   const [isOpen, setIsOpen] = useState(false);
   const title = `${label}: ${String(events.length)} change events`;

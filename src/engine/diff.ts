@@ -41,9 +41,9 @@ function changesOfSharedElement(source: ElementDef, target: ElementDef): Change[
   if (fromKeys.length !== toKeys.length || fromKeys.some((key, index) => key !== toKeys[index])) {
     changes.push({ type: "CONDITION_CHANGED", elementId: target.id, from: fromKeys, to: toKeys });
   }
-  // The flag sliced is reported apart from otherHash. normalizeSnapshot hashes slicing into
-  // otherHash, so between two snapshots that come from it, a different sliced always has a
-  // different otherHash with it.
+  // The sliced flag is reported separately from otherHash. normalizeSnapshot hashes slicing into
+  // otherHash. So between two snapshots from it, a different sliced always comes with a different
+  // otherHash.
   if (source.otherHash !== target.otherHash || source.sliced !== target.sliced) {
     changes.push({ type: "UNSUPPORTED_FIELD_CHANGED", elementId: target.id });
   }
@@ -86,9 +86,8 @@ function invariantChange(
 // from the target invariant, and from the source invariant when the target no longer has it.
 // INVARIANT_CHANGED is also reported when the registry recognizes the invariant on one side and not
 // on the other. An invariant can stop being recognized with the same expression and severity, for
-// example when a second element gets it too, and resolveConstraint then no longer evaluates the
-// claim. Owners that differ while the recognition stays the same, like those of ele-1, are not
-// reported.
+// example when a second element gets it too. Then resolveConstraint no longer evaluates the claim.
+// Owners that differ while the recognition stays the same, like ele-1's, are not reported.
 function invariantChanges(source: SpecSnapshot, target: SpecSnapshot): Change[] {
   const sourceByKey = new Map(source.invariants.map((invariant) => [invariant.key, invariant]));
   const targetKeys = new Set(target.invariants.map((invariant) => invariant.key));

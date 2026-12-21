@@ -7,7 +7,7 @@ import { useWriteModal, type Write, type Writes } from "../writes";
 import { CiGate } from "./CiGate";
 
 type Props = {
-  // The one write of the app. writeUnderWay is that write as App draws it.
+  // The app's one write. writeUnderWay is that write as App draws it.
   writes: Writes;
   writeUnderWay: Write | undefined;
   onReset: () => void;

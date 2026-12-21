@@ -1,10 +1,9 @@
 // A stored time has one form, the one that Date.prototype.toISOString() writes: UTC, with exactly
-// three digits of milliseconds. A time that comes in from outside may be any valid ISO instant that
-// is no finer than a millisecond, with Z or with a zone such as +07:00. This module builds no Date,
-// so the purity rule of src/app holds to the letter, and what is accepted does not depend on the
-// date parser of the runtime. The fraction and the zone are each one group that always takes part,
-// so every group is a text: the fraction is empty or a point with one to three digits, and the zone
-// is Z or ±hh:mm.
+// three millisecond digits. A time from outside may be any valid ISO instant no finer than a
+// millisecond, with Z or a zone such as +07:00. This module builds no Date, so src/app stays pure,
+// and what is accepted does not depend on the runtime's date parser. The fraction and the zone are
+// each one group that always participates, so every group is a string. The fraction is empty or a
+// point with one to three digits, and the zone is Z or ±hh:mm.
 const ISO_INSTANT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})((?:\.\d{1,3})?)(Z|[+-]\d{2}:\d{2})$/;
 
 const MINUTES_IN_A_DAY = 1440;
@@ -40,8 +39,8 @@ function digits(value: number, count: number): string {
   return String(value).padStart(count, "0");
 }
 
-// The canonical form of an ISO instant, or undefined when the text is none: no such day or time,
-// no zone, finer than a millisecond, or a year outside 0001 to 9999 once it is in UTC.
+// The canonical form of an ISO instant, or undefined when the text is not one. That covers no such
+// day or time, no zone, finer than a millisecond, or a year outside 0001 to 9999 once in UTC.
 export function canonicalInstantOf(text: string): string | undefined {
   const match = ISO_INSTANT.exec(text);
   if (match === null) {
@@ -78,8 +77,8 @@ export function isCanonicalInstant(text: string): boolean {
 
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
-// The day on which a spec was accessed is no instant, so it has no canonical form of an instant. It
-// is a valid calendar date in the ISO form, YYYY-MM-DD.
+// The day a spec was accessed is not an instant, so it has no instant's canonical form. It is a
+// valid calendar date in ISO form, YYYY-MM-DD.
 export function isCalendarDate(text: string): boolean {
   const match = ISO_DATE.exec(text);
   if (match === null) {
@@ -91,8 +90,8 @@ export function isCalendarDate(text: string): boolean {
 
 const MILLISECONDS_IN_A_DAY = 86_400_000;
 
-// A time that is stored is in the canonical form, and a wait is a whole number of milliseconds, so
-// anything else is a fault of the caller.
+// A stored time is in canonical form, and a wait is a whole number of milliseconds, so anything
+// else is the caller's fault.
 export class InstantArithmeticError extends Error {
   constructor() {
     super("A later instant is counted from an instant in the canonical form, by whole milliseconds that are not negative, and up to the year 9999.");
@@ -100,8 +99,8 @@ export class InstantArithmeticError extends Error {
   }
 }
 
-// The time from which a create may be tried again is a number of milliseconds after a stored time.
-// Both are in the canonical form, where a later instant is a greater text.
+// The time from which a create may be retried is a number of milliseconds after a stored time. Both
+// are in canonical form, where a later instant is a greater text.
 export function instantAfter(canonical: string, milliseconds: number): string {
   const match = isCanonicalInstant(canonical) ? ISO_INSTANT.exec(canonical) : null;
   if (match === null || !Number.isInteger(milliseconds) || milliseconds < 0) {

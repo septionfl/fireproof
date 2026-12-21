@@ -12,17 +12,17 @@ import planC from "./fixtures/plan-c.json";
 import usCore311 from "./specs/us-core/StructureDefinition-us-core-medicationrequest-3.1.1.json";
 import usCore610 from "./specs/us-core/StructureDefinition-us-core-medicationrequest-6.1.0.json";
 
-// docs/PROVENANCE.md: the package of each bundled US Core file, and the day of the download.
+// docs/PROVENANCE.md: each bundled US Core file's package, and its download date.
 const US_CORE_PACKAGES = "https://packages.fhir.org/hl7.fhir.us.core/";
 const US_CORE_DOWNLOADED = "2026-12-09";
 
 const REQUESTER = "MedicationRequest.requester";
 
-// Seven synthetic artifacts, one for each verdict that the demo shows. The loader of the sample
-// imports it with the origin BUNDLED, which makes the attested run of case-t simulated evidence.
-// Its time is a UTC timestamp. The definitions and the artifacts are JSON modules that every call
-// shares, so the caller gets a copy. A caller that changed its bundle would otherwise change the
-// sample of everyone after it.
+// Seven synthetic artifacts, one per verdict that the demo shows. The sample loader imports it with
+// the origin BUNDLED, which makes case-t's attested run simulated evidence. Its time is a UTC
+// timestamp. The definitions and the artifacts are JSON modules that every call shares, so the
+// caller gets a copy. Otherwise a caller that changed its bundle would change the sample for every
+// later caller.
 export function buildSampleBundle(): AssessmentBundle {
   const usCore = normalizeSnapshot(usCore610).canonical;
   const caseT = normalizeSnapshot(CASE_T.target.structureDefinition).canonical;
@@ -48,7 +48,7 @@ export function buildSampleBundle(): AssessmentBundle {
         source: { structureDefinition: usCore311, sourceUrl: `${US_CORE_PACKAGES}3.1.1`, accessedAt: US_CORE_DOWNLOADED },
         target: { structureDefinition: usCore610, sourceUrl: `${US_CORE_PACKAGES}6.1.0`, accessedAt: US_CORE_DOWNLOADED },
       },
-      // The pair of Case T is added when its profile is another one.
+      // Case T's pair is added when its profile is a different one.
       ...(caseT === usCore ? [] : [{ synthetic: CASE_T.mode === "SYNTHETIC", source: CASE_T.source, target: CASE_T.target }]),
     ],
     artifacts: [

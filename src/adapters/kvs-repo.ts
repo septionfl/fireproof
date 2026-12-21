@@ -34,8 +34,8 @@ import {
 import type { SpecSnapshot } from "../engine/types";
 import { KeyExistsError, type KvLike } from "./kv-types";
 
-// The key is the whole KVS key, prefix included, because that is where the value has to be looked
-// at. The value can be anything, so it stays out of the message and out of the error log.
+// The key is the full KVS key, prefix included, because that is where someone has to look at the
+// value. The value can be anything, so it stays out of the message and the error log.
 export class StoredValueError extends RepositoryError {
   constructor(key: string) {
     super(key, `The value stored under ${key} is not one that this version of the app writes.`);
@@ -43,9 +43,9 @@ export class StoredValueError extends RepositoryError {
   }
 }
 
-// KVS itself failed. Its error says nothing of the key that the call was for, so it is kept as the
-// cause of an error that does, and the resolver maps that one like any other error without a
-// mapping of its own. The key is the whole KVS key, as for a StoredValueError.
+// KVS itself failed. Its error does not name the key that the call was for, so it becomes the cause
+// of an error that does. The resolver maps that error like any other error without its own mapping.
+// The key is the full KVS key, as in StoredValueError.
 export class StorageError extends RepositoryError {
   constructor(key: string, cause: unknown) {
     super(key, `KVS failed at ${key}.`);
@@ -74,9 +74,9 @@ async function setInKvs(kv: KvLike, key: string, value: unknown, opts?: { failIf
   }
 }
 
-// KVS is outside the app, so a value that is read from it passes its schema before the app uses it.
-// The schemas of the records are in src/app/types.ts, because both repositories check with them
-// what they are given to store.
+// KVS is outside the app, so a value read from it must pass its schema before the app uses it. The
+// record schemas live in src/app/types.ts, because both repositories also use them to check what
+// they are asked to store.
 const LoggedIdSchema = z.string();
 const HeadSchema = z.int().positive();
 
@@ -90,17 +90,17 @@ function parseStored<T>(key: string, stored: unknown, schema: z.ZodType<T>): T {
 
 // A project whose generation key was never written is in this generation.
 const INITIAL_GENERATION = "initial";
-// A reset writes 128 random bits, which are 32 hexadecimal digits, in lower case as
-// randomBytes(16).toString("hex") gives them. Nothing else is a generation, so a key that holds
-// anything else was not written by a reset.
+// A reset writes 128 random bits as 32 lower-case hex digits, the form that
+// randomBytes(16).toString("hex") gives. Nothing else is a generation, so a key holding anything
+// else was not written by a reset.
 const RESET_GENERATION = /^[0-9a-f]{32}$/;
 const GenerationSchema = z.union([z.literal(INITIAL_GENERATION), z.string().regex(RESET_GENERATION)]);
 // This many slots of one log are read at the same time.
 const SLOT_READS_AT_ONCE = 10;
-// After a slot that another writer took, the next one is tried, this many times.
+// How many times the next slot is tried after another writer took one.
 const TRIES_AFTER_A_TAKEN_SLOT = 5;
-// A log has this many slots for each record that it may list, so that the slots of writes that
-// failed do not use it up.
+// A log has this many slots per record that it may list, so slots left by failed writes do not use
+// it up.
 const SLOTS_FOR_EACH_RECORD = 2;
 
 function generationKeyOf(projectId: string): string {
@@ -111,9 +111,9 @@ function prefixOf(projectId: string, generation: string): string {
   return `v1:p:${projectId}:g${generation}:`;
 }
 
-// A record, the name of the key it is stored under, and what makes a stored value the record of
-// that key. A value that passes its schema can still be the record of another key, and an update
-// that took its revision number from such a record would write past a gap that no reader crosses.
+// A record, the name of its key, and what makes a stored value that key's record. A value can pass
+// its schema and still be another key's record. An update that took its revision number from such a
+// record would write past a gap that no reader crosses.
 type RecordKey<T> = { name: string; schema: z.ZodType<T>; isRecordOfKey: (stored: T) => boolean };
 
 function specAt(hash: string): RecordKey<SpecSnapshot> {
@@ -144,11 +144,11 @@ function findingAt(id: string, revision: number): RecordKey<Finding> {
   };
 }
 
-// A log of the ids of the records in one list, and the records that the ids stand for. An id is
-// logged before its record is written, so an id can be there without a record. An id can also be
-// there with a record of another list, when two requests created one id for two lists at the same
-// time and this list's request lost. belongs tells such a record apart, and it is left out like an
-// id without a record: of the list, and of the count that the limit applies to.
+// A log of the record ids in one list, and the records they stand for. An id is logged before its
+// record is written, so an id can exist without a record. An id can also point to another list's
+// record: two requests created one id for two lists at once, and this list's request lost. belongs
+// tells such a record apart. It is left out like an id without a record, both from the list and
+// from the count that the limit applies to.
 type IdLog<T> = {
   name: string;
   maxRecords: number;
@@ -159,16 +159,14 @@ type IdLog<T> = {
 };
 
 // The records of one generation of a project. Records, revisions and log slots are written once,
-// each under a key of its own, and nothing is written over or deleted. Only a head is written
-// again, and a head is a hint. The prefix never changes. An operation that has begun therefore
-// writes every key into the generation it began in, also when the repository is reset before the
-// operation has finished.
+// each under its own key, and nothing is overwritten or deleted. Only a head is written again, and
+// a head is only a hint. The prefix never changes. So an operation writes every key into the
+// generation it began in, even when the repository is reset before the operation finishes.
 class GenerationRecords implements Omit<Repository, "reset" | "assertGenerationIsActive"> {
   private readonly kv: KvLike;
   private readonly prefix: string;
-  // What this request has read or written in this generation, by key. A key that was absent is not
-  // kept, because another request can write it. A head that is kept can be behind, as a head can be
-  // anyway.
+  // What this request has read or written in this generation, by key. An absent key is not kept,
+  // because another request can write it. A kept head can be behind, as any head can.
   private readonly seen = new Map<string, unknown>();
   // Reads that KVS has not answered yet. A second reader of the key waits for the same answer.
   private readonly readsUnderWay = new Map<string, Promise<unknown>>();
@@ -247,9 +245,9 @@ class GenerationRecords implements Omit<Repository, "reset" | "assertGenerationI
     return this.appendRevision(name, next, expectedRevision === null ? this.findingLogOf(finding.assessmentId) : undefined);
   }
 
-  // The run itself is in the slot, and a finding has at most 200 of them. A run has no id, so
-  // nothing can show that it is in the log already: every append takes a slot, also when the slot
-  // that it lost holds an equal run.
+  // The slot holds the run itself, and a finding has at most 200 runs. A run has no id, so nothing
+  // shows that it is already in the log. Every append takes a slot, even when the slot it lost
+  // holds an equal run.
   async appendCheckRun(findingId: string, run: CheckRun): Promise<void> {
     const log = KEYS.checkRunLog(findingId);
     const put = storedFormOf(log, run, CheckRunSchema);
@@ -302,8 +300,8 @@ class GenerationRecords implements Omit<Repository, "reset" | "assertGenerationI
     };
   }
 
-  // The first write under a hash stays. A later put of the same content changes nothing, and other
-  // content under the same hash is refused (the content that was stored first is the one in use).
+  // The first write under a hash stays. A later put of the same content changes nothing. Other
+  // content under the same hash is refused; the content stored first is the one in use.
   private async putUnderHash<T>(at: RecordKey<T>, record: T): Promise<void> {
     const put = storedFormOf(at.name, record, at.schema);
     if (!(await this.writeOnce(at.name, put))) {
@@ -315,8 +313,8 @@ class GenerationRecords implements Omit<Repository, "reset" | "assertGenerationI
   // forward from it. Nothing is written here.
   private async latestRevision<T>(record: string, at: (revision: number) => RecordKey<T>): Promise<T | undefined> {
     let revision = (await this.read(`${record}:head`, HeadSchema)) ?? 1;
-    // For a record whose head is up to date, which is the usual case, asking for the next revision
-    // at the same time saves a round trip.
+    // Usually a record's head is up to date, so asking for the next revision at the same time saves
+    // a round trip.
     let [latest, next] = await Promise.all([this.readRecord(at(revision)), this.readRecord(at(revision + 1))]);
     if (latest === undefined) {
       return undefined;
@@ -329,8 +327,8 @@ class GenerationRecords implements Omit<Repository, "reset" | "assertGenerationI
     return latest;
   }
 
-  // A new record is logged before it is written, so that a record that exists is always in its
-  // list. The size is checked first, so that a record that cannot be stored leaves no log entry.
+  // A new record is logged before it is written, so every existing record is in its list. The size
+  // is checked first, so a record that cannot be stored leaves no log entry.
   private async appendRevision<T extends { id: string; revision: number }>(name: string, next: T, logOfNewRecord: IdLog<T> | undefined): Promise<T> {
     assertFitsInOneValue(name, next);
     if (logOfNewRecord !== undefined) {
@@ -343,9 +341,9 @@ class GenerationRecords implements Omit<Repository, "reset" | "assertGenerationI
     return next;
   }
 
-  // An id that is in the log already takes no second slot, so an import that fails after this step
-  // can be repeated. The limit counts the other ids whose record is in the list, also when this id
-  // is in the log, because a slot that a failed import left is no place in the list.
+  // An id already in the log takes no second slot, so an import that fails after this step can be
+  // repeated. Even when this id is logged, the limit counts only the other ids whose record is in
+  // the list. A slot left by a failed import holds no place in the list.
   private async logOnce<T>(log: IdLog<T>, id: string): Promise<void> {
     const logged = await this.readLog(log.name, LoggedIdSchema);
     const otherIds = [...new Set(logged)].filter((loggedId) => loggedId !== id);
@@ -358,9 +356,9 @@ class GenerationRecords implements Omit<Repository, "reset" | "assertGenerationI
     }
   }
 
-  // What logOnce and appendAt would refuse, asked before anything is written. A record that the
-  // list has needs neither a place nor a slot, and an id that a failed write left in the log needs
-  // a place and no slot. The slots are counted as they are, taken by whatever id.
+  // What logOnce and appendAt would refuse, checked before anything is written. A record already in
+  // the list needs neither a place nor a slot. An id that a failed write left in the log needs a
+  // place but no slot. Slots are counted as they are, whichever id took them.
   private async assertRoomFor<T>(log: IdLog<T>, ids: string[]): Promise<void> {
     const slots = await this.readLog(log.name, LoggedIdSchema);
     const logged = await Promise.all([...new Set(slots)].map(async (id) => ({ id, first: await log.firstOf(id) })));
@@ -372,17 +370,17 @@ class GenerationRecords implements Omit<Repository, "reset" | "assertGenerationI
     }
   }
 
-  // A list gives an id once, also when the id is in two slots, and leaves out an id whose record
-  // was never written or belongs to another list.
+  // A list gives an id once, even when the id is in two slots. It leaves out an id whose record was
+  // never written or belongs to another list.
   private async recordsListedIn<T>(log: IdLog<T>): Promise<T[]> {
     const ids = [...new Set(await this.readLog(log.name, LoggedIdSchema))];
     const latestRecords = await Promise.all(ids.map((id) => log.latestOf(id)));
     return latestRecords.filter((record) => record !== undefined).filter((record) => log.belongs(record));
   }
 
-  // The head of a log says how long the log was when its last writer finished. Reading one slot
-  // more shows that the log ends there, and when that slot is taken the head was behind and the
-  // search goes on. At most ten slots at a time.
+  // A log's head says how long the log was when its last writer finished. Reading one more slot
+  // shows that the log ends there. If that slot is taken, the head was behind and the search goes
+  // on, at most ten slots at a time.
   private async readLog<T>(log: string, schema: z.ZodType<T>): Promise<T[]> {
     const entries: T[] = [];
     let readUpTo = ((await this.read(`${log}:head`, HeadSchema)) ?? 0) + 1;
@@ -404,9 +402,9 @@ class GenerationRecords implements Omit<Repository, "reset" | "assertGenerationI
     }
   }
 
-  // For an append that needs the end of a log and not its entries. One slot after the head shows
-  // that the head is right, which is the usual case. When that slot is taken the head was behind,
-  // and the search goes on ten slots at a time, as readLog reads.
+  // For an append that needs the end of a log, not its entries. Reading the slot after the head
+  // shows that the head is right, which is the usual case. If that slot is taken, the head was
+  // behind, and the search goes on ten slots at a time, as in readLog.
   private async endOf(log: string): Promise<number> {
     let end = (await this.read(`${log}:head`, HeadSchema)) ?? 0;
     let slotCount = 1;
@@ -422,10 +420,9 @@ class GenerationRecords implements Omit<Repository, "reset" | "assertGenerationI
     }
   }
 
-  // Two writers that reach for the same slot both keep their entry, because the one that comes
-  // second goes to the next slot. When the slot that was lost holds the entry already, another
-  // request is logging the same id. The id is in the log then, and no other slot is taken, also
-  // when none is left.
+  // Two writers that reach for the same slot both keep their entry, because the second one moves to
+  // the next slot. If the lost slot already holds the entry, another request is logging the same
+  // id. The id is then in the log, and no other slot is taken, even when none is left.
   private async appendAt(
     log: string,
     firstSlot: number,
@@ -468,8 +465,8 @@ class GenerationRecords implements Omit<Repository, "reset" | "assertGenerationI
     return (await this.exists(name)) ? this.readExisting(name, schema) : undefined;
   }
 
-  // A schema gives an artifact resource back as it is, so the value is copied first: what the
-  // caller gets is then never what this request keeps.
+  // A schema returns an artifact resource as it is, so the value is copied first. The caller then
+  // never gets the object that this request keeps.
   private async readExisting<T>(name: string, schema: z.ZodType<T>): Promise<T> {
     const key = this.prefix + name;
     return parseStored(key, structuredClone(await this.stored(key)), schema);
@@ -521,9 +518,9 @@ class GenerationRecords implements Omit<Repository, "reset" | "assertGenerationI
   }
 }
 
-// The id of a new generation comes from the caller, which draws 128 random bits. For the one value
-// that a reset writes: an id that openKvsRepository would not read back would lock the project out
-// of its data. An id that passes is 32 characters, which is within the size limit of a value.
+// The caller draws the new generation's id from 128 random bits. A reset writes only this one
+// value, and an id that openKvsRepository would not read back would lock the project out of its
+// data. An id that passes has 32 characters, which is within a value's size limit.
 async function writeNewGeneration(kv: KvLike, projectId: string, newGeneration: () => string): Promise<string> {
   const key = generationKeyOf(projectId);
   const generation = newGeneration();
@@ -540,8 +537,8 @@ async function activeGenerationOf(kv: KvLike, projectId: string): Promise<string
   return stored === undefined ? INITIAL_GENERATION : parseStored(key, stored, GenerationSchema);
 }
 
-// What a request wrote counts when the generation that it wrote into is still the one of the
-// project. The key is read again each time, so the answer is as late as the call.
+// A request's writes count while the generation it wrote into is still the project's generation.
+// The key is read again on each call, so the answer is as current as the call.
 async function assertGenerationIs(kv: KvLike, projectId: string, generation: string): Promise<void> {
   if ((await activeGenerationOf(kv, projectId)) !== generation) {
     const key = generationKeyOf(projectId);
@@ -551,15 +548,14 @@ async function assertGenerationIs(kv: KvLike, projectId: string, generation: str
 
 // A reset that does not read the old generation. It works when the generation key holds a value
 // that openKvsRepository refuses, which a reset through an open repository could never reach. The
-// old records stay where they are, under a prefix that no later request reads. A reset is a write
-// operation too, and the generation that it is bound to is the one that it wrote, so the key is
-// read once the write is done.
+// old records stay under a prefix that no later request reads. A reset is also a write operation,
+// bound to the generation it wrote. So the key is read after the write.
 export async function resetKvsRepository(kv: KvLike, projectId: string, newGeneration: () => string): Promise<void> {
   const generation = await writeNewGeneration(kv, projectId, newGeneration);
   await assertGenerationIs(kv, projectId, generation);
 }
 
-// A request works in the generation that was active when it began, also when another request resets
+// A request works in the generation that was active when it began, even when another request resets
 // in the meantime. After its own reset it works in the new one.
 export class KvsRepository implements Repository {
   private readonly kv: KvLike;
@@ -652,9 +648,9 @@ export class KvsRepository implements Repository {
   }
 }
 
-// A project whose generation key was never written is in the generation "initial", and opening
-// writes nothing, so two first requests at the same time work on the same data. The generation is
-// read once, here.
+// A project whose generation key was never written is in generation "initial". Opening writes
+// nothing, so two concurrent first requests work on the same data. The generation is read once,
+// here.
 export async function openKvsRepository(kv: KvLike, projectId: string, newGeneration: () => string): Promise<KvsRepository> {
   return new KvsRepository(kv, projectId, await activeGenerationOf(kv, projectId), newGeneration);
 }

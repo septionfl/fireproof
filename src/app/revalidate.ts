@@ -51,8 +51,8 @@ async function specPairOf(repo: Repository, assessment: Assessment, profileCanon
   return source === undefined || target === undefined ? undefined : { source, target };
 }
 
-// It reads only, and the verdict is the one that evaluateFinding computes now, as in the view of
-// the assessment. What does not depend on each other is read at the same time.
+// It only reads, and the verdict is the one that evaluateFinding computes now, as in the assessment
+// view. Independent reads run at the same time.
 export async function getFindingState(
   deps: AppDeps,
   findingId: string,
@@ -86,16 +86,16 @@ function passesTheComplexityCheck(input: unknown): boolean {
   }
 }
 
-// The check works on a copy of its own from its first step, so nothing that the caller does to its
-// object while the check waits for the repository reaches what is hashed, checked or stored. A
-// value that the complexity check refuses is not copied: it is no resource, and the error says so
-// once the claim has been read and tells of which type it has to be.
+// The check works on its own copy from its first step. So nothing the caller does to its object
+// while the check waits for the repository reaches what is hashed, checked or stored. A value that
+// the complexity check refuses is not copied, because it is not a resource. The error says so once
+// the claim has been read, and names the type it must have.
 function ownCopyOfRevision(input: unknown): unknown {
   return passesTheComplexityCheck(input) ? ownCopyOf(input) : undefined;
 }
 
-// The type in the text is the one that the element id of the claim begins with, so it holds nothing
-// of the revision. The CI gate validates what it is sent with it before its first write.
+// The type in the text is the one that the claim's element id begins with, so it holds nothing of
+// the revision. The CI gate uses it to validate what it is sent before its first write.
 export function revisionOfType(copy: unknown, resourceType: string): ArtifactRevision {
   if (!isPlainObject(copy) || copy.resourceType !== resourceType || new TextEncoder().encode(JSON.stringify(copy)).length > MAX_REVISION_BYTES) {
     throw new InputError(`Revision must be a ${resourceType} resource.`);
@@ -106,9 +106,9 @@ export function revisionOfType(copy: unknown, resourceType: string): ArtifactRev
 type Checked = { evidence: EvidenceRecord; run: CheckRun };
 type CheckStamp = { actor: Actor; at: string };
 
-// The observation is evidence of a server check by this evaluator, bound to the target spec and to
-// the constraint it was made against. An observation of INVALID_SHAPE is stored too. The run says
-// which evidence the execution gave, and how the observation relates to the target rule.
+// The observation is evidence of this evaluator's server check, bound to the target spec and the
+// constraint it was made against. An observation of INVALID_SHAPE is stored too. The run says which
+// evidence the execution gave, and how the observation relates to the target rule.
 function checkOf(claim: Claim, target: SpecSnapshot, constraint: ElementConstraint, revision: ArtifactRevision, stamp: CheckStamp): Checked {
   const { assessment, mapping } = claim;
   const proven = runTargetedCheck(revision.resource, constraint);
@@ -142,10 +142,10 @@ function checkOf(claim: Claim, target: SpecSnapshot, constraint: ElementConstrai
 
 type ChangedFinding = { before: Finding; recorded: Finding };
 
-// The findings of the artifact whose verdict the check changes: the verdict is computed from the
-// new revision and the evidence that will be stored, and where it is not the recorded one, the
-// finding gets it recorded, at the revision that the repository will give it. A mapping whose
-// finding is not stored is left out, as it is in the view.
+// The artifact's findings whose verdict the check changes. The verdict is computed from the new
+// revision and the evidence that will be stored. Where it differs from the recorded one, the
+// finding records it, at the revision that the repository will give it. A mapping whose finding is
+// not stored is left out, as in the view.
 function changedFindingsOf(
   assessment: Assessment,
   findings: (Finding | undefined)[],
@@ -167,18 +167,22 @@ function changedFindingsOf(
   });
 }
 
-// The order of the writes keeps what is shown consistent: the verdict that is shown is computed
-// from the committed assessment and the stored evidence, so the artifact, the run and the evidence
-// are written before the assessment points at the new revision, and the history comes last. When
-// the write of a finding fails, the view is still right and marks the finding as stale.
-// Everything is read and computed before the first write, and every limit that this shows is
+// The write order keeps what is shown consistent. The shown verdict is computed from the committed
+// assessment and the stored evidence. So the artifact, the run and the evidence are written before
+// the assessment points at the new revision, and the history comes last. If a finding's write
+// fails, the view is still right and marks the finding as stale.
+//
+// Everything is read and computed before the first write, and every limit that this reveals is
 // checked there. That is why the findings are computed here and not by runAssessment after the
-// writes; what is written is the same. What is returned is read again after the last write. Another
-// request may have written between the reads of this one and its end, and the answer says what is
-// stored, not what this request had planned. What was written and read is of the generation that
-// this request began in, so the check asks at its end whether the project was reset meanwhile. The
-// caller names the revision of the artifact that it read. When another writer has replaced it,
-// nothing is written: a revision would replace, and a check would judge, an artifact that the
+// writes; what is written is the same.
+//
+// What is returned is read again after the last write. Another request may have written between
+// this one's reads and its end. The answer says what is stored, not what this request had planned.
+// What was written and read belongs to the generation that this request began in. So the check asks
+// at its end whether the project was reset meanwhile.
+//
+// The caller names the artifact revision that it read. If another writer has replaced it, nothing
+// is written. Otherwise a revision would replace, and a check would judge, an artifact that the
 // caller did not read.
 function assertHoldsTheArtifactRead(assessment: Assessment | undefined, assessmentId: string, findingId: string, expectedArtifactHash: string): void {
   if (assessment?.mappings.find((candidate) => candidate.findingId === findingId)?.artifactHash !== expectedArtifactHash) {
@@ -221,9 +225,8 @@ export async function runCheck(deps: AppDeps, findingId: string, actor: Actor, n
     throw new NotFoundError(`A specification or the artifact revision of finding ${findingId} is not stored.`);
   }
 
-  // A check runs when the target rule is one that the engine evaluates. For a rule that it does not
-  // evaluate, a new revision still becomes the revision of the artifact; without one there is
-  // nothing to do.
+  // A check runs when the engine evaluates the target rule. For a rule it does not evaluate, a new
+  // revision still becomes the artifact's revision; without one there is nothing to do.
   const constraint = resolveConstraint(target, mapping.elementId);
   if (constraint.kind !== "ELEMENT" && newRevision === undefined) {
     throw new InputError("This rule is not supported, so ContextGuard cannot check it.");
@@ -239,8 +242,8 @@ export async function runCheck(deps: AppDeps, findingId: string, actor: Actor, n
     mappings: assessment.mappings.map((candidate) => (candidate.artifactName === artifactName ? { ...candidate, artifactHash: revision.hash } : candidate)),
     revision: assessment.revision + 1,
   };
-  // The check made the history entry, also for a claim of the artifact that was not the one
-  // checked. Only the findings of this artifact were read, so only they can be among the changed.
+  // The check made the history entry, even for an artifact claim that was not the one checked. Only
+  // this artifact's findings were read, so only they can be among the changed.
   const changed = changedFindingsOf(movedAssessment, findings, pairOf, newEvidence === undefined ? storedEvidence : [...storedEvidence, newEvidence], {
     at: stamp.at,
     actor: actor.accountId,
@@ -252,7 +255,7 @@ export async function runCheck(deps: AppDeps, findingId: string, actor: Actor, n
     assertStorable(KEYS.artifact(revision.hash), revision, ArtifactRevisionSchema);
   }
   if (newEvidence !== undefined) {
-    // The repository knows the slots that the log of this artifact has left.
+    // The repository knows how many slots this artifact's log has left.
     await repo.assertRoomForEvidence(assessment.id, artifactName, [newEvidence.id]);
     assertStorable(KEYS.evidence(newEvidence.id), newEvidence, EvidenceRecordSchema);
   }
@@ -277,9 +280,9 @@ export async function runCheck(deps: AppDeps, findingId: string, actor: Actor, n
   if (newRevision !== undefined) {
     await repo.putArtifact(revision);
   }
-  // Every execution is recorded, also one whose evidence was stored already. The run is written
+  // Every execution is recorded, even one whose evidence was already stored. The run is written
   // before its evidence. A check that stops between the two leaves a run without evidence, which
-  // changes no verdict; the other order would leave evidence that can make a finding VERIFIED or
+  // changes no verdict. The other order would leave evidence that can make a finding VERIFIED or
   // CONFLICT with no run to show for it.
   if (checked !== undefined) {
     await repo.appendCheckRun(findingId, checked.run);
@@ -300,11 +303,11 @@ export async function runCheck(deps: AppDeps, findingId: string, actor: Actor, n
   return stored.state;
 }
 
-// A finding is resolved by a check, and not by the status of its work item in Jira, when a run that
-// is later than the work item passed for the artifact revision, the target spec and the target
-// constraint that the finding has now, with this version of the evaluator, and the finding is in
-// the group "Evidence still valid". Both times are stored in the canonical form, where a later
-// instant is a greater text and the same instant is the same text.
+// A check resolves a finding, not its work item's status in Jira. That happens when a run later
+// than the work item passed with this evaluator version, for the finding's current artifact
+// revision, target spec and target constraint. The finding must also be in the group "Evidence
+// still valid". Both times are stored in canonical form, where a later instant is a greater text
+// and the same instant is the same text.
 export function closedByCheckAfterWorkItem(state: FindingState, checkRuns: CheckRun[]): boolean {
   const { remediation } = state.finding;
   const { live } = state;

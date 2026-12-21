@@ -24,7 +24,7 @@ export class SiteUrlUnavailable extends Error {
 
 type Answer = { ok: boolean; status: number; json(): Promise<unknown> };
 
-// Asked as the app: the GraphQL gateway of Atlassian, and GET /rest/api/3/serverInfo of Jira.
+// Asked as the app: Atlassian's GraphQL gateway, and Jira's GET /rest/api/3/serverInfo.
 // gatewayGaveNoSite lets a log show which source the site came from.
 export type SiteSources = {
   requestGraph: (query: string, variables: Record<string, unknown>) => Promise<Answer>;
@@ -47,8 +47,8 @@ const GatewayAnswerSchema = z.object({
 });
 const ServerInfoSchema = z.object({ baseUrl: z.string().regex(BASE_URL) });
 
-// An answer that is no success, or a request that throws, is a failure of the source and not of the
-// sync: the other source is asked, and the failure reaches the log.
+// An unsuccessful answer, or a request that throws, is the source's failure and not the sync's. The
+// other source is asked, and the failure reaches the log.
 async function bodyOf(request: () => Promise<Answer>): Promise<{ body: unknown } | { failure: SourceFailure }> {
   try {
     const answer = await request();
@@ -79,9 +79,9 @@ async function siteOfJira(serverInfo: SiteSources["serverInfo"]): Promise<Found>
   return answer.success ? { url: answer.data.baseUrl.toLowerCase() } : { failure: { reason: "NO_BASE_URL" } };
 }
 
-// A function of a connector is not given the site, only the cloud id. So the GraphQL gateway is
-// asked for the host name of the cloud id, and then Jira for its base URL. Neither is egress, and
-// neither needs a scope that the app lacks.
+// A connector function gets only the cloud id, not the site. So the GraphQL gateway is asked for
+// the cloud id's host name, and then Jira for its base URL. Neither is egress, and neither needs a
+// scope that the app lacks.
 export async function siteUrlOf({ requestGraph, serverInfo, gatewayGaveNoSite }: SiteSources, cloudId: string | undefined): Promise<string> {
   const ofTheGateway = await siteOfTheGateway(requestGraph, cloudId);
   if ("url" in ofTheGateway) {

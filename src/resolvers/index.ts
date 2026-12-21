@@ -9,7 +9,7 @@ import { openKvsRepository, resetKvsRepository } from "../adapters/kvs-repo";
 import { newCiToken } from "../ci/tokens";
 import { HANDLERS, type HandlerDeps } from "./handlers";
 
-// The generation of a project is 128 random bits, as 32 lower-case hex digits.
+// A project's generation is 128 random bits, as 32 lower-case hex digits.
 function newGeneration(): string {
   return randomBytes(16).toString("hex");
 }
@@ -17,8 +17,8 @@ function newGeneration(): string {
 const deps: HandlerDeps = {
   repoFor: (projectId) => openKvsRepository(kvsAsKvLike, projectId, newGeneration),
   resetProject: (projectId) => resetKvsRepository(kvsAsKvLike, projectId, newGeneration),
-  // asUser: Jira answers for the person who is looking at the page, so the permissions are theirs.
-  // assumeTrustedRoute does not validate; the client checks every value that it puts into a path.
+  // asUser: Jira answers for the person looking at the page, so the permissions are theirs.
+  // assumeTrustedRoute does not validate; the client checks every value it puts into a path.
   jira: createJiraClient((path, init) =>
     api.asUser().requestJira(assumeTrustedRoute(path), {
       method: init?.method ?? "GET",
@@ -28,7 +28,7 @@ const deps: HandlerDeps = {
   ),
   now: () => new Date().toISOString(),
   newKey: () => randomBytes(6).toString("hex"),
-  // The key of the web trigger in manifest.yml. Its URL is the same for every project.
+  // The web trigger's key in manifest.yml. Its URL is the same for every project.
   ci: { kv: kvsAsKvLike, gateUrl: () => webTrigger.getUrl("contextguard-ci-gate"), newToken: newCiToken },
 };
 

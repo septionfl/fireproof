@@ -1,9 +1,8 @@
 // This file is the contract of what ContextGuard evaluates. A change to it needs a new
-// REGISTRY_VERSION.
-// The Settings screen reads the registry from this file, and a module that the frontend uses must
-// not reach node:*, also through a type import. So nothing here may import canonical.ts. The
-// lookups hash an expression and are in registry.ts. rule has the fields of ConditionalRule,
-// read-only. resolveConstraint copies it into the constraint.
+// REGISTRY_VERSION. The Settings screen reads the registry from this file, and a module that the
+// frontend uses must not reach node:*, not even through a type import. So nothing here may import
+// canonical.ts. The lookups hash an expression, so they live in registry.ts. rule has
+// ConditionalRule's fields, read-only. resolveConstraint copies it into the constraint.
 export type SupportedInvariant = {
   readonly profileCanonical: string;
   readonly key: string;
@@ -20,7 +19,7 @@ export type SupportedInvariant = {
 };
 
 // The representation comes from the base FHIR element (base.max "1" is SINGLE, anything else is
-// ARRAY), so it is set here and not read from max in the profile.
+// ARRAY). So it is set here and not read from the profile's max.
 export type SupportedClaim = {
   readonly profileCanonical: string;
   readonly elementId: string;
@@ -47,8 +46,8 @@ export const SUPPORTED_INVARIANTS: readonly SupportedInvariant[] = [
       invariantKey: "us-core-21",
       field: "intent",
       values: ["order", "original-order", "reflex-order", "filler-order", "instance-order"],
-      // The codes of the required binding of MedicationRequest.intent in FHIR R4. The bundled 6.1.0
-      // profile lists the same eight in the short text of that element.
+      // The codes of MedicationRequest.intent's required binding in FHIR R4. The bundled 6.1.0
+      // profile lists the same eight in that element's short text.
       validValues: ["proposal", "plan", "order", "original-order", "reflex-order", "filler-order", "instance-order", "option"],
     },
   },
@@ -74,9 +73,9 @@ export const SUPPORTED_CLAIMS: readonly SupportedClaim[] = [
 ];
 
 // The process shares one registry, and every constraint hash is made from it. A caller that changed
-// an entry, for example by sorting validValues for display, would give every later constraint
-// another hash, and stored evidence would stop matching. The read-only types do not stop a caller
-// that gets around them, so the values are frozen too, with the arrays inside the entries.
+// an entry, for example by sorting validValues for display, would change every later constraint's
+// hash. Stored evidence would then stop matching. The read-only types do not stop a caller that
+// gets around them, so the values are frozen too, including the arrays inside the entries.
 function freezeDeep(value: unknown): void {
   if (typeof value === "object" && value !== null) {
     Object.values(value).forEach(freezeDeep);

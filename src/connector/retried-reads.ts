@@ -2,12 +2,12 @@ import type { KvLike } from "../adapters/kv-types";
 
 export type Pause = (ms: number) => Promise<void>;
 
-// A read of Forge storage can fail for a moment, with HTTP 503, or with HTTP 429 when the
-// installation is over its read limit, and a read soon after can pass.
+// A Forge storage read can fail for a moment, with HTTP 503, or with HTTP 429 when the installation
+// is over its read limit. A read soon after can pass.
 const TRIES = 3;
 const PAUSE_BETWEEN_TRIES_MS = 200;
 
-// The error of the last try is thrown.
+// The last try's error is thrown.
 export function retriedReads(kv: Pick<KvLike, "get">, pause: Pause): Pick<KvLike, "get"> {
   return {
     async get(key) {

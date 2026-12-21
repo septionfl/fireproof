@@ -14,8 +14,8 @@ import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
 
 // The demo of the CI gate is a synthetic bundle that a project admin imports with "Import
-// assessment bundle", and the fixed artifact that "Update artifact and revalidate" takes. Stage B
-// sends the same artifact with a POST.
+// assessment bundle", and the fixed artifact that "Update artifact and revalidate" takes. The
+// artifact gate sends the same artifact with a POST.
 const BUNDLE = readFileSync(new URL("../../examples/pipeline-demo/bundle.json", import.meta.url), "utf8");
 const FIXED_ARTIFACT = readFileSync(new URL("../../examples/pipeline-demo/release-order.fixed.json", import.meta.url), "utf8");
 // The artifact of release-order before the fix, as a file that a repository of a pipeline can hold.
@@ -47,7 +47,7 @@ type Demo = {
   assessmentId: string;
   releaseOrder: string;
   gate: () => Promise<string>;
-  // Stage B: what the pipeline sends, and what is stored of the checks of a finding.
+  // The artifact gate: what the pipeline sends, and what is stored of the checks of a finding.
   post: (artifactName: string, resource: unknown) => Promise<string>;
   checkRunsOf: (findingId: string) => Promise<CheckRun[]>;
   // The hash of the artifact of release-order that the screen of its finding shows.
@@ -142,8 +142,8 @@ test("Run check on the stored artifact confirms the conflict, and the fixed arti
   expect(await demo.gate()).toBe("gate-pass");
 });
 
-// Stage B: the pipeline sends the fixed artifact with a POST in place of the revalidation on the
-// page, and the answer is the gate after its check.
+// The artifact gate: the pipeline sends the fixed artifact with a POST in place of the
+// revalidation on the page, and the answer is the gate after its check.
 test("the fixed artifact, sent by the pipeline, passes its check as the CI pipeline and the gate", async () => {
   const demo = await importedDemo();
 

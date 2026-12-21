@@ -29,23 +29,22 @@ import { useIsThere, useWriteModal, type Write, type Writes } from "../writes";
 type Imported = { assessmentId: string; created: boolean };
 
 type Props = {
-  // The one write of the app. writeUnderWay is that write as App draws it.
+  // The app's one write. writeUnderWay is that write as App draws it.
   writes: Writes;
   writeUnderWay: Write | undefined;
   onOpened: (assessmentId: string) => void;
 };
 
-// The content is as wide as the panel of a decision at most, so that its lines stay short on a wide
-// page.
+// The content is at most as wide as a decision panel, so its lines stay short on a wide page.
 const CONTENT = xcss({ maxWidth: "760px" });
 
-// The screen of a project that has no assessment. It has no heading with the name of the app: the
-// page of Jira has that name above the screen.
+// The screen for a project with no assessment. It has no heading with the app's name, because the
+// Jira page shows that name above the screen.
 export function Onboarding({ writes, writeUnderWay, onOpened }: Props) {
   const [sampleFailure, setSampleFailure] = useState<string | undefined>(undefined);
   const isThere = useIsThere();
 
-  // The button belongs to the Onboarding that drew it, and waits for every write of the app.
+  // The button belongs to the Onboarding that drew it, and waits for every app write.
   function loadSample(): void {
     if (!isThere() || writes.underWay !== undefined) {
       return;
@@ -108,14 +107,14 @@ export function Onboarding({ writes, writeUnderWay, onOpened }: Props) {
   );
 }
 
-// The button "Import assessment bundle" and its modal. The page of an assessment has them too, so
-// that a second assessment is made without a reset.
+// The "Import assessment bundle" button and its modal. The assessment page has them too, so a
+// second assessment can be made without a reset.
 export function ImportBundle({ writes, writeUnderWay, onOpened }: Props) {
   const modal = useWriteModal(writes);
   const { session, failure } = modal.drawn;
-  // The text is read when Import is pressed and is not given back to the field as its value: a
-  // bundle can be hundreds of kilobytes, and a value crosses the bridge with every change. It is
-  // kept with the session whose field gave it, so that every modal begins without a text.
+  // The text is read when Import is pressed and is not fed back to the field as its value. A bundle
+  // can be hundreds of kilobytes, and a value crosses the bridge with every change. It is kept with
+  // the session whose field produced it, so every modal starts without a text.
   const typed = useRef({ session: 0, bundleJson: "" });
   const isImporting = writeUnderWay?.kind === "IMPORT";
 

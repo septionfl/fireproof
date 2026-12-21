@@ -6,9 +6,9 @@ modules:
         function: resolver
       render: native
       title: ContextGuard
-  # The panel of a Jira issue. It has a resolver of its own, whose one function reads only, and no
-  # display conditions. Forge needs a label beside the title, and Jira shows both in the head of
-  # the folded panel, so the label says what the panel holds.
+  # A Jira issue's panel. It has its own resolver, whose one function only reads, and no display
+  # conditions. Forge needs a label beside the title, and Jira shows both in the collapsed panel's
+  # header. So the label says what the panel holds.
   jira:issueContext:
     - key: contextguard-issue-panel
       resource: issue-panel-ui
@@ -17,9 +17,9 @@ modules:
       render: native
       title: ContextGuard
       label: Finding status
-  # The Rovo agent. Forge takes at most 30 characters for the name of an agent. The prompt is a
-  # literal block: every sentence and every line of the glossary is in this file as the agent gets
-  # it, and tests/rovo/manifest.test.ts holds the glossary to the tables of the engine.
+  # The Rovo agent. Forge takes at most 30 characters for an agent's name. The prompt is a literal
+  # block: every sentence and every glossary line is in this file as the agent gets it.
+  # tests/rovo/manifest.test.ts holds the glossary to the engine's tables.
   rovo:agent:
     - key: contextguard-assistant
       name: ContextGuard Assurance Agent
@@ -96,14 +96,13 @@ modules:
           description: >
             The key of the Jira project, in capital letters. Leave it out to
             use the Jira project that is open.
-  # The findings as documents of Teamwork Graph, for Rovo Search and Rovo Chat. The
-  # connector only reads the findings, keeps its own state beside them and takes no
-  # configuration, so it has no form and no validation of a connection. syncFidelity upsert:
-  # a sync sends documents and deletes none, so the document of a finding that
-  # is gone stays until the admin disconnects. replicatesPermissions false: the permissions of a
-  # Jira project are not copied, so every finding is visible to everyone in the workspace; the
-  # admin is shown this at Connect. The icons are files of this repository that GitHub serves,
-  # so they are shown only while the repository is public and has them on master.
+  # The findings as Teamwork Graph documents, for Rovo Search and Rovo Chat. The connector only
+  # reads the findings, keeps its own state beside them and takes no configuration. So it has no
+  # form and no connection validation. syncFidelity upsert: a sync sends documents and deletes none,
+  # so a gone finding's document stays until the admin disconnects. replicatesPermissions false: a
+  # Jira project's permissions are not copied, so every finding is visible to everyone in the
+  # workspace. The admin is shown this at Connect. The icons are files in this repository that
+  # GitHub serves. So they show only while the repository is public and has them on master.
   graph:connector:
     - key: contextguard-connector
       name: ContextGuard
@@ -122,10 +121,10 @@ modules:
       orchestration:
         taskRunner:
           function: connector-task
-  # The CI gate. Static: Forge sends only the outputs below, the function picks one by
-  # its key, and a dynamic web trigger would not be eligible for Runs on Atlassian. The URL is
-  # public and Forge does not authenticate it; the function checks the token of the project.
-  # urlFormat v2, as the reference advises for a new web trigger.
+  # The CI gate. Static: Forge sends only the outputs below, and the function picks one by its key.
+  # A dynamic web trigger would not be eligible for Runs on Atlassian. The URL is public and Forge
+  # does not authenticate it; the function checks the project's token. urlFormat v2, as the
+  # reference advises for a new web trigger.
   webtrigger:
     - key: contextguard-ci-gate
       function: ci-gate
@@ -208,13 +207,13 @@ modules:
   function:
     - key: resolver
       handler: resolvers/index.handler
-    # Forge takes at most 23 characters for the key of a function.
+    # Forge takes at most 23 characters for a function's key.
     - key: rovo-status
       handler: rovo/index.rovoGetAssessmentStatus
     - key: issue-panel
       handler: resolvers/issue-panel.handler
-    # The connector. The task runner has the long budget of the orchestration: the default is
-    # tens of seconds, and a sync reads every project of the site.
+    # The connector. The task runner has the orchestration's long budget: the default is tens of
+    # seconds, and a sync reads every project on the site.
     - key: connector-change
       handler: connector/index.onConnectionChange
     - key: connector-task
@@ -229,11 +228,10 @@ resources:
   - key: issue-panel-ui
     path: src/frontend/issue-panel.tsx
 permissions:
-  # The last three are those of Teamwork Graph. The manifest reference of
-  # Atlassian lists the three as required for graph:connector, and without delete:object:jira
-  # Teamwork Graph refused scheduleOrUpdateTask with HTTP 401 on a tenant. The connector is still
-  # an upsert and calls nothing that deletes a document. It adds no scope of the Jira REST API
-  # and no egress.
+  # The last three are Teamwork Graph's. Atlassian's manifest reference lists the three as required
+  # for graph:connector. Without delete:object:jira, Teamwork Graph refused scheduleOrUpdateTask
+  # with HTTP 401 on a tenant. The connector is still an upsert and calls nothing that deletes a
+  # document. It adds no Jira REST API scope and no egress.
   scopes:
     - read:jira-work
     - write:jira-work

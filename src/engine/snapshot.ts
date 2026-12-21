@@ -39,14 +39,14 @@ export class SpecValidationError extends Error {
   }
 }
 
-// A depth above 25 or more than 50.000 nodes is too complex. The TOO_COMPLEX message names both
+// A depth above 25 or more than 50,000 nodes is too complex. The TOO_COMPLEX message names both
 // numbers, so the two change together.
 const DEFAULT_COMPLEXITY_LIMITS = { maxDepth: 25, maxNodes: 50_000 };
 
 // Depth counts the objects and arrays around a value, the value itself included, so [[0]] has depth
 // 2. A node is any value: the root, every container and every scalar. The recursion goes no deeper
 // than maxDepth. The guard is for what JSON.parse returns. A value that JSON text cannot hold, such
-// as an undefined array element, is not rejected here: it comes from a bug in the caller, and the
+// as an undefined array element, is not rejected here. It comes from a bug in the caller, and the
 // TypeError that hashJson throws for it is kept apart from input errors.
 export function assertJsonComplexity(
   value: unknown,
@@ -201,7 +201,7 @@ export function normalizeSnapshot(raw: unknown): SpecSnapshot {
   }
   const canonical = readIdentityText(raw.url);
   const version = readIdentityText(raw.version);
-  // The function resolveConstraint reads these four to decide whether it supports the definition.
+  // resolveConstraint reads these four fields to decide whether it supports the definition.
   const type = readIdentityText(raw.type);
   const kind = readIdentityText(raw.kind);
   const derivation = readIdentityText(raw.derivation);

@@ -11,36 +11,36 @@ import { ImportBundle, Onboarding } from "./screens/Onboarding";
 import { Settings } from "./screens/Settings";
 import { useWrites, type FailedWrite, type Write, type Writes } from "./writes";
 
-// home is the assessment that was created last, and assessment is one that was chosen or has just
-// been imported. finding keeps the assessment that it was opened from, to go back to.
+// home is the last-created assessment, and assessment is one that was chosen or just imported.
+// finding keeps the assessment it was opened from, to go back to.
 export type View = { name: "home" } | { name: "assessment"; id: string } | { name: "finding"; id: string; assessmentId: string } | { name: "settings" };
 
 export function App() {
   const [view, setView] = useState<View>({ name: "home" });
-  // Counts the resets of Settings, so that the assessments are read again after each, also when
-  // their screen was opened while the reset was under way.
+  // Counts Settings' resets, so the assessments are read again after each, even when their screen
+  // was opened while the reset was under way.
   const [resets, setResets] = useState(0);
-  // Counts the imports of the app, so that the assessments are read again after each.
-  // The count is here and not on the page of the assessments, so that an import that is answered
-  // after the user left that page and came back counts on the page that is there.
+  // Counts the app's imports, so the assessments are read again after each. The count lives here,
+  // not on the assessments page. So an import answered after the user left that page and came back
+  // counts on the page that is shown.
   const [imports, setImports] = useState(0);
-  // The write that is under way is kept here, because the screen of a finding is mounted anew every
-  // time the user comes back to it. It is the one write of the app, of whichever screen sent it,
-  // and with it what was refused of a write whose screen can no longer show it.
+  // The write under way is kept here, because a finding screen remounts every time the user returns
+  // to it. It is the app's one write, from whichever screen sent it. Kept with it is what was
+  // refused of a write whose screen can no longer show it.
   const { writes, underWay, unseenFailure, dismiss, tokenWritesEnded, datasetWritesEnded } = useWrites();
-  // Rovo is asked once for the app, and not at every return to the page of an assessment, so that
-  // the button is there when the page is drawn again.
+  // Rovo is asked once per app, not on every return to an assessment page, so the button is there
+  // when the page is drawn again.
   const agent = useAssuranceAgent();
 
   return (
     <Stack space="space.300">
       <ButtonGroup>
         <Button
-          // A finding is of an assessment, so the button stays selected on its screen.
+          // A finding belongs to an assessment, so the button stays selected on its screen.
           isSelected={view.name !== "settings"}
           onClick={() => {
-            // The screen of a finding has no other way back, so this button opens the assessment of
-            // the finding that is shown.
+            // A finding screen has no other way back, so this button opens the shown finding's
+            // assessment.
             setView(view.name === "finding" ? { name: "assessment", id: view.assessmentId } : { name: "home" });
           }}
         >
@@ -88,11 +88,11 @@ export function App() {
   );
 }
 
-// What the resolver refused of a call whose modal was closed before the answer came: an import, a
-// revalidation or a reset, or of a write of a finding whose screen was left before the answer came.
-// It stays until it is dismissed or the next write is sent. App shows it, because the user may have
-// left the screen of the call by then. Dismiss takes away the message that it was drawn with, and
-// never the one of a later write.
+// What the resolver refused of a call whose modal closed before the answer came: an import, a
+// revalidation or a reset. Or of a finding write whose screen was left before the answer came. It
+// stays until it is dismissed or the next write is sent. App shows it, because the user may have
+// left the call's screen by then. Dismiss removes the message it was drawn with, never a later
+// write's message.
 function UnseenFailure({ failure, onDismiss }: { failure: FailedWrite | undefined; onDismiss: (id: number) => void }) {
   if (failure === undefined) {
     return null;
@@ -113,11 +113,11 @@ function UnseenFailure({ failure, onDismiss }: { failure: FailedWrite | undefine
   );
 }
 
-// There is no screen with the list. Home opens the newest assessment, and a Select changes to
-// another one; a project holds at most 10.
+// There is no list screen. Home opens the newest assessment, and a Select switches to another one;
+// a project holds at most 10.
 type AssessmentsProps = {
   openId: string | undefined;
-  // The imports of the app so far: the list is read again when there is one more.
+  // The app's imports so far: the list is read again when there is one more.
   imports: number;
   onNavigate: (view: View) => void;
   onImported: (assessmentId: string) => void;
@@ -151,7 +151,7 @@ function Assessments({ openId, imports, onNavigate, onImported, writes, writeUnd
       </SectionMessage>
     );
   }
-  // The time is the one of the reader. The order is by the stored time.
+  // The time is shown in the reader's local time. The order follows the stored time.
   const options = assessmentOptions(list.data);
   const shownId = openId ?? options.at(0)?.value;
   if (shownId === undefined) {
