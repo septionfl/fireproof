@@ -80,7 +80,9 @@ modules:
       actions:
         - get-assessment-status
   # The MCP server: the same reading action as the agent, and two tools of its own. Each tool is a
-  # GET action and changes nothing. The agent above keeps its one action.
+  # GET action and changes nothing. The agent above keeps its one action. app.rovo is required for
+  # a deploy from 5 Jan 2027, but the current manifest validator does not take it yet, so it is
+  # added once the CLI does.
   rovo:mcp:
     - key: contextguard-mcp
       name: ContextGuard
@@ -295,8 +297,3 @@ app:
     memoryMB: 256
     architecture: arm64
   id: ari:cloud:ecosystem::app/9233083f-73c1-4b40-b4f0-ed25259b0944
-  # How Rovo names and finds the MCP tools of this app. The tag is at most 8 characters.
-  rovo:
-    tag: ctxguard
-    description: "FHIR change assurance in Jira: MedicationRequest vs US Core 3.1.1 and 6.1.0; release-gate status."
-    keywords: ["fhir", "us-core", "medicationrequest", "release-gate", "assurance"]

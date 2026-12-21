@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 
 import { expect, test } from "vitest";
-import { z } from "zod";
 
 import { EXPLANATIONS, VERDICT_LABELS } from "../../src/engine/explain";
 import { GROUP_LABELS } from "../../src/engine/group";
@@ -240,23 +239,6 @@ test.each([...actions.keys()])("every description of the action %s has at most 2
   const descriptions = descriptionsIn(actions.get(key) ?? []);
   expect(descriptions.length).toBeGreaterThan(1);
   expect(descriptions.filter((text) => text.length > 255)).toEqual([]);
-});
-
-// Forge manifest reference, "Rovo metadata": a tag of at most 8 characters, a description of at
-// most 100, and keywords of at most 50 together.
-test("app.rovo names the app with a tag, a description and keywords within the lengths of the reference", () => {
-  const rovo = sectionOf("  rovo:");
-  const field = (name: string): string => rovo.flatMap((line) => new RegExp(`^ {4}${name}: (.+)$`).exec(line)?.slice(1) ?? []).join("");
-  const keywords = z.array(z.string()).parse(JSON.parse(field("keywords")));
-  expect(lines.indexOf("  rovo:")).toBeGreaterThan(lines.indexOf("app:"));
-  expect(field("tag").length).toBeGreaterThan(0);
-  expect(field("tag").length).toBeLessThanOrEqual(8);
-  // The description holds ": ", so YAML takes it only in quotes.
-  const description = z.string().parse(JSON.parse(field("description")));
-  expect(description.length).toBeGreaterThan(0);
-  expect(description.length).toBeLessThanOrEqual(100);
-  expect(keywords.length).toBeGreaterThan(0);
-  expect(keywords.join("").length).toBeLessThanOrEqual(50);
 });
 
 // The MCP server adds no scope and no egress.
