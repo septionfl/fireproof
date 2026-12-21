@@ -31,6 +31,11 @@ us-core-21 is the one invariant that is evaluated. In US Core 6.1.0 the requeste
 - A bundle import takes at most 400 KB, 8 artifacts, 16 mappings and 32 evidence seeds. An import of resources takes at most 8 MedicationRequest resources of 100 KB each, and 400 KB in all. An artifact keeps at most 10 evidence records, an artifact revision for a revalidation is at most 100 KB, and a project keeps at most 10 assessments. At a storage limit the app answers "Limit reached. Reset demo data to continue."
 - Status messages and the waiting indicator aren't announced to screen readers as live regions; Forge UI Kit gives no control over this.
 - The Rovo agent and the MCP tools are read-only, and need Rovo on the site. MCP clients outside Atlassian are a Preview feature that an admin turns on; see [MCP.md](MCP.md).
-- The manifest has no `app.rovo` section yet, because the current Forge manifest validator doesn't accept it. Atlassian’s documentation makes it required for a deploy from 5 January 2027; it’s added once the validator takes it.
 - The Teamwork Graph connector is optional. It sends every finding with the permission "everyone", Rovo is behind ContextGuard by a time that has no upper limit, and a finding that is gone from ContextGuard stays in Rovo until an admin disconnects the connector; see [TEAMWORK_GRAPH.md](TEAMWORK_GRAPH.md).
 - The CI gate has limits of its own, among them a token that doesn't expire and one artifact per POST; see [CI_GATE.md](CI_GATE.md#limits-of-the-gate).
+
+## Known follow-ups
+
+- **Whether `read:jira-user` is still needed.** No Jira REST call of the app needs it; the history of a finding shows people with UI Kit's `User` component. Removing a scope needs a major version of the app, which every admin has to approve again, so it's left as it is until that's checked.
+- **Forge dependency upgrades.** `npm audit --omit=dev` reports advisories in packages under `@forge/bridge` and `@forge/react`. The fixes that npm suggests are major versions of those packages, which haven't been tested with ContextGuard.
+- **`app.rovo`.** The manifest has no `app.rovo` section yet, because the current Forge manifest validator doesn't accept it. Atlassian’s documentation makes it required for a deploy from 5 January 2027; it's added once the validator takes it.
