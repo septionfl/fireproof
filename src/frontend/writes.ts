@@ -119,6 +119,8 @@ export type WriteModal = {
   isOpen: (session: number) => boolean;
   // A refusal of the screen itself, which sends nothing.
   refuse: (session: number, failure: string) => void;
+  // The modal shows something else than what was refused, so the refusal goes.
+  clearFailure: (session: number) => void;
   // call sends this modal's write, and whenDone receives what the resolver answered when it was
   // done.
   send: <T>(session: number, kind: Write["kind"], call: (onSettled: (settled: Settled<T>) => void) => void, whenDone: (data: T) => void) => void;
@@ -165,6 +167,14 @@ export function useWriteModal(writes: Writes): WriteModal {
     }
   }
 
+  // Every keystroke calls this. A document crosses the bridge, so one is drawn only when a refusal
+  // goes.
+  function clearFailure(session: number): void {
+    if (isOpen(session) && now.current.failure !== undefined) {
+      become({ session, failure: undefined });
+    }
+  }
+
   function send<T>(session: number, kind: Write["kind"], call: (onSettled: (settled: Settled<T>) => void) => void, whenDone: (data: T) => void): void {
     if (!isOpen(session) || writes.underWay !== undefined) {
       return;
@@ -191,5 +201,5 @@ export function useWriteModal(writes: Writes): WriteModal {
     });
   }
 
-  return { drawn, open, close, isOpen, refuse, send };
+  return { drawn, open, close, isOpen, refuse, clearFailure, send };
 }

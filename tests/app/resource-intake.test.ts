@@ -2,11 +2,31 @@ import fc from "fast-check";
 import { expect, test } from "vitest";
 
 import { LIMITS } from "../../src/app/repository";
-import { MAX_RESOURCES_PER_IMPORT, describeResources, parseMedicationRequests } from "../../src/app/resource-intake";
+import { buildResourceBundle } from "../../src/app/resource-bundle";
+import {
+  BUNDLE_NODES_BASE,
+  BUNDLE_NODES_PER_RESOURCE,
+  MAX_RESOURCES_PER_IMPORT,
+  RESOURCE_DEPTH_IN_BUNDLE,
+  describeResources,
+  parseMedicationRequests,
+} from "../../src/app/resource-intake";
+import { DEFAULT_COMPLEXITY_LIMITS } from "../../src/engine/complexity-limits";
 import { SpecValidationError, assertJsonComplexity } from "../../src/engine/snapshot";
 import axid from "../../src/sample/examples/us-core/MedicationRequest-medicationrequest-coded-oral-axid.json";
+import containedAxid from "../../src/sample/examples/us-core/MedicationRequest-medicationrequest-contained-oral-axid.json";
+import referencedAxid from "../../src/sample/examples/us-core/MedicationRequest-medicationrequest-referenced-oral-axid.json";
 import tylenol from "../../src/sample/examples/us-core/MedicationRequest-self-tylenol.json";
-import { DEEPLY_NESTED_RESOURCE_TEXT, NESTED_TOO_DEEPLY, medicationRequestOfDepth, nestedArrays, nestedObjects } from "../helpers/deep-resource";
+import {
+  DEEPLY_NESTED_RESOURCE_TEXT,
+  NESTED_TOO_DEEPLY,
+  TOO_MANY_VALUES_TOGETHER,
+  medicationRequestOfDepth,
+  medicationRequestOfValues,
+  medicationRequestsOfValuesTogether,
+  nestedArrays,
+  nestedObjects,
+} from "../helpers/deep-resource";
 
 const PATIENT = { resourceType: "Patient", id: "synthetic-patient-1" };
 
@@ -84,14 +104,39 @@ test.each([
     message: "MedicationRequest 2 is larger than 100 KB.",
   },
   {
-    problem: "a second MedicationRequest nested 26 levels deep",
-    text: JSON.stringify([axid, PATIENT, medicationRequestOfDepth(26, nestedArrays)]),
-    message: "MedicationRequest 2 is nested too deeply. The limit is 25 levels.",
+    problem: "a second MedicationRequest nested 22 levels deep",
+    text: JSON.stringify([axid, PATIENT, medicationRequestOfDepth(22, nestedArrays)]),
+    message: "MedicationRequest 2 is nested too deeply. The limit is 21 levels.",
   },
   {
     problem: "a MedicationRequest above 100 KB before one nested too deeply",
-    text: JSON.stringify([medicationRequestOfBytes(100_001), medicationRequestOfDepth(26, nestedObjects)]),
-    message: "MedicationRequest 2 is nested too deeply. The limit is 25 levels.",
+    text: JSON.stringify([medicationRequestOfBytes(100_001), medicationRequestOfDepth(22, nestedObjects)]),
+    message: "MedicationRequest 2 is nested too deeply. The limit is 21 levels.",
+  },
+  {
+    problem: "a second MedicationRequest with a number that JSON.parse reads as Infinity",
+    text: `[${JSON.stringify(axid)},{"resourceType":"MedicationRequest","x":1e999}]`,
+    message: "MedicationRequest 2 has a number that is too large.",
+  },
+  {
+    problem: "a number that is too large before a level that is too deep",
+    text: `{"resourceType":"MedicationRequest","a":-1e999,"x":${JSON.stringify(nestedArrays(30))}}`,
+    message: "MedicationRequest 1 has a number that is too large.",
+  },
+  {
+    problem: "a level that is too deep before a number that is too large",
+    text: `{"resourceType":"MedicationRequest","x":${JSON.stringify(nestedArrays(30))},"a":1e999}`,
+    message: "MedicationRequest 1 is nested too deeply. The limit is 21 levels.",
+  },
+  {
+    problem: "eight MedicationRequests with one value more together than the bundle of an import takes",
+    text: JSON.stringify(medicationRequestsOfValuesTogether(8, 1)),
+    message: TOO_MANY_VALUES_TOGETHER,
+  },
+  {
+    problem: "a second MedicationRequest above 100 KB, where the two have too many values together",
+    text: JSON.stringify([medicationRequestOfValues(45_000), medicationRequestOfBytes(100_001)]),
+    message: "MedicationRequest 2 is larger than 100 KB.",
   },
 ])("$problem is refused with its message", ({ text, message }) => {
   expect(parseMedicationRequests(text)).toEqual({ ok: false, message });
@@ -104,50 +149,103 @@ test("eight MedicationRequests, and one of exactly 100,000 bytes, are taken", ()
   expect(parseMedicationRequests(JSON.stringify(largest))).toEqual({ ok: true, resources: [largest], skipped: 0 });
 });
 
-function serverRefusesAsTooComplex(resource: unknown): boolean {
+type Check = "TAKEN" | SpecValidationError["code"];
+
+function checkOf(value: unknown, limits = DEFAULT_COMPLEXITY_LIMITS): Check {
   try {
-    assertJsonComplexity(resource);
-    return false;
+    assertJsonComplexity(value, limits);
+    return "TAKEN";
   } catch (error) {
-    if (error instanceof SpecValidationError && error.code === "TOO_COMPLEX") {
-      return true;
+    if (error instanceof SpecValidationError) {
+      return error.code;
     }
     throw error;
   }
 }
 
+// The server checks each resource, then the bundle that the import builds of them.
+function serverCheckOf(resources: Record<string, unknown>[]): Check {
+  const checks = [...resources.map((resource) => checkOf(resource)), checkOf(buildResourceBundle(resources, "TARGET"))];
+  return checks.find((check) => check !== "TAKEN") ?? "TAKEN";
+}
+
 const LEVELS = Array.from({ length: 40 }, (_, index) => index + 1);
-const LEVELS_ABOVE_THE_LIMIT = LEVELS.filter((levels) => levels > 25);
+const LEVELS_ABOVE_THE_LIMIT = LEVELS.filter((levels) => levels > 21);
 
 // The preview and the server agree, or a text that the preview shows as ready would fail on import.
 test.each([
   { form: "arrays", nest: nestedArrays },
   { form: "objects", nest: nestedObjects },
-])("the parser refuses a depth of nested $form exactly where the server's check does", ({ nest }) => {
+])("the parser refuses a depth of nested $form exactly where the server's checks do", ({ nest }) => {
   const refusedByTheParser = LEVELS.filter((levels) => {
     const intake = parseMedicationRequests(JSON.stringify(medicationRequestOfDepth(levels, nest)));
     return !intake.ok && intake.message === NESTED_TOO_DEEPLY;
   });
-  const refusedByTheServer = LEVELS.filter((levels) => serverRefusesAsTooComplex(medicationRequestOfDepth(levels, nest)));
+  const refusedByTheServer = LEVELS.filter((levels) => serverCheckOf([medicationRequestOfDepth(levels, nest)]) === "TOO_COMPLEX");
   expect(refusedByTheParser).toEqual(LEVELS_ABOVE_THE_LIMIT);
   expect(refusedByTheServer).toEqual(LEVELS_ABOVE_THE_LIMIT);
 });
 
-// The root, its resourceType, the array and the numbers in it. Each number takes two bytes, so these
-// resources are also above 100 KB, and the count of values is checked before the size.
-function medicationRequestOfValues(values: number): Record<string, unknown> {
-  return { resourceType: "MedicationRequest", values: Array.from({ length: values - 3 }, () => 0) };
-}
-
+// These resources are also above 100 KB, and the count of values is checked before the size.
 test.each([
-  { values: 49_999, message: "MedicationRequest 1 is larger than 100 KB.", tooComplex: false },
-  { values: 50_000, message: "MedicationRequest 1 is larger than 100 KB.", tooComplex: false },
-  { values: 50_001, message: "MedicationRequest 1 has too many values.", tooComplex: true },
-])("a resource of $values values is refused for its count exactly where the server's check refuses it", ({ values, message, tooComplex }) => {
+  { values: 49_999, message: "MedicationRequest 1 is larger than 100 KB.", alone: "TAKEN" },
+  { values: 50_000, message: "MedicationRequest 1 is larger than 100 KB.", alone: "TAKEN" },
+  { values: 50_001, message: "MedicationRequest 1 has too many values.", alone: "TOO_COMPLEX" },
+])("a resource of $values values is refused for its count exactly where the server's check of it alone refuses it", ({ values, message, alone }) => {
   const resource = medicationRequestOfValues(values);
-  expect(serverRefusesAsTooComplex(resource)).toBe(tooComplex);
+  expect(checkOf(resource)).toBe(alone);
   expect(parseMedicationRequests(JSON.stringify(resource))).toEqual({ ok: false, message });
 });
+
+// Each of these resources is within the limits alone. The bundle of their import holds them together.
+test.each([2, MAX_RESOURCES_PER_IMPORT])(
+  "%i resources with as many values together as the bundle of an import takes are taken, and one value more is refused",
+  (count) => {
+    const atTheLimit = medicationRequestsOfValuesTogether(count, 0);
+    const aboveIt = medicationRequestsOfValuesTogether(count, 1);
+    expect(serverCheckOf(atTheLimit)).toBe("TAKEN");
+    expect(serverCheckOf(aboveIt)).toBe("TOO_COMPLEX");
+    expect(parseMedicationRequests(JSON.stringify(atTheLimit))).toEqual({ ok: true, resources: atTheLimit, skipped: 0 });
+    expect(parseMedicationRequests(JSON.stringify(aboveIt))).toEqual({ ok: false, message: TOO_MANY_VALUES_TOGETHER });
+  },
+);
+
+// The least limit that assertJsonComplexity takes for the value, so what is counted is what the
+// server counts.
+function leastLimitTaken(value: unknown, limitsOf: (limit: number) => { maxDepth: number; maxNodes: number }): number {
+  let low = 1;
+  let high = 1_000_000;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (checkOf(value, limitsOf(middle)) === "TAKEN") {
+      high = middle;
+    } else {
+      low = middle + 1;
+    }
+  }
+  return low;
+}
+
+const nodesOf = (value: unknown): number => leastLimitTaken(value, (maxNodes) => ({ maxDepth: 1_000_000, maxNodes }));
+const depthOf = (value: unknown): number => leastLimitTaken(value, (maxDepth) => ({ maxDepth, maxNodes: 1_000_000 }));
+
+const OFFICIAL_EXAMPLES: Record<string, unknown>[] = [axid, tylenol, containedAxid, referencedAxid];
+
+// The parser's limits come from these numbers. Counting real bundles keeps them true when the bundle
+// or the definitions in it change.
+test.each(Array.from({ length: MAX_RESOURCES_PER_IMPORT }, (_, index) => index + 1))(
+  "the bundle of an import of %i resources has the nodes and the depth that the parser counts for them",
+  (count) => {
+    const resources = [...OFFICIAL_EXAMPLES, ...OFFICIAL_EXAMPLES].slice(0, count);
+    const ownNodes = resources.reduce((sum, resource) => sum + nodesOf(resource), 0);
+    expect(nodesOf(buildResourceBundle(resources, "TARGET"))).toBe(ownNodes + BUNDLE_NODES_BASE + count * BUNDLE_NODES_PER_RESOURCE);
+
+    const deepest = medicationRequestOfDepth(21, nestedObjects);
+    expect(depthOf(deepest)).toBe(21);
+    expect(depthOf(buildResourceBundle([...resources.slice(1), deepest], "SOURCE"))).toBe(21 + RESOURCE_DEPTH_IN_BUNDLE);
+    expect(21 + RESOURCE_DEPTH_IN_BUNDLE).toBe(DEFAULT_COMPLEXITY_LIMITS.maxDepth);
+  },
+);
 
 test("a resource nested 150,000 levels deep is refused for its depth, and the parser throws nothing", () => {
   expect(parseMedicationRequests(DEEPLY_NESTED_RESOURCE_TEXT)).toEqual({ ok: false, message: NESTED_TOO_DEEPLY });
@@ -166,6 +264,8 @@ const FIXED_TEXTS = [
   "MedicationRequest \u0000 is larger than 100 KB.",
   "MedicationRequest \u0000 is nested too deeply. The limit is \u0000 levels.",
   "MedicationRequest \u0000 has too many values.",
+  "MedicationRequest \u0000 has a number that is too large.",
+  "These MedicationRequest resources have too many values together.",
 ].join("\u0000");
 
 // Texts of every form the parser reads, with values that a user could have written.

@@ -23,8 +23,14 @@ test.each<{ name: string; constraint: Constraint; text: string }>([
 });
 
 test.each<{ name: string; proven: Proven; text: string }>([
-  { name: "an exact count", proven: { kind: "EXACT", count: 1 }, text: "Observed count 1" },
-  { name: "an exact count with an intent", proven: { kind: "EXACT", count: 0, intent: "order" }, text: "Observed count 0, intent order" },
+  { name: "an exact count without an intent", proven: { kind: "EXACT", count: 1 }, text: "Observed count 1, intent missing or not a FHIR code" },
+  { name: "an exact count with the intent order", proven: { kind: "EXACT", count: 0, intent: "order" }, text: "Observed count 0, intent order" },
+  { name: "an exact count with the intent plan", proven: { kind: "EXACT", count: 1, intent: "plan" }, text: "Observed count 1, intent plan" },
+  {
+    name: "an exact count with an intent that is no FHIR code",
+    proven: { kind: "EXACT", count: 0, intent: "synthetic-unlisted-code" },
+    text: "Observed count 0, intent missing or not a FHIR code",
+  },
   { name: "an interval", proven: { kind: "INTERVAL", min: 1, max: "*" }, text: "Proven range 1..*" },
   { name: "a shape that cannot be read", proven: { kind: "INVALID_SHAPE", detail: "requester is an array" }, text: "Unreadable value shape" },
 ])("describeProven gives the text of $name", ({ proven, text }) => {

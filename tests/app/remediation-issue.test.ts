@@ -54,7 +54,7 @@ function bulletList(...items: string[]): unknown {
 const ACCEPTANCE_CRITERIA = [
   paragraph("Acceptance criteria", [{ type: "strong" }]),
   bulletList(
-    "Update the synthetic artifact so it satisfies the target rule.",
+    "Update the artifact so it satisfies the target rule.",
     "Run the selected check in ContextGuard.",
     "This finding resolves only when a passing check is recorded for the current artifact revision. Moving this work item to Done does not resolve it.",
   ),

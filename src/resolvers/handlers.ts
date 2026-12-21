@@ -144,9 +144,19 @@ function failureOf(error: unknown): { code: ErrorCode; message: string } {
   return { code: "UPSTREAM", message: COULD_NOT_COMPLETE };
 }
 
-// JSON.stringify returns undefined for an undefined payload, although its type does not say so.
-function envelopeOf(payload: unknown): string | undefined {
-  return JSON.stringify(payload);
+// JSON.stringify returns undefined for an undefined payload, although its type does not say so. It
+// throws a RangeError for a payload nested deeper than the call stack, and a TypeError for one that
+// JSON cannot hold. Such a payload is the caller's fault.
+function envelopeOf(payload: unknown): { ok: true; text: string | undefined } | { ok: false } {
+  try {
+    const text: string | undefined = JSON.stringify(payload);
+    return { ok: true, text };
+  } catch (error: unknown) {
+    if (error instanceof RangeError || error instanceof TypeError) {
+      return { ok: false };
+    }
+    throw error;
+  }
 }
 
 type Rules<P> = { needs: readonly Permission[]; maxBytes: number; tooLarge: string; payload: z.ZodType<P> };
@@ -155,7 +165,10 @@ type Call<P, D> = { deps: D; caller: Caller; payload: P; context: RequestLike["c
 async function answerTo<P, D extends ReadDeps>(deps: D, req: RequestLike, rules: Rules<P>, run: (call: Call<P, D>) => Promise<Result<unknown>>): Promise<Result<unknown>> {
   // The size is checked before anything is parsed.
   const envelope = envelopeOf(req.payload);
-  if (envelope !== undefined && Buffer.byteLength(envelope, "utf8") > rules.maxBytes) {
+  if (!envelope.ok) {
+    return fail("INPUT_INVALID", INPUT_FAILED);
+  }
+  if (envelope.text !== undefined && Buffer.byteLength(envelope.text, "utf8") > rules.maxBytes) {
     return fail("INPUT_INVALID", rules.tooLarge);
   }
   const caller = await resolveCaller(deps.jira, req);

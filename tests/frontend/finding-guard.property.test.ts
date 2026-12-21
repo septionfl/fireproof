@@ -1,6 +1,6 @@
 import ForgeReconciler from "@forge/react";
 import fc from "fast-check";
-import { StrictMode, createElement } from "react";
+import { StrictMode, createElement, type ReactElement } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 
@@ -12,8 +12,12 @@ import { tokenStateOf } from "../../src/ci/tokens";
 import { VERDICT_LABELS } from "../../src/engine/explain";
 import { VERDICTS } from "../../src/engine/types";
 import { App } from "../../src/frontend/App";
+import { ImportBundle } from "../../src/frontend/screens/Onboarding";
+import { useWrites } from "../../src/frontend/writes";
 import { HANDLERS, type HandlerDeps } from "../../src/resolvers/handlers";
 import { CASE_T } from "../../src/sample/case-t";
+import axid from "../../src/sample/examples/us-core/MedicationRequest-medicationrequest-coded-oral-axid.json";
+import tylenol from "../../src/sample/examples/us-core/MedicationRequest-self-tylenol.json";
 import { ciDeps } from "../helpers/ci-deps";
 import { DOSAGE, SYNTHETIC, checkSeed, mapping, medicationRequest, syntheticPair } from "../helpers/bundles";
 import { fakeJira } from "../helpers/fake-jira";
@@ -2071,3 +2075,237 @@ test(
   },
   900_000,
 );
+
+// The modal of an import has two tabs, and an example draws the field of resources anew. Whatever
+// the order in which typing, examples, changes of tab and the buttons of earlier documents are
+// handed over, an import sends the text and the tab that the modal showed last. The reconciler gives
+// every element that it creates a key of its own, so a field is told apart from the one that
+// replaced it. An uncontrolled field shows its first text and then what was typed into it. The calls
+// are never answered, so a run sends at most one import.
+function ImportOnItsOwn(): ReactElement {
+  const { writes, underWay } = useWrites();
+  return createElement(ImportBundle, { writes, writeUnderWay: underWay, onOpened: () => undefined });
+}
+
+const RESOURCES_TEXTS = [JSON.stringify(axid), JSON.stringify([axid, tylenol]), '{ "resourceType": ', JSON.stringify({ resourceType: "Patient", id: "synthetic-patient-1" }), ""];
+const BUNDLE_TEXTS = ['{"name":"Synthetic"}', "{", ""];
+const EXAMPLE_LABELS = ["Use example: Axid order", "Use example: Tylenol (self-prescribed)"];
+// The texts that the preview shows as ready: the examples as their buttons put them, and two of the
+// texts above.
+const READY_TEXTS = new Set([JSON.stringify(axid, null, 2), JSON.stringify(tylenol, null, 2), JSON.stringify(axid), JSON.stringify([axid, tylenol])]);
+
+type ImportStep =
+  | { do: "TYPE_RESOURCES"; text: string; from: number }
+  | { do: "TYPE_BUNDLE"; text: string; from: number }
+  | { do: "EXAMPLE"; label: string; from: number }
+  | { do: "PICK_TAB"; tab: number; from: number }
+  | { do: "IMPORT_AND_CHECK"; from: number }
+  | { do: "IMPORT"; from: number };
+
+// from picks one of the documents that have the element, the newest among them or any earlier one.
+// Import is only in documents of the bundle tab, so a change of tab and Import come up more often.
+const importStep: fc.Arbitrary<ImportStep> = fc.oneof(
+  { arbitrary: fc.record({ do: fc.constant("TYPE_RESOURCES" as const), text: fc.constantFrom(...RESOURCES_TEXTS), from: fc.nat() }), weight: 2 },
+  { arbitrary: fc.record({ do: fc.constant("TYPE_BUNDLE" as const), text: fc.constantFrom(...BUNDLE_TEXTS), from: fc.nat() }), weight: 2 },
+  { arbitrary: fc.record({ do: fc.constant("EXAMPLE" as const), label: fc.constantFrom(...EXAMPLE_LABELS), from: fc.nat() }), weight: 2 },
+  { arbitrary: fc.record({ do: fc.constant("PICK_TAB" as const), tab: fc.constantFrom(0, 1), from: fc.nat() }), weight: 4 },
+  { arbitrary: fc.record({ do: fc.constant("IMPORT_AND_CHECK" as const), from: fc.nat() }), weight: 2 },
+  { arbitrary: fc.record({ do: fc.constant("IMPORT" as const), from: fc.nat() }), weight: 3 },
+);
+
+const ImportCallSchema = z.looseObject({ functionKey: z.enum(["importResources", "importBundle"]), payload: z.unknown() });
+const KeyedSchema = z.looseObject({ key: z.string() });
+
+const IMPORT_REACHES = [
+  "a change of a field that an example replaced was handed over",
+  "Import and check was handed over while the bundle tab is shown",
+  "Import was handed over while the tab of resources is shown",
+  "an example was handed over while the bundle tab is shown",
+  "resources were sent",
+  "resources of an example were sent",
+  "a bundle was sent",
+] as const;
+type ImportReach = (typeof IMPORT_REACHES)[number];
+
+function fieldIn(doc: ForgeDoc, fieldId: string): ForgeDoc | undefined {
+  return elementsOf(doc, "TextArea").find((element) => String(element.props.id).endsWith(`-${fieldId}`));
+}
+
+function buttonIn(doc: ForgeDoc, text: string): ForgeDoc | undefined {
+  return elementsOf(doc, "Button").find((element) => ownText(element) === text);
+}
+
+function keyOf(element: ForgeDoc | undefined): string | undefined {
+  return element === undefined ? undefined : KeyedSchema.parse(element).key;
+}
+
+async function settles(): Promise<void> {
+  for (let turn = 0; turn < 3; turn += 1) {
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+  }
+}
+
+type Mismatch = { step: number; sent: unknown[]; expected: unknown[] };
+
+async function importRunOf(steps: readonly ImportStep[]): Promise<{ mismatches: Mismatch[]; reached: Set<ImportReach> }> {
+  rootsOfEarlierRuns.add(rootOfThisRun);
+  const docs: ForgeDoc[] = [];
+  // What each field shows, by the key of its element.
+  const shown = new Map<string, string>();
+  const calls: unknown[] = [];
+  const mismatches: Mismatch[] = [];
+  const reached = new Set<ImportReach>();
+  host.command = (name, data) => {
+    if (name === "reconcile") {
+      const { forgeDoc } = z.looseObject({ forgeDoc: z.unknown() }).parse(data);
+      if (!rootsOfEarlierRuns.has(forgeDoc)) {
+        rootOfThisRun = forgeDoc;
+        const doc = ForgeDocSchema.parse(forgeDoc);
+        for (const field of [fieldIn(doc, "medication-requests"), fieldIn(doc, "assessment-bundle")]) {
+          const key = keyOf(field);
+          if (field !== undefined && key !== undefined && !shown.has(key)) {
+            shown.set(key, typeof field.props.defaultValue === "string" ? field.props.defaultValue : "");
+          }
+        }
+        docs.push(doc);
+      }
+      return undefined;
+    }
+    if (name !== "invoke") {
+      throw new Error(`the host has no answer to ${name}`);
+    }
+    calls.push(data);
+    return new Promise(() => undefined);
+  };
+
+  ForgeReconciler.render(createElement(StrictMode, null, createElement(ImportOnItsOwn)));
+  await settles();
+  const opens = callbackOf(buttonIn(docs.at(-1) ?? { type: "None", props: {}, children: [] }, "Import your data") ?? { type: "None", props: {}, children: [] }, "onClick");
+  if (opens === undefined) {
+    throw new Error("there is no Import your data");
+  }
+  opens();
+  await settles();
+
+  for (const [index, step] of steps.entries()) {
+    const latest = docs.at(-1);
+    if (latest === undefined) {
+      throw new Error("the modal drew nothing");
+    }
+    const tabNow = elementsOf(latest, "Tabs").at(0)?.props.selected;
+    const resourcesNow = keyOf(fieldIn(latest, "medication-requests"));
+    const bundleNow = keyOf(fieldIn(latest, "assessment-bundle"));
+    const sentBefore = calls.length;
+    const expected: unknown[] = [];
+
+    // The document that the step hands over, and the element of it.
+    const pick = (find: (doc: ForgeDoc) => ForgeDoc | undefined): ForgeDoc | undefined => {
+      const having = docs.flatMap((doc) => find(doc) ?? []);
+      return having.at(step.from % Math.max(having.length, 1));
+    };
+
+    switch (step.do) {
+      case "TYPE_RESOURCES":
+      case "TYPE_BUNDLE": {
+        const field = pick((doc) => fieldIn(doc, step.do === "TYPE_RESOURCES" ? "medication-requests" : "assessment-bundle"));
+        const key = keyOf(field);
+        const types = field === undefined ? undefined : callbackOf(field, "onChange");
+        if (key === undefined || types === undefined) {
+          break;
+        }
+        if (key === resourcesNow || key === bundleNow) {
+          shown.set(key, step.text);
+        } else if (step.do === "TYPE_RESOURCES") {
+          reached.add("a change of a field that an example replaced was handed over");
+        }
+        types({ target: { value: step.text } });
+        break;
+      }
+      case "EXAMPLE": {
+        const clicks = callbackOf(pick((doc) => buttonIn(doc, step.label)) ?? latest, "onClick");
+        if (clicks !== undefined && tabNow === 1) {
+          reached.add("an example was handed over while the bundle tab is shown");
+        }
+        clicks?.();
+        break;
+      }
+      case "PICK_TAB": {
+        callbackOf(pick((doc) => elementsOf(doc, "Tabs").at(0)) ?? latest, "onChange")?.(step.tab);
+        break;
+      }
+      case "IMPORT_AND_CHECK": {
+        const clicks = callbackOf(pick((doc) => buttonIn(doc, "Import and check")) ?? latest, "onClick");
+        if (clicks === undefined) {
+          break;
+        }
+        const resourcesText = resourcesNow === undefined ? "" : (shown.get(resourcesNow) ?? "");
+        if (tabNow === 1) {
+          reached.add("Import and check was handed over while the bundle tab is shown");
+        }
+        if (tabNow === 0 && sentBefore === 0 && READY_TEXTS.has(resourcesText)) {
+          expected.push({ functionKey: "importResources", payload: { resourcesText, against: "TARGET" } });
+          reached.add("resources were sent");
+          if (!RESOURCES_TEXTS.includes(resourcesText)) {
+            reached.add("resources of an example were sent");
+          }
+        }
+        clicks();
+        break;
+      }
+      case "IMPORT": {
+        const clicks = callbackOf(pick((doc) => buttonIn(doc, "Import")) ?? latest, "onClick");
+        if (clicks === undefined) {
+          break;
+        }
+        if (tabNow === 0) {
+          reached.add("Import was handed over while the tab of resources is shown");
+        }
+        if (tabNow === 1 && sentBefore === 0) {
+          expected.push({ functionKey: "importBundle", payload: { bundleJson: bundleNow === undefined ? "" : (shown.get(bundleNow) ?? "") } });
+          reached.add("a bundle was sent");
+        }
+        clicks();
+        break;
+      }
+    }
+    await settles();
+    const sent = calls.slice(sentBefore).map((call) => {
+      const { functionKey, payload } = ImportCallSchema.parse(call);
+      return { functionKey, payload };
+    });
+    if (JSON.stringify(sent) !== JSON.stringify(expected)) {
+      mismatches.push({ step: index, sent, expected });
+    }
+  }
+  return { mismatches, reached };
+}
+
+// Half of the runs of the seed that reach each (21 Dec: 98, 130, 51, 150, 140, 101 and 166, in the
+// order below), so that a change that takes the runs away from them shows.
+const IMPORT_RUNS = { numRuns: 800, seed: 20261221 };
+const IMPORT_RUNS_THAT_REACH_AT_LEAST: Record<ImportReach, number> = {
+  "a change of a field that an example replaced was handed over": 49,
+  "Import and check was handed over while the bundle tab is shown": 65,
+  "Import was handed over while the tab of resources is shown": 25,
+  "an example was handed over while the bundle tab is shown": 75,
+  "resources were sent": 70,
+  "resources of an example were sent": 50,
+  "a bundle was sent": 83,
+};
+
+test("an import sends the text and the tab that the modal showed last, for every order of typing, examples, changes of tab and buttons of earlier documents", async () => {
+  const runsThatReached = new Map<ImportReach, number>(IMPORT_REACHES.map((reach) => [reach, 0]));
+  await fc.assert(
+    fc.asyncProperty(fc.array(importStep, { minLength: 1, maxLength: 14 }), async (steps) => {
+      const { mismatches, reached } = await importRunOf(steps);
+      for (const reach of reached) {
+        runsThatReached.set(reach, (runsThatReached.get(reach) ?? 0) + 1);
+      }
+      expect(mismatches).toEqual([]);
+    }),
+    IMPORT_RUNS,
+  );
+  expect(IMPORT_REACHES.filter((reach) => (runsThatReached.get(reach) ?? 0) < IMPORT_RUNS_THAT_REACH_AT_LEAST[reach])).toEqual([]);
+}, 300_000);

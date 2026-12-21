@@ -1,10 +1,20 @@
 // The frontend uses this module to preview a paste, so it reaches no node:* module.
 import { DEFAULT_COMPLEXITY_LIMITS } from "../engine/complexity-limits";
-import { SUPPORTED_INVARIANTS } from "../engine/registry-data";
+import { isIntentCode } from "../engine/explain";
 import { MAX_REVISION_BYTES, utf8Bytes } from "./payload-bytes";
 
 // An import makes one artifact of each resource, and a bundle holds at most this many artifacts.
 export const MAX_RESOURCES_PER_IMPORT = 8;
+
+// The server measures the bundle that an import builds, not only each resource. In it, four levels
+// enclose a resource: the bundle, artifacts, the artifact and revisions. The bundle adds its own
+// values, most of them in the two definitions, and some for each resource. A test counts real
+// bundles, so these numbers change when the bundle does.
+export const RESOURCE_DEPTH_IN_BUNDLE = 4;
+export const BUNDLE_NODES_BASE = 6883;
+export const BUNDLE_NODES_PER_RESOURCE = 15;
+
+const MAX_RESOURCE_DEPTH = DEFAULT_COMPLEXITY_LIMITS.maxDepth - RESOURCE_DEPTH_IN_BUNDLE;
 
 export type ResourceIntake = { ok: true; resources: Record<string, unknown>[]; skipped: number } | { ok: false; message: string };
 
@@ -29,12 +39,10 @@ const tooMany = (count: number): string =>
   `Up to ${String(MAX_RESOURCES_PER_IMPORT)} MedicationRequest resources per import. This text has ${String(count)}.`;
 const tooLarge = (position: number): string => `MedicationRequest ${String(position)} is larger than 100 KB.`;
 const nestedTooDeeply = (position: number): string =>
-  `MedicationRequest ${String(position)} is nested too deeply. The limit is ${String(DEFAULT_COMPLEXITY_LIMITS.maxDepth)} levels.`;
+  `MedicationRequest ${String(position)} is nested too deeply. The limit is ${String(MAX_RESOURCE_DEPTH)} levels.`;
 const tooManyValues = (position: number): string => `MedicationRequest ${String(position)} has too many values.`;
-
-// The codes that FHIR R4 allows for MedicationRequest.intent. Any other value is shown as missing,
-// so the preview never repeats a pasted value that is not a code.
-const INTENT_CODES = SUPPORTED_INVARIANTS.at(0)?.rule.validValues ?? [];
+const numberTooLarge = (position: number): string => `MedicationRequest ${String(position)} has a number that is too large.`;
+const TOO_MANY_VALUES_TOGETHER = "These MedicationRequest resources have too many values together.";
 
 // Values come from JSON text, where an object that is not an array is a plain one.
 function isJsonObject(value: unknown): value is Record<string, unknown> {
@@ -52,27 +60,31 @@ function parsedJson(text: string): { ok: true; value: unknown } | { ok: false } 
   }
 }
 
-type Complexity = "WITHIN_LIMITS" | "TOO_DEEP" | "TOO_MANY_VALUES";
+type Complexity = { kind: "WITHIN_LIMITS"; nodes: number } | { kind: "TOO_MANY_VALUES" } | { kind: "NUMBER_TOO_LARGE" } | { kind: "TOO_DEEP" };
 
-// The count of assertJsonComplexity, in the same order, with a stack in place of recursion.
-// JSON.parse reads nesting far deeper than a recursive walk can follow, and JSON.stringify is such a
-// walk. So this check comes before any measure of size, and it agrees with the server's check.
+// The checks of assertJsonComplexity in the same order, with a stack in place of recursion. The
+// depth is the part of the limit that a resource has in the bundle of its import. JSON.parse reads
+// nesting far deeper than a recursive walk can follow, and JSON.stringify is such a walk. So this
+// check comes before any measure of size.
 function complexityOf(value: unknown): Complexity {
-  const { maxDepth, maxNodes } = DEFAULT_COMPLEXITY_LIMITS;
   const stack: { node: unknown; enclosingContainers: number }[] = [{ node: value, enclosingContainers: 0 }];
-  let nodeCount = 0;
+  let nodes = 0;
   for (let next = stack.pop(); next !== undefined; next = stack.pop()) {
-    nodeCount += 1;
-    if (nodeCount > maxNodes) {
-      return "TOO_MANY_VALUES";
+    nodes += 1;
+    if (nodes > DEFAULT_COMPLEXITY_LIMITS.maxNodes) {
+      return { kind: "TOO_MANY_VALUES" };
     }
     const { node, enclosingContainers } = next;
+    // JSON.parse reads 1e999 as Infinity, which the server refuses.
+    if (typeof node === "number" && !Number.isFinite(node)) {
+      return { kind: "NUMBER_TOO_LARGE" };
+    }
     if (typeof node !== "object" || node === null) {
       continue;
     }
     const depth = enclosingContainers + 1;
-    if (depth > maxDepth) {
-      return "TOO_DEEP";
+    if (depth > MAX_RESOURCE_DEPTH) {
+      return { kind: "TOO_DEEP" };
     }
     // Pushed last to first, so the first member is visited first, as the recursion visits it.
     const members: unknown[] = Array.isArray(node) ? node : Object.values(node);
@@ -80,7 +92,26 @@ function complexityOf(value: unknown): Complexity {
       stack.push({ node: members[index], enclosingContainers: depth });
     }
   }
-  return "WITHIN_LIMITS";
+  return { kind: "WITHIN_LIMITS", nodes };
+}
+
+// The first resource that a check of complexity refuses, or the count of values of them all.
+function complexityOfAll(resources: readonly Record<string, unknown>[]): { ok: true; nodes: number } | { ok: false; message: string } {
+  let nodes = 0;
+  for (const [index, resource] of resources.entries()) {
+    const complexity = complexityOf(resource);
+    switch (complexity.kind) {
+      case "TOO_MANY_VALUES":
+        return { ok: false, message: tooManyValues(index + 1) };
+      case "NUMBER_TOO_LARGE":
+        return { ok: false, message: numberTooLarge(index + 1) };
+      case "TOO_DEEP":
+        return { ok: false, message: nestedTooDeeply(index + 1) };
+      case "WITHIN_LIMITS":
+        nodes += complexity.nodes;
+    }
+  }
+  return { ok: true, nodes };
 }
 
 // A searchset Bundle is opened one level only. A Bundle inside it stays one resource, which the
@@ -162,18 +193,17 @@ export function parseMedicationRequests(text: string): ResourceIntake {
   if (resources.length > MAX_RESOURCES_PER_IMPORT) {
     return { ok: false, message: tooMany(resources.length) };
   }
-  for (const [index, resource] of resources.entries()) {
-    const complexity = complexityOf(resource);
-    if (complexity === "TOO_DEEP") {
-      return { ok: false, message: nestedTooDeeply(index + 1) };
-    }
-    if (complexity === "TOO_MANY_VALUES") {
-      return { ok: false, message: tooManyValues(index + 1) };
-    }
+  const complexity = complexityOfAll(resources);
+  if (!complexity.ok) {
+    return complexity;
   }
   const largeAt = resources.findIndex((resource) => utf8Bytes(JSON.stringify(resource)) > MAX_REVISION_BYTES);
   if (largeAt !== -1) {
     return { ok: false, message: tooLarge(largeAt + 1) };
+  }
+  // The limits of each resource come first, so a message names the resource when one is at fault.
+  if (complexity.nodes + BUNDLE_NODES_BASE + resources.length * BUNDLE_NODES_PER_RESOURCE > DEFAULT_COMPLEXITY_LIMITS.maxNodes) {
+    return { ok: false, message: TOO_MANY_VALUES_TOGETHER };
   }
   return { ok: true, resources, skipped };
 }
@@ -183,7 +213,7 @@ export function describeResources(resources: readonly Record<string, unknown>[])
     const { intent, requester } = resource;
     return {
       position: index + 1,
-      intent: typeof intent === "string" && INTENT_CODES.includes(intent) ? intent : undefined,
+      intent: isIntentCode(intent) ? intent : undefined,
       hasRequester: requester !== undefined && requester !== null,
     };
   });

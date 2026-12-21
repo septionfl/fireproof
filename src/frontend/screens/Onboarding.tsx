@@ -183,14 +183,27 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
   // text can be hundreds of kilobytes, and a value crosses the bridge with every change. The choice
   // is kept with them, so any click of this modal sends what the modal shows now.
   const typed = useRef<{ resourcesText: string; bundleJson: string; against: CheckAgainst }>({ resourcesText: "", bundleJson: "", against: "TARGET" });
+  // The tab and the field of resources that the modal shows now. The host can hand over a callback
+  // of an earlier document, such as the field that an example replaced or a button of the other tab.
+  // Such a callback does not find its tab or its field here, so it does nothing. Each value changes
+  // before the state that draws it. The bundle field is never drawn anew, so its session is enough.
+  const current = useRef({ tab: 0, resourcesFieldKey: 0 });
   const isImporting = writeUnderWay?.kind === "IMPORT";
   const [sentence = "", ...resourceLines] = preview.split("\n");
+  const resourcesFieldKey = field.key;
 
   function typesResources(resourcesText: string): void {
     typed.current.resourcesText = resourcesText;
     const shown = previewOf(resourcesText);
     setPreview(shown.lines);
     setProblem(shown.problem);
+  }
+
+  // A refusal goes when the tab that it was about shows another text.
+  function changesTextOn(tab: number): void {
+    if (current.current.tab === tab) {
+      modal.clearFailure(session);
+    }
   }
 
   function importResources(): void {
@@ -254,7 +267,9 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
             id="import-data"
             selected={tab}
             onChange={(index) => {
-              if (modal.isOpen(session)) {
+              if (modal.isOpen(session) && index !== current.current.tab) {
+                current.current.tab = index;
+                modal.clearFailure(session);
                 setTab(index);
               }
             }}
@@ -274,9 +289,11 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
                     <Button
                       key={example.label}
                       onClick={() => {
-                        if (modal.isOpen(session)) {
-                          setField((shown) => ({ key: shown.key + 1, text: example.text }));
+                        if (modal.isOpen(session) && current.current.tab === 0) {
+                          current.current.resourcesFieldKey += 1;
                           typesResources(example.text);
+                          modal.clearFailure(session);
+                          setField({ key: current.current.resourcesFieldKey, text: example.text });
                         }
                       }}
                     >
@@ -298,8 +315,9 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
                   defaultValue={field.text}
                   onChange={(event) => {
                     const value: unknown = event.target.value;
-                    if (typeof value === "string" && modal.isOpen(session)) {
+                    if (typeof value === "string" && modal.isOpen(session) && resourcesFieldKey === current.current.resourcesFieldKey) {
                       typesResources(value);
+                      changesTextOn(0);
                     }
                   }}
                 />
@@ -353,6 +371,7 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
                     const value: unknown = event.target.value;
                     if (typeof value === "string" && modal.isOpen(session)) {
                       typed.current.bundleJson = value;
+                      changesTextOn(1);
                     }
                   }}
                 />
@@ -384,7 +403,9 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
             appearance="primary"
             isDisabled={writeUnderWay !== undefined || preview === ""}
             onClick={() => {
-              importResources();
+              if (current.current.tab === 0) {
+                importResources();
+              }
             }}
           >
             Import and check
@@ -394,7 +415,9 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
             appearance="primary"
             isDisabled={writeUnderWay !== undefined}
             onClick={() => {
-              importBundle();
+              if (current.current.tab === 1) {
+                importBundle();
+              }
             }}
           >
             Import

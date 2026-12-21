@@ -78,3 +78,17 @@ test("every import of one to eight resources is a bundle that the import's schem
     }),
   );
 });
+
+// The name tells imports apart, so an import of the same text and choice opens the assessment that
+// is there, and the two choices for the same text are two assessments.
+test("two builds of the same resources and choice have one name, and the two choices have two names", () => {
+  fc.assert(
+    fc.property(fc.array(medicationRequest, { minLength: 1, maxLength: MAX_RESOURCES_PER_IMPORT }), (resources) => {
+      const source = buildResourceBundle(resources, "SOURCE").name;
+      const target = buildResourceBundle(resources, "TARGET").name;
+      expect(buildResourceBundle(structuredClone(resources), "SOURCE").name).toBe(source);
+      expect(buildResourceBundle(structuredClone(resources), "TARGET").name).toBe(target);
+      expect(source).not.toBe(target);
+    }),
+  );
+});

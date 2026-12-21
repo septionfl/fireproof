@@ -1,6 +1,8 @@
+import { SUPPORTED_INVARIANTS } from "./registry-data";
 import type { Constraint, Proven, ReasonCode, ReconcileResult, Verdict } from "./types";
 
-// The frontend takes the labels and the explanations from this module, so it imports only types.
+// The frontend takes the labels and the explanations from this module. So it imports only types and
+// registry-data.ts, which imports nothing.
 
 // These texts are shown in the UI and in the video, so they are kept word for word.
 export const EXPLANATIONS: Record<ReasonCode, string> = {
@@ -78,11 +80,24 @@ export function describeConstraint(constraint: Constraint): string {
     : `${cardinality}; required when ${conditional.field} is one of: ${conditional.values.join(", ")} (${conditional.invariantKey})`;
 }
 
+// The codes that FHIR R4 allows for MedicationRequest.intent. An imported resource can carry any
+// value, and every reader of a finding or a preview sees the text. So only these are shown as they are.
+const INTENT_CODES: readonly string[] = SUPPORTED_INVARIANTS.at(0)?.rule.validValues ?? [];
+
+export function isIntentCode(value: unknown): value is string {
+  return typeof value === "string" && INTENT_CODES.includes(value);
+}
+
+// The check and the stored evidence keep the value. Only the text leaves it out.
+function describeIntent(intent: string | undefined): string {
+  return isIntentCode(intent) ? `intent ${intent}` : "intent missing or not a FHIR code";
+}
+
 // An interval has no intent here, and a shape that cannot be read has no detail.
 export function describeProven(proven: Proven): string {
   switch (proven.kind) {
     case "EXACT":
-      return `Observed count ${String(proven.count)}${proven.intent === undefined ? "" : `, intent ${proven.intent}`}`;
+      return `Observed count ${String(proven.count)}, ${describeIntent(proven.intent)}`;
     case "INTERVAL":
       return `Proven range ${String(proven.min)}..${String(proven.max)}`;
     case "INVALID_SHAPE":

@@ -17,6 +17,7 @@ import { useWrites } from "../../src/frontend/writes";
 import { HANDLERS, type HandlerDeps } from "../../src/resolvers/handlers";
 import { CASE_T } from "../../src/sample/case-t";
 import axid from "../../src/sample/examples/us-core/MedicationRequest-medicationrequest-coded-oral-axid.json";
+import tylenol from "../../src/sample/examples/us-core/MedicationRequest-self-tylenol.json";
 import { SYNTHETIC_GATE_URL, ciDeps } from "../helpers/ci-deps";
 import { DEEPLY_NESTED_RESOURCE_TEXT, NESTED_TOO_DEEPLY } from "../helpers/deep-resource";
 import { buildMaxBundle } from "../helpers/max-bundle";
@@ -780,6 +781,25 @@ test("the Axid example checked against US Core 3.1.1 keeps its evidence in 6.1.0
   await opensItsAssessmentWith(page, "Evidence retained");
 });
 
+// An imported intent can be any text, and every reader of the finding sees its evidence. So only a code
+// of the FHIR binding is shown as it is.
+test("an imported intent that is no FHIR code shows as missing in the evidence of its finding, and on no screen", async () => {
+  const page = openApp(ADMIN);
+  await opensTheResourcesTab(page);
+  const documents = documentsFromNowOn();
+
+  typesResources(page, JSON.stringify({ resourceType: "MedicationRequest", intent: "synthetic-unlisted-code" }));
+  await shows(page, "Ready to import 1 MedicationRequest resource.");
+  press(page, IMPORT_AND_CHECK);
+  await opensItsAssessmentWith(page, "Insufficient context");
+  pressInspect(page, "medicationrequest-1");
+  await showsVerdict(page, "Insufficient context");
+
+  expect(textRowsOf(tableWithHead(page, "Source")).map((row) => row.slice(0, 2))).toEqual([["Server check", "Observed count 0, intent missing or not a FHIR code"]]);
+  expect(documents.filter((document) => document.includes("Observed count 0, intent missing or not a FHIR code"))).not.toEqual([]);
+  expect(documents.filter((document) => document.includes("synthetic-unlisted-code"))).toEqual([]);
+});
+
 // A click that the host hands over while the button is disabled sends nothing either.
 test("text that is no JSON shows its error, and Import and check stays disabled and sends nothing", async () => {
   const page = openApp(ADMIN);
@@ -816,6 +836,20 @@ test("text nested deeper than the call stack shows the limit of depth, and Impor
   expect(buttonOf(page, IMPORT_AND_CHECK).props.isDisabled).toBe(true);
 });
 
+// JSON.parse reads 1e999 as Infinity, which the server refuses. The preview refuses it first, with the
+// message that the server gives.
+test("a number that JSON.parse reads as Infinity shows its message, and Import and check stays disabled", async () => {
+  const page = openApp(ADMIN);
+  await opensTheResourcesTab(page);
+
+  typesResources(page, '{"resourceType":"MedicationRequest","intent":"order","x":1e999}');
+  await vi.waitFor(() => {
+    expect(textsOf(modalOf(page), "ErrorMessage")).toEqual(["MedicationRequest 1 has a number that is too large."]);
+  });
+  expect(elementsOf(modalOf(page), "ListItem")).toEqual([]);
+  expect(buttonOf(page, IMPORT_AND_CHECK).props.isDisabled).toBe(true);
+});
+
 // Five resources of 90,000 bytes each pass the preview, and their payload is above the limit.
 test("resources above the limit of an import are refused in the modal without a call", async () => {
   const page = openApp(ADMIN);
@@ -828,6 +862,180 @@ test("resources above the limit of an import are refused in the modal without a 
 
   await shows(page, "Too large to import. The limit is 400 KB.");
   expect(page.invoked).toEqual(["listAssessments"]);
+});
+
+// A field that an example replaced can still hand over a change. It shows nothing any more, so the
+// change is not what Import and check sends, whether it comes before the example is drawn or after.
+test.each([
+  { when: "in the turn of the example", drawn: (): Promise<void> => Promise.resolve() },
+  {
+    when: "after the example is drawn",
+    drawn: async (page: Page): Promise<void> => {
+      await shows(page, "Ready to import 1 MedicationRequest resource.");
+    },
+  },
+])("a change of the field that an example replaced, handed over $when, is ignored, and Import and check sends the example", async ({ drawn }) => {
+  const page = openApp(ADMIN);
+  await opensTheResourcesTab(page);
+  const replacedField = propFunctionOf(resourcesFieldOf(page), "onChange");
+
+  press(page, AXID_EXAMPLE);
+  await drawn(page);
+  replacedField({ target: { value: JSON.stringify(tylenol) } });
+  await shows(page, "Ready to import 1 MedicationRequest resource.");
+  await callsOfThisTurnAreSent();
+  expect(textsOf(modalOf(page), "ListItem")).toEqual(["1. Intent order, requester present"]);
+  const sent = sentFromNowOn();
+  press(page, IMPORT_AND_CHECK);
+
+  await opensItsAssessmentWith(page, "Selected check passed");
+  expect(InvokeSchema.parse(sent.at(0))).toMatchObject({ functionKey: "importResources", payload: { resourcesText: JSON.stringify(axid, null, 2), against: "TARGET" } });
+});
+
+// Each tab has its own button. A click of a document of the other tab sends nothing.
+test("Import and check of the tab of resources, handed over after the bundle tab is shown, sends nothing", async () => {
+  const page = openApp(ADMIN);
+  await opensTheResourcesTab(page);
+  press(page, AXID_EXAMPLE);
+  await shows(page, "Ready to import 1 MedicationRequest resource.");
+  const importAndCheck = propFunctionOf(buttonOf(page, IMPORT_AND_CHECK), "onClick");
+
+  propFunctionOf(tabsOf(page), "onChange")(1);
+  await vi.waitFor(() => {
+    expect(tabsOf(page).props.selected).toBe(1);
+  });
+  importAndCheck();
+  await callsOfThisTurnAreSent();
+
+  expect(page.invoked).toEqual(["listAssessments"]);
+  expect(textsOf(modalOf(page), "ModalTitle")).toEqual(["Import data"]);
+});
+
+test("Import of the bundle tab, handed over after the tab of resources is shown, sends nothing", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import your data");
+  await opensTheBundleTab(page);
+  propFunctionOf(bundleFieldOf(page), "onChange")({ target: { value: "{" } });
+  const importBundle = propFunctionOf(buttonOf(page, "Import"), "onClick");
+
+  propFunctionOf(tabsOf(page), "onChange")(0);
+  await vi.waitFor(() => {
+    expect(tabsOf(page).props.selected).toBe(0);
+  });
+  importBundle();
+  await callsOfThisTurnAreSent();
+
+  expect(page.invoked).toEqual(["listAssessments"]);
+  expect(textsOf(modalOf(page), "ModalTitle")).toEqual(["Import data"]);
+});
+
+const TOO_LARGE_TO_IMPORT = "Too large to import. The limit is 400 KB.";
+
+// Five resources of 90,000 bytes each pass the preview, and their payload is above the limit.
+async function refusesResourcesAboveTheLimit(page: Page): Promise<void> {
+  await opensTheResourcesTab(page);
+  const large = { resourceType: "MedicationRequest", intent: "order", note: [{ text: "a".repeat(90_000) }] };
+  typesResources(page, JSON.stringify(Array.from({ length: 5 }, () => large)));
+  await shows(page, "Ready to import 5 MedicationRequest resources.");
+  press(page, IMPORT_AND_CHECK);
+  await vi.waitFor(() => {
+    expect(errorsIn(modalOf(page))).toEqual([TOO_LARGE_TO_IMPORT]);
+  });
+}
+
+// A refusal is about what the modal showed when it was refused. Another tab, an example or an edit of
+// that text shows something else, so the refusal goes with it.
+test.each([
+  {
+    change: "a change to the bundle tab",
+    makes: (page: Page): void => {
+      propFunctionOf(tabsOf(page), "onChange")(1);
+    },
+  },
+  {
+    change: "an example",
+    makes: (page: Page): void => {
+      press(page, AXID_EXAMPLE);
+    },
+  },
+  {
+    change: "an edit of the resources",
+    makes: (page: Page): void => {
+      typesResources(page, JSON.stringify(axid));
+    },
+  },
+])("the refusal of resources above the limit goes with $change", async ({ makes }) => {
+  const page = openApp(ADMIN);
+  await refusesResourcesAboveTheLimit(page);
+
+  makes(page);
+
+  await vi.waitFor(() => {
+    expect(errorsIn(modalOf(page))).toEqual([]);
+  });
+  expect(page.invoked).toEqual(["listAssessments"]);
+});
+
+test("the refusal of a bundle goes with a change to the tab of resources", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import your data");
+  await opensTheBundleTab(page);
+  propFunctionOf(bundleFieldOf(page), "onChange")({ target: { value: "x".repeat(399_984) } });
+  press(page, "Import");
+  await vi.waitFor(() => {
+    expect(errorsIn(modalOf(page))).toEqual([TOO_LARGE_TO_IMPORT]);
+  });
+
+  propFunctionOf(tabsOf(page), "onChange")(0);
+
+  await vi.waitFor(() => {
+    expect(errorsIn(modalOf(page))).toEqual([]);
+  });
+});
+
+// The tab that is shown picked again, and the text of the tab that is not shown, change nothing that
+// was refused.
+test("the refusal stays while the modal shows what was refused", async () => {
+  const page = openApp(ADMIN);
+  await refusesResourcesAboveTheLimit(page);
+
+  propFunctionOf(tabsOf(page), "onChange")(0);
+  propFunctionOf(bundleFieldOf(page), "onChange")({ target: { value: "{}" } });
+  await callsOfThisTurnAreSent();
+
+  expect(errorsIn(modalOf(page))).toEqual([TOO_LARGE_TO_IMPORT]);
+  expect(tabsOf(page).props.selected).toBe(0);
+});
+
+// A text can be hundreds of kilobytes, and each document crosses the bridge. Typing draws a document
+// only when it takes a refusal away.
+test("typing while nothing is refused draws no new document, and the first edit after a refusal draws one", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import your data");
+  await opensTheBundleTab(page);
+  const typing = documentsFromNowOn();
+
+  propFunctionOf(bundleFieldOf(page), "onChange")({ target: { value: "{" } });
+  propFunctionOf(bundleFieldOf(page), "onChange")({ target: { value: "{}" } });
+  await callsOfThisTurnAreSent();
+  expect(typing).toEqual([]);
+
+  propFunctionOf(bundleFieldOf(page), "onChange")({ target: { value: "x".repeat(399_984) } });
+  press(page, "Import");
+  await vi.waitFor(() => {
+    expect(errorsIn(modalOf(page))).toEqual([TOO_LARGE_TO_IMPORT]);
+  });
+  const editing = documentsFromNowOn();
+  propFunctionOf(bundleFieldOf(page), "onChange")({ target: { value: "{" } });
+  await vi.waitFor(() => {
+    expect(errorsIn(modalOf(page))).toEqual([]);
+  });
+  const drawnByTheFirstEdit = editing.length;
+  propFunctionOf(bundleFieldOf(page), "onChange")({ target: { value: "{}" } });
+  await callsOfThisTurnAreSent();
+
+  expect(drawnByTheFirstEdit).toBe(1);
+  expect(editing).toHaveLength(1);
 });
 
 test("while resources are imported, Load sample and Import your data are disabled, and the import then opens its assessment", async () => {
@@ -877,6 +1085,20 @@ test("an import modal that is opened again starts on the tab of resources, witho
   expect(elementsOf(modalOf(page), "ListItem")).toEqual([]);
   expect(buttonOf(page, IMPORT_AND_CHECK).props.isDisabled).toBe(true);
 });
+
+// Every document that the app sends from now on, as JSON when it is sent. The reconciler changes a
+// document after it is sent, so each is kept as text.
+function documentsFromNowOn(): string[] {
+  const documents: string[] = [];
+  const answer = host.command;
+  host.command = (name, data) => {
+    if (name === "reconcile") {
+      documents.push(JSON.stringify(data));
+    }
+    return answer(name, data);
+  };
+  return documents;
+}
 
 // What the app sends from now on, each call with its payload.
 function sentFromNowOn(): unknown[] {

@@ -4,7 +4,7 @@ Each file below, a specification or an example resource, is a copy of one file o
 
 The files in `src/sample/specs/synthetic/` are written for this project and come from no package.
 
-The two examples in `src/sample/examples/us-core/` are official US Core 6.1.0 examples. The patient in them, Amy Shaw, is fictional.
+The four examples in `src/sample/examples/us-core/` are official US Core 6.1.0 examples. The import modal offers the coded Axid order and the Tylenol plan. The tests use all four. The patient in them, Amy Shaw, is fictional.
 
 ## `src/sample/specs/us-core/StructureDefinition-us-core-medicationrequest-3.1.1.json`
 
@@ -31,6 +31,24 @@ The two examples in `src/sample/examples/us-core/` are official US Core 6.1.0 ex
 - File in the package: `package/example/MedicationRequest-medicationrequest-coded-oral-axid.json`
 - Downloaded: 2026-12-09
 - SHA-256: `ca6dfb48e948aa355cec3093ae47578a042d3cd5fe16cb52df71d464b6ab83ac` (3,451 bytes)
+- Licence (`license` in `package/package.json`): `CC0-1.0`
+
+## `src/sample/examples/us-core/MedicationRequest-medicationrequest-contained-oral-axid.json`
+
+- Package: `hl7.fhir.us.core` 6.1.0
+- Package URL: <https://packages.fhir.org/hl7.fhir.us.core/6.1.0>
+- File in the package: `package/example/MedicationRequest-medicationrequest-contained-oral-axid.json`
+- Downloaded: 2026-12-09
+- SHA-256: `1adaf43eebcea4bb0be05877dd4ff5b1624a4462b0c3ae5a09a4b883c03de6f6` (4,065 bytes)
+- Licence (`license` in `package/package.json`): `CC0-1.0`
+
+## `src/sample/examples/us-core/MedicationRequest-medicationrequest-referenced-oral-axid.json`
+
+- Package: `hl7.fhir.us.core` 6.1.0
+- Package URL: <https://packages.fhir.org/hl7.fhir.us.core/6.1.0>
+- File in the package: `package/example/MedicationRequest-medicationrequest-referenced-oral-axid.json`
+- Downloaded: 2026-12-09
+- SHA-256: `92c0631c350778de289e6f27c9cbe36ff10a195fa3a3dd5e78e3cfe35d1d1820` (3,056 bytes)
 - Licence (`license` in `package/package.json`): `CC0-1.0`
 
 ## `src/sample/examples/us-core/MedicationRequest-self-tylenol.json`

@@ -57,7 +57,7 @@ export function buildRemediationIssue(
       ]),
       { type: "paragraph", content: [{ type: "text", text: "Acceptance criteria", marks: [{ type: "strong" }] }] },
       bulletList([
-        "Update the synthetic artifact so it satisfies the target rule.",
+        "Update the artifact so it satisfies the target rule.",
         "Run the selected check in ContextGuard.",
         "This finding resolves only when a passing check is recorded for the current artifact revision. Moving this work item to Done does not resolve it.",
       ]),
