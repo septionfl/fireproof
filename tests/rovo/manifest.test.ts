@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import { expect, test } from "vitest";
+import { z } from "zod";
 
 import { EXPLANATIONS, VERDICT_LABELS } from "../../src/engine/explain";
 import { GROUP_LABELS } from "../../src/engine/group";
@@ -89,9 +90,10 @@ test("the prompt calls a work item Done in Jira but not verified only for a find
   expect(manifest).toContain('Call a work item "Done in Jira but not verified" only when doneInJiraNotVerified is true for its finding.');
 });
 
-// The one action of the agent reads, and the ping of the spike is gone.
+// The one action of the agent reads, and the ping of the spike is gone. The two tools of the MCP
+// server are actions too, and they read as well.
 test("the agent has the one action get-assessment-status, which reads, and the function that the manifest names for it is exported", () => {
-  expect(lines.filter((line) => line.includes("actionVerb:"))).toEqual(["      actionVerb: GET"]);
+  expect(lines.filter((line) => line.includes("actionVerb:"))).toEqual(["      actionVerb: GET", "      actionVerb: GET", "      actionVerb: GET"]);
   expect(manifest).toContain("    - key: get-assessment-status\n");
   expect(manifest).toContain("      actions:\n        - get-assessment-status\n");
   expect(manifest).toContain("        projectKey:\n");
@@ -147,4 +149,122 @@ test("the agent has three conversation starters, and each is a text", () => {
 test("the agent that the page of an assessment opens is the one of the manifest", () => {
   expect(lines).toContain(`    - key: ${ASSURANCE_AGENT.agentKey}`);
   expect(lines).toContain(`      name: ${ASSURANCE_AGENT.agentName}`);
+});
+
+// The lines under the line at index start that are indented deeper than it.
+function blockUnder(start: number): string[] {
+  const depth = (line: string): number => line.length - line.trimStart().length;
+  const end = lines.findIndex((line, index) => index > start && line.trim() !== "" && depth(line) <= depth(lines[start] ?? ""));
+  return lines.slice(start + 1, end < 0 ? lines.length : end);
+}
+
+function sectionOf(header: string): string[] {
+  const start = lines.indexOf(header);
+  if (start < 0) {
+    throw new Error(`the manifest has no line ${header}`);
+  }
+  return blockUnder(start);
+}
+
+function listUnder(header: string): string[] {
+  return sectionOf(header).map((line) => line.trim().replace(/^- /, ""));
+}
+
+// The entries of a list of modules, each with its lines, by its key.
+function entriesOf(section: string[]): Map<string, string[]> {
+  const entries = new Map<string, string[]>();
+  let entryLines: string[] = [];
+  for (const line of section) {
+    const key = /^ {4}- key: (\S+)$/.exec(line)?.[1];
+    if (key !== undefined) {
+      entryLines = [];
+      entries.set(key, entryLines);
+    }
+    entryLines.push(line);
+  }
+  return entries;
+}
+
+// A description as YAML reads it: a folded block joins its lines with spaces, and ">" keeps one
+// newline at its end, which Forge counts.
+function descriptionsIn(entry: string[]): string[] {
+  return entry.flatMap((line, index) => {
+    const value = /^ *description: (.*)$/.exec(line)?.[1];
+    if (value === undefined) {
+      return [];
+    }
+    const depth = line.length - line.trimStart().length;
+    if (value !== ">" && value !== ">-") {
+      return [value];
+    }
+    const end = entry.findIndex((next, at) => at > index && next.length - next.trimStart().length <= depth);
+    const folded = entry.slice(index + 1, end < 0 ? entry.length : end).map((next) => next.trim()).join(" ");
+    return [value === ">" ? `${folded}\n` : folded];
+  });
+}
+
+const actions = entriesOf(sectionOf("  action:"));
+const functionKeys = [...entriesOf(sectionOf("  function:")).keys()];
+const TOOLS = ["check-medication-request", "get-release-gate", "get-assessment-status"];
+
+test("the manifest has one MCP server, with a name that Forge takes and the three tools", () => {
+  expect(lines.filter((line) => line.trim() === "rovo:mcp:")).toEqual(["  rovo:mcp:"]);
+  const server = sectionOf("  rovo:mcp:");
+  const name = server.flatMap((line) => /^ {6}name: (.+)$/.exec(line)?.slice(1) ?? []);
+  expect(name).toEqual(["ContextGuard"]);
+  expect(name.every((text) => text.length <= 30)).toBe(true);
+  expect(listUnder("      tools:")).toEqual(TOOLS);
+});
+
+// Rovo MCP reference: each tool is the key of an action, shorter than 64 characters.
+test.each(TOOLS)("the tool %s is an action that reads, whose function the manifest has", (tool) => {
+  const action = actions.get(tool) ?? [];
+  const functionKey = action.flatMap((line) => /^ {6}function: (\S+)$/.exec(line)?.slice(1) ?? []);
+  expect(tool.length).toBeLessThan(64);
+  expect(action).toContain("      actionVerb: GET");
+  expect(functionKey).toHaveLength(1);
+  expect(functionKeys).toContain(functionKey[0]);
+});
+
+test("the functions of the tools are the exports of the Rovo module", () => {
+  expect(manifest).toContain("    - key: rovo-check\n      handler: rovo/index.rovoCheckMedicationRequest\n");
+  expect(manifest).toContain("    - key: rovo-gate\n      handler: rovo/index.rovoGetReleaseGate\n");
+  const rovoIndex = readFileSync(new URL("../../src/rovo/index.ts", import.meta.url), "utf8");
+  expect(rovoIndex).toContain("export function rovoCheckMedicationRequest(");
+  expect(rovoIndex).toContain("export function rovoGetReleaseGate(");
+});
+
+// Forge takes at most 255 characters for an action's description. An input's description is held to
+// the same, so no text of an action is cut.
+test.each([...actions.keys()])("every description of the action %s has at most 255 characters", (key) => {
+  const descriptions = descriptionsIn(actions.get(key) ?? []);
+  expect(descriptions.length).toBeGreaterThan(1);
+  expect(descriptions.filter((text) => text.length > 255)).toEqual([]);
+});
+
+// Forge manifest reference, "Rovo metadata": a tag of at most 8 characters, a description of at
+// most 100, and keywords of at most 50 together.
+test("app.rovo names the app with a tag, a description and keywords within the lengths of the reference", () => {
+  const rovo = sectionOf("  rovo:");
+  const field = (name: string): string => rovo.flatMap((line) => new RegExp(`^ {4}${name}: (.+)$`).exec(line)?.slice(1) ?? []).join("");
+  const keywords = z.array(z.string()).parse(JSON.parse(field("keywords")));
+  expect(lines.indexOf("  rovo:")).toBeGreaterThan(lines.indexOf("app:"));
+  expect(field("tag").length).toBeGreaterThan(0);
+  expect(field("tag").length).toBeLessThanOrEqual(8);
+  // The description holds ": ", so YAML takes it only in quotes.
+  const description = z.string().parse(JSON.parse(field("description")));
+  expect(description.length).toBeGreaterThan(0);
+  expect(description.length).toBeLessThanOrEqual(100);
+  expect(keywords.length).toBeGreaterThan(0);
+  expect(keywords.join("").length).toBeLessThanOrEqual(50);
+});
+
+// The MCP server adds no scope and no egress.
+test("the scopes are the seven of the app, and there is no egress", () => {
+  expect(listUnder("  scopes:")).toEqual(["read:jira-work", "write:jira-work", "read:jira-user", "storage:app", "read:object:jira", "write:object:jira", "delete:object:jira"]);
+  expect(manifest).not.toContain("external:");
+});
+
+test("the agent keeps its one action", () => {
+  expect(listUnder("      actions:")).toEqual(["get-assessment-status"]);
 });

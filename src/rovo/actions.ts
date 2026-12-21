@@ -1,18 +1,13 @@
-import { z } from "zod";
-
-import { JiraError, isNeedsAuthenticationError, type JiraClient } from "../adapters/jira";
-import type { AppDeps } from "../app/assessment";
-import type { Repository } from "../app/repository";
-import type { Assessment, SpecLabel } from "../app/types";
+import { isNeedsAuthenticationError } from "../adapters/jira";
+import type { SpecLabel } from "../app/types";
 import { verdictGroup, type Summary, type VerdictGroup } from "../engine/group";
 import { SUPPORTED_CLAIMS } from "../engine/registry-data";
 import type { EvidenceOrigin, ReasonCode, Verdict } from "../engine/types";
-import { COULD_NOT_COMPLETE, countedPageOf, logFailure, namedOf, type CountedPage } from "../resolvers/handlers";
+import { logFailure, namedOf, type CountedPage } from "../resolvers/handlers";
 import type { FindingRow } from "../resolvers/views";
+import { FAILED, newestCountedPage, type RovoDeps } from "./payload";
 
-// now: an assessment page needs the time to tell a create under way from one that is not, and the
-// action is built from that page.
-export type RovoDeps = { repoFor(projectId: string): Promise<Repository>; jira: JiraClient; now: () => string };
+export type { RovoDeps } from "./payload";
 
 // What the agent gets holds ids, enum members, numbers and identifiers of a known form, and no text
 // that a bundle brought.
@@ -42,42 +37,6 @@ export type RovoStatus = {
 };
 
 export type RovoResult = { ok: true; data: RovoStatus } | { ok: false; message: string };
-
-// Fixed texts. They hold nothing of what was asked.
-const NOT_ACCESSIBLE: RovoResult = { ok: false, message: "Project not found or not accessible." };
-const NO_ASSESSMENT: RovoResult = { ok: false, message: "No ContextGuard assessment in this project yet. Open ContextGuard in the project to load or import one." };
-// Neither the input nor the context names a project, so the agent asks the user.
-const PROJECT_NEEDED: RovoResult = { ok: false, message: "No Jira project is known for this request. Ask the user for the Jira project key." };
-// The text for a failure without its own text, the same as the resolver's. It names nothing.
-const FAILED: RovoResult = { ok: false, message: COULD_NOT_COMPLETE };
-
-const ProjectKeySchema = z.string().regex(/^[A-Z][A-Z0-9_]{1,9}$/);
-const FieldsSchema = z.record(z.string(), z.unknown());
-
-// Rovo puts the action's inputs into the payload and, in some places, a context beside them. The
-// rest of the payload is Rovo's and may change, so it gets no strict schema. A field is read when
-// it is there, and the one value that is used must have its form.
-function fieldOf(value: unknown, name: string): unknown {
-  const fields = FieldsSchema.safeParse(value);
-  return fields.success ? fields.data[name] : undefined;
-}
-
-// An input that the model left out can arrive as nothing, as null or as an empty text.
-function isNotGiven(value: unknown): boolean {
-  return value === undefined || value === null || value === "";
-}
-
-// The input's project when it is given, otherwise the open Jira page's project.
-function projectKeyIn(payload: unknown): unknown {
-  const ofInput = fieldOf(payload, "projectKey");
-  return isNotGiven(ofInput) ? fieldOf(fieldOf(fieldOf(payload, "context"), "jira"), "projectKey") : ofInput;
-}
-
-// The newest by createdAt. Stored times are in canonical form, where a later instant is a greater
-// text. If two share one time, the first stays, as on Home.
-function newestOf(assessments: Assessment[]): Assessment | undefined {
-  return assessments.reduce<Assessment | undefined>((newest, candidate) => (newest === undefined || candidate.createdAt > newest.createdAt ? candidate : newest), undefined);
-}
 
 function resourceTypeOf(elementId: string): string {
   const [resourceType = ""] = elementId.split(".");
@@ -149,40 +108,9 @@ function statusOf({ page, doneNotVerified }: CountedPage): RovoStatus {
   };
 }
 
-// When the user may not see the project, Jira answers the permissions question with 404 or 403, as
-// it answers the lookup with 404. The user can lose that access between the two requests. Any other
-// failure is none of these.
-async function canBrowse(jira: JiraClient, projectId: string): Promise<boolean> {
-  try {
-    return (await jira.myPermissions(projectId)).has("BROWSE_PROJECTS");
-  } catch (error: unknown) {
-    if (error instanceof JiraError && (error.status === 403 || error.status === 404)) {
-      return false;
-    }
-    throw error;
-  }
-}
-
-// The project is looked up as the user, who must be allowed to browse it, however its key arrived.
-// A project id in the payload is never used.
 async function statusFor(deps: RovoDeps, payload: unknown): Promise<RovoResult> {
-  const given = projectKeyIn(payload);
-  if (isNotGiven(given)) {
-    return PROJECT_NEEDED;
-  }
-  const projectKey = ProjectKeySchema.safeParse(given);
-  if (!projectKey.success) {
-    return NOT_ACCESSIBLE;
-  }
-  const projectId = await deps.jira.getProjectIdByKey(projectKey.data);
-  if (projectId === undefined || !(await canBrowse(deps.jira, projectId))) {
-    return NOT_ACCESSIBLE;
-  }
-  const app: AppDeps = { repo: await deps.repoFor(projectId), now: deps.now };
-  const newest = newestOf(await app.repo.listAssessments());
-  // The app page and the agent count with one function, so they cannot disagree.
-  const counted = newest === undefined ? undefined : await countedPageOf(app, deps.jira, projectId, newest.id);
-  return counted === undefined ? NO_ASSESSMENT : { ok: true, data: statusOf(counted) };
+  const found = await newestCountedPage(deps, payload);
+  return found.ok ? { ok: true, data: statusOf(found.counted) } : found;
 }
 
 // The agent's one action, and all that the manifest's function does. It only reads. This is where

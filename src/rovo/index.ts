@@ -6,6 +6,8 @@ import { createJiraClient } from "../adapters/jira";
 import { kvsAsKvLike } from "../adapters/kv";
 import { openKvsRepository } from "../adapters/kvs-repo";
 import { getAssessmentStatusAction, type RovoDeps, type RovoResult } from "./actions";
+import { checkMedicationRequestTool, type CheckToolResult } from "./check-tool";
+import { getReleaseGateAction, type GateToolResult } from "./gate-tool";
 
 const deps: RovoDeps = {
   // Opening a repository writes nothing. Only a reset draws a new generation id, and the action
@@ -30,4 +32,14 @@ const deps: RovoDeps = {
 // so nothing else is thrown to Rovo.
 export function rovoGetAssessmentStatus(payload: unknown): Promise<RovoResult> {
   return getAssessmentStatusAction(deps, payload);
+}
+
+// The MCP tools' functions. Each answers every input, as the action does. The check is synchronous
+// and Forge awaits a function, so it is returned as a promise.
+export function rovoCheckMedicationRequest(payload: unknown): Promise<CheckToolResult> {
+  return Promise.resolve(checkMedicationRequestTool(payload));
+}
+
+export function rovoGetReleaseGate(payload: unknown): Promise<GateToolResult> {
+  return getReleaseGateAction(deps, payload);
 }

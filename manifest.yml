@@ -79,6 +79,15 @@ modules:
         - "Summarize this project's ContextGuard assessment."
       actions:
         - get-assessment-status
+  # The MCP server: the same reading action as the agent, and two tools of its own. Each tool is a
+  # GET action and changes nothing. The agent above keeps its one action.
+  rovo:mcp:
+    - key: contextguard-mcp
+      name: ContextGuard
+      tools:
+        - check-medication-request
+        - get-release-gate
+        - get-assessment-status
   action:
     - key: get-assessment-status
       name: Get assessment status
@@ -88,6 +97,40 @@ modules:
         Reads the newest ContextGuard assessment of one Jira project and
         returns its result as codes: the verdicts, their groups and reason
         codes, and the status of the work items. It changes nothing.
+      inputs:
+        projectKey:
+          title: Jira project key
+          type: string
+          required: false
+          description: >
+            The key of the Jira project, in capital letters. Leave it out to
+            use the Jira project that is open.
+    # Reads no Jira data and stores nothing: it checks only the resources that it is given.
+    - key: check-medication-request
+      name: Check MedicationRequest
+      function: rovo-check
+      actionVerb: GET
+      description: >-
+        Checks 1 to 8 FHIR R4 MedicationRequest resources against
+        MedicationRequest.requester (with us-core-21) in US Core 3.1.1 and
+        6.1.0, and says per version whether each passes. Stores nothing,
+        reads no Jira data. Use synthetic or test data only.
+      inputs:
+        resourceJson:
+          title: MedicationRequest JSON
+          type: string
+          required: true
+          description: >
+            One MedicationRequest resource as JSON text, a JSON array, a FHIR
+            Bundle, or up to eight lines of NDJSON.
+    - key: get-release-gate
+      name: Get release gate
+      function: rovo-gate
+      actionVerb: GET
+      description: >
+        Says whether the newest ContextGuard assessment of a Jira project
+        passes the release gate, which verdicts block it, and the next step
+        for each finding that needs attention. It changes nothing.
       inputs:
         projectKey:
           title: Jira project key
@@ -222,6 +265,11 @@ modules:
     # The CI gate. A web trigger has 55 seconds whatever the function says.
     - key: ci-gate
       handler: ci/index.handler
+    # The MCP tools of their own.
+    - key: rovo-check
+      handler: rovo/index.rovoCheckMedicationRequest
+    - key: rovo-gate
+      handler: rovo/index.rovoGetReleaseGate
 resources:
   - key: main
     path: src/frontend/index.tsx
@@ -247,3 +295,8 @@ app:
     memoryMB: 256
     architecture: arm64
   id: ari:cloud:ecosystem::app/9233083f-73c1-4b40-b4f0-ed25259b0944
+  # How Rovo names and finds the MCP tools of this app. The tag is at most 8 characters.
+  rovo:
+    tag: ctxguard
+    description: "FHIR change assurance in Jira: MedicationRequest vs US Core 3.1.1 and 6.1.0; release-gate status."
+    keywords: ["fhir", "us-core", "medicationrequest", "release-gate", "assurance"]

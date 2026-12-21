@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 
 import { handler } from "../../src/resolvers/index";
-import { rovoGetAssessmentStatus } from "../../src/rovo/index";
+import { rovoCheckMedicationRequest, rovoGetAssessmentStatus, rovoGetReleaseGate } from "../../src/rovo/index";
 import { DOSAGE, SYNTHETIC, importSeed, mapping, medicationRequest, syntheticPair } from "../helpers/bundles";
 import { fakeForgeStorage } from "../helpers/fake-forge-storage";
 
@@ -92,6 +92,29 @@ test("the deployed function of the action asks Jira as the user and answers from
 
   expect(answer).toMatchObject({ ok: true, data: { origin: "CUSTOM", findings: [{ artifact: "artifact-1", claim: DOSAGE, verdict: "REVALIDATE", doneInJiraNotVerified: false }] } });
   expect(runtime.jiraTargets.slice(targetsBefore)).toEqual([AS_USER, AS_USER, AS_USER]);
+});
+
+// The tools' functions. The gate asks Jira as the user and reads the same storage. The check asks
+// Jira nothing; check-tool.test.ts shows that it loads no storage.
+test("the deployed function of the gate asks Jira as the user and answers from the storage of the app", async () => {
+  const runtime = forgeRuntime();
+  await importsTheCustomBundle();
+  const targetsBefore = runtime.jiraTargets.length;
+
+  const answer = await rovoGetReleaseGate({ projectKey: "MHI" });
+
+  expect(answer).toMatchObject({ ok: true, data: { assessment: "the newest assessment", gate: "blocked", blocking: ["Revalidation required"] } });
+  expect(runtime.jiraTargets.slice(targetsBefore)).toEqual([AS_USER, AS_USER, AS_USER]);
+});
+
+test("the deployed function of the check answers without asking Jira", async () => {
+  const runtime = forgeRuntime();
+  const targetsBefore = runtime.jiraTargets.length;
+
+  const answer = await rovoCheckMedicationRequest({ resourceJson: JSON.stringify(medicationRequest({ intent: "order" })) });
+
+  expect(answer).toMatchObject({ ok: true, data: { results: [{ resource: 1, intent: "order", requester: "missing", usCore311: "fails", usCore610: "fails" }] } });
+  expect(runtime.jiraTargets.slice(targetsBefore)).toEqual([]);
 });
 
 // At the function that Forge calls: the promise of the function is rejected with an error whose
