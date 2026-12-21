@@ -1029,6 +1029,83 @@ test("a refusal that comes after a change of tab shows only on the tab that sent
   });
 });
 
+// A bundle that is no JSON, sent and refused while its answer is held. The handler has answered
+// when this returns, and the app has not seen the answer yet.
+async function sendsABundleThatIsNoJson(page: Page): Promise<{ release: () => void }> {
+  await shows(page, "Import your data");
+  await opensTheBundleTab(page);
+  propFunctionOf(bundleFieldOf(page), "onChange")({ target: { value: "{" } });
+  const importing = holdNextAnswer("importBundle");
+  press(page, "Import");
+  await vi.waitFor(() => {
+    expect(importing.isAnswered()).toBe(true);
+  });
+  return importing;
+}
+
+async function receivesTheHeldAnswer(page: Page, importing: { release: () => void }): Promise<void> {
+  importing.release();
+  // Cancel is on both tabs and waits while an import is under way.
+  await vi.waitFor(() => {
+    expect(buttonIn(modalOf(page), "Cancel").props.isDisabled).not.toBe(true);
+  });
+  await callsOfThisTurnAreSent();
+}
+
+const BUNDLE_REFUSED = "The input failed validation.";
+
+// A refusal is about the text that was sent. It arrives after the user changed that text, or picked
+// the other tab and an example there, and then it is about no text that the modal holds.
+test("a refusal that arrives after an example on the other tab does not show beside that example", async () => {
+  const page = openApp(ADMIN);
+  const importing = await sendsABundleThatIsNoJson(page);
+
+  propFunctionOf(tabsOf(page), "onChange")(0);
+  press(page, AXID_EXAMPLE);
+  await shows(page, "Ready to import 1 MedicationRequest resource.");
+  await receivesTheHeldAnswer(page, importing);
+
+  expect(errorsIn(modalOf(page))).toEqual([]);
+  await shows(page, "Ready to import 1 MedicationRequest resource.");
+});
+
+test("a refusal that arrives after the sent bundle was replaced does not show", async () => {
+  const page = openApp(ADMIN);
+  const importing = await sendsABundleThatIsNoJson(page);
+
+  propFunctionOf(bundleFieldOf(page), "onChange")({ target: { value: '{"name":"Synthetic bundle"}' } });
+  await receivesTheHeldAnswer(page, importing);
+
+  expect(errorsIn(modalOf(page))).toEqual([]);
+});
+
+test("a refusal that arrives while the sent bundle is unchanged shows", async () => {
+  const page = openApp(ADMIN);
+  const importing = await sendsABundleThatIsNoJson(page);
+
+  await receivesTheHeldAnswer(page, importing);
+
+  expect(errorsIn(modalOf(page))).toEqual([BUNDLE_REFUSED]);
+});
+
+// A change of tab alone leaves the sent text as it was, so the refusal waits on its tab.
+test("a refusal that arrives on the other tab shows when the user goes back to the unchanged bundle", async () => {
+  const page = openApp(ADMIN);
+  const importing = await sendsABundleThatIsNoJson(page);
+
+  propFunctionOf(tabsOf(page), "onChange")(0);
+  await vi.waitFor(() => {
+    expect(tabsOf(page).props.selected).toBe(0);
+  });
+  await receivesTheHeldAnswer(page, importing);
+  expect(errorsIn(modalOf(page))).toEqual([]);
+
+  propFunctionOf(tabsOf(page), "onChange")(1);
+  await vi.waitFor(() => {
+    expect(errorsIn(modalOf(page))).toEqual([BUNDLE_REFUSED]);
+  });
+});
+
 // The tab that is shown picked again, and the text of the tab that is not shown, change nothing that
 // was refused.
 test("the refusal stays while the modal shows what was refused", async () => {

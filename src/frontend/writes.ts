@@ -122,8 +122,15 @@ export type WriteModal = {
   // The modal shows something else than what was refused, so the refusal goes.
   clearFailure: (session: number) => void;
   // call sends this modal's write, and whenDone receives what the resolver answered when it was
-  // done.
-  send: <T>(session: number, kind: Write["kind"], call: (onSettled: (settled: Settled<T>) => void) => void, whenDone: (data: T) => void) => void;
+  // done. holdsWhatWasSent says whether the modal still holds the input that was sent. Without it a
+  // refusal is always about what the modal holds.
+  send: <T>(
+    session: number,
+    kind: Write["kind"],
+    call: (onSettled: (settled: Settled<T>) => void) => void,
+    whenDone: (data: T) => void,
+    holdsWhatWasSent?: () => boolean,
+  ) => void;
 };
 
 // The import modal and the reset modal, each of which asks and then sends one write. As with a
@@ -175,7 +182,13 @@ export function useWriteModal(writes: Writes): WriteModal {
     }
   }
 
-  function send<T>(session: number, kind: Write["kind"], call: (onSettled: (settled: Settled<T>) => void) => void, whenDone: (data: T) => void): void {
+  function send<T>(
+    session: number,
+    kind: Write["kind"],
+    call: (onSettled: (settled: Settled<T>) => void) => void,
+    whenDone: (data: T) => void,
+    holdsWhatWasSent: () => boolean = () => true,
+  ): void {
     if (!isOpen(session) || writes.underWay !== undefined) {
       return;
     }
@@ -193,8 +206,11 @@ export function useWriteModal(writes: Writes): WriteModal {
       writes.end();
       // Esc closes the modal while its call is under way, and the user may have left the screen.
       // What the resolver then refuses is shown by App.
+      // A refusal of an input that the user has since changed is about nothing on the screen.
       if (isOpen(session)) {
-        become({ session, failure: settled.message });
+        if (holdsWhatWasSent()) {
+          become({ session, failure: settled.message });
+        }
       } else {
         writes.failedUnseen(settled.message);
       }

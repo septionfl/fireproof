@@ -216,6 +216,9 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
   // The tab whose text was refused last. A refusal can come after the user picked the other tab, and
   // it is about the text of the tab that sent it, so it shows there only.
   const refusedOn = useRef(0);
+  // The revision of each tab's text. It goes up with every edit and every example, so an answer can
+  // tell whether the tab still holds the text that was sent.
+  const revisions = useRef([0, 0]);
   const isImporting = writeUnderWay?.kind === "IMPORT";
   const [sentence = "", ...resourceLines] = preview.split("\n");
   const resourcesFieldKey = field.key;
@@ -227,16 +230,31 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
     setProblem(shown.problem);
   }
 
-  // A refusal goes when the text that it was about changes.
-  function changesTextOn(tab: number): void {
+  // A refusal that is shown goes with the tab that it was about.
+  function clearsRefusalOf(tab: number): void {
     if (refusedOn.current === tab) {
       modal.clearFailure(session);
     }
   }
 
+  // A refusal goes when the text that it was about changes, and one that is still on its way is not
+  // shown.
+  function changesTextOn(tab: number): void {
+    revisions.current[tab] += 1;
+    clearsRefusalOf(tab);
+  }
+
+  // The tab that sends, and whether it holds the same text when the answer comes. A change of tab
+  // alone changes no text, so the refusal waits on its tab.
+  function sendsFrom(tab: number): () => boolean {
+    refusedOn.current = tab;
+    const sent = revisions.current[tab];
+    return () => revisions.current[tab] === sent;
+  }
+
   function importResources(): void {
     const { resourcesText, against: chosen } = typed.current;
-    refusedOn.current = 0;
+    const holdsWhatWasSent = sendsFrom(0);
     const readiness = readinessOf(resourcesText, chosen);
     if (readiness.kind === "UNREADABLE") {
       setPreview("");
@@ -259,12 +277,13 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
       ({ assessmentId }) => {
         onOpened(assessmentId);
       },
+      holdsWhatWasSent,
     );
   }
 
   function importBundle(): void {
     const { bundleJson } = typed.current;
-    refusedOn.current = 1;
+    const holdsWhatWasSent = sendsFrom(1);
     // A bundle above the limit is not sent.
     if (isTooLargeToImport(bundleJson)) {
       modal.refuse(session, TOO_LARGE);
@@ -279,6 +298,7 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
       ({ assessmentId }) => {
         onOpened(assessmentId);
       },
+      holdsWhatWasSent,
     );
   }
 
@@ -299,7 +319,7 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
             onChange={(index) => {
               if (modal.isOpen(session) && index !== current.current.tab) {
                 // A refusal that is shown goes with its tab. One that waits on the other tab stays.
-                changesTextOn(current.current.tab);
+                clearsRefusalOf(current.current.tab);
                 current.current.tab = index;
                 setTab(index);
               }
