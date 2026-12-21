@@ -188,6 +188,9 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
   // Such a callback does not find its tab or its field here, so it does nothing. Each value changes
   // before the state that draws it. The bundle field is never drawn anew, so its session is enough.
   const current = useRef({ tab: 0, resourcesFieldKey: 0 });
+  // The tab whose text was refused last. A refusal can come after the user picked the other tab, and
+  // it is about the text of the tab that sent it, so it shows there only.
+  const refusedOn = useRef(0);
   const isImporting = writeUnderWay?.kind === "IMPORT";
   const [sentence = "", ...resourceLines] = preview.split("\n");
   const resourcesFieldKey = field.key;
@@ -199,15 +202,16 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
     setProblem(shown.problem);
   }
 
-  // A refusal goes when the tab that it was about shows another text.
+  // A refusal goes when the text that it was about changes.
   function changesTextOn(tab: number): void {
-    if (current.current.tab === tab) {
+    if (refusedOn.current === tab) {
       modal.clearFailure(session);
     }
   }
 
   function importResources(): void {
     const { resourcesText, against: chosen } = typed.current;
+    refusedOn.current = 0;
     const readiness = readinessOf(resourcesText, chosen);
     if (readiness.kind === "UNREADABLE") {
       setPreview("");
@@ -235,6 +239,7 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
 
   function importBundle(): void {
     const { bundleJson } = typed.current;
+    refusedOn.current = 1;
     // A bundle above the limit is not sent.
     if (isTooLargeToImport(bundleJson)) {
       modal.refuse(session, TOO_LARGE);
@@ -268,8 +273,9 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
             selected={tab}
             onChange={(index) => {
               if (modal.isOpen(session) && index !== current.current.tab) {
+                // A refusal that is shown goes with its tab. One that waits on the other tab stays.
+                changesTextOn(current.current.tab);
                 current.current.tab = index;
-                modal.clearFailure(session);
                 setTab(index);
               }
             }}
@@ -292,7 +298,7 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
                         if (modal.isOpen(session) && current.current.tab === 0) {
                           current.current.resourcesFieldKey += 1;
                           typesResources(example.text);
-                          modal.clearFailure(session);
+                          changesTextOn(0);
                           setField({ key: current.current.resourcesFieldKey, text: example.text });
                         }
                       }}
@@ -378,7 +384,7 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
               </Stack>
             </TabPanel>
           </Tabs>
-          {failure !== undefined && (
+          {failure !== undefined && refusedOn.current === tab && (
             <SectionMessage appearance="error">
               <Text>{failure}</Text>
             </SectionMessage>

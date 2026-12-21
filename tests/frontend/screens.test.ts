@@ -993,6 +993,41 @@ test("the refusal of a bundle goes with a change to the tab of resources", async
   });
 });
 
+// A refusal is about the tab that sent the import. One that comes after the user changed tabs
+// waits on that tab, and an edit there takes it away.
+test("a refusal that comes after a change of tab shows only on the tab that sent the import", async () => {
+  const page = openApp(["BROWSE_PROJECTS"]);
+  await opensTheResourcesTab(page);
+  press(page, AXID_EXAMPLE);
+  await shows(page, "Ready to import 1 MedicationRequest resource.");
+  const importing = holdNext("importResources");
+  press(page, IMPORT_AND_CHECK);
+  await vi.waitFor(() => {
+    expect(importing.hasItsCall()).toBe(true);
+  });
+
+  propFunctionOf(tabsOf(page), "onChange")(1);
+  await vi.waitFor(() => {
+    expect(tabsOf(page).props.selected).toBe(1);
+  });
+  importing.release();
+  await vi.waitFor(() => {
+    expect(buttonOf(page, "Import").props.isDisabled).not.toBe(true);
+  });
+  await callsOfThisTurnAreSent();
+  expect(errorsIn(modalOf(page))).toEqual([]);
+
+  propFunctionOf(tabsOf(page), "onChange")(0);
+  await vi.waitFor(() => {
+    expect(errorsIn(modalOf(page))).toEqual(["You need the ADMINISTER_PROJECTS permission in this project."]);
+  });
+
+  typesResources(page, JSON.stringify(tylenol));
+  await vi.waitFor(() => {
+    expect(errorsIn(modalOf(page))).toEqual([]);
+  });
+});
+
 // The tab that is shown picked again, and the text of the tab that is not shown, change nothing that
 // was refused.
 test("the refusal stays while the modal shows what was refused", async () => {
