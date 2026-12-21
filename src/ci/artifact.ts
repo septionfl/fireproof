@@ -6,12 +6,12 @@ import { MAX_REVISION_BYTES, NotFoundError, getAssessmentView, type Actor, type 
 import { CI_ACTOR_ID } from "../app/ci-actor";
 import { wasMadeUnderTheCurrentRules } from "../app/evaluate";
 import { RUN_CHECK_ENVELOPE_BYTES, utf8Bytes } from "../app/payload-bytes";
-import { ConcurrencyError, KEYS, RepositoryError } from "../app/repository";
+import { ConcurrencyError, KEYS } from "../app/repository";
 import { revisionOfType, runCheck } from "../app/revalidate";
 import type { AssessmentView } from "../app/types";
 import type { Verdict } from "../engine/types";
 import { AssessmentIdSchema, parsedJsonOf } from "../resolvers/handlers";
-import { readsOfOneMoment } from "./reads-of-one-moment";
+import { GateDoesNotWrite, readsOfOneMoment } from "./reads-of-one-moment";
 
 // No check starts once this much time has gone by since the handler began.
 const CHECKS_START_WITHIN_MS = 40_000;
@@ -29,15 +29,6 @@ class TimeForChecksIsOverError extends Error {
   constructor() {
     super(`No check starts ${String(CHECKS_START_WITHIN_MS)} ms after the call began.`);
     this.name = "TimeForChecksIsOverError";
-  }
-}
-
-// Only a reset draws a generation, and the gate never resets. A GET writes nothing at all
-// (withoutWrites in gate.ts).
-export class GateDoesNotWrite extends RepositoryError {
-  constructor(key: string) {
-    super(key, `The CI gate does not write ${key}.`);
-    this.name = "GateDoesNotWrite";
   }
 }
 

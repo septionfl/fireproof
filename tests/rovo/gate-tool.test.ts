@@ -20,7 +20,7 @@ import { fakeJira, type FakeJira } from "../helpers/fake-jira";
 import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
 import { observedKv } from "../helpers/observed-kv";
-import { PIPELINE_DEMO, RELEASE_ORDER_FIXED, STABLE_ORDER_IN_CONFLICT, demoWith, kvThatWritesBetweenTheEvidenceReads } from "../helpers/pipeline-demo";
+import { DemoSchema, PIPELINE_DEMO, RELEASE_ORDER_FIXED, STABLE_ORDER_IN_CONFLICT, demoWith, kvThatWritesBetweenTheEvidenceReads } from "../helpers/pipeline-demo";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -235,6 +235,100 @@ test("a gate during whose reads the project was reset gets the fixed text", asyn
 
   expect(await at.gateOf({ projectKey: "MHI" }, { kv })).toStrictEqual(COULD_NOT_COMPLETE);
   expect(await at.gateOf({ projectKey: "MHI" })).toStrictEqual(NO_ASSESSMENT);
+});
+
+// A list of assessments ends at the first slot of its log that is empty. This runs the writes of
+// another request after the read of such a slot, the first of them after slot `first`, and each
+// one after the slot that follows the last: the list that was being read ends before what they
+// import. The slots of one list are read at the same time, so a write is counted only when it is
+// done, and the empty slots after the one whose turn it is run none.
+function kvThatWritesAfterTheListEnds(inner: KvLike, first: number, writes: readonly (() => Promise<void>)[]): KvLike {
+  let written = 0;
+  return {
+    async get(key) {
+      const value = await inner.get(key);
+      const write = writes.at(written);
+      if (value === undefined && write !== undefined && key.endsWith(`:${KEYS.assessmentLog}:${String(first + written)}`)) {
+        await write();
+        written += 1;
+      }
+      return value;
+    },
+    set: (key, value, opts) => inner.set(key, value, opts),
+    delete: (key) => inner.delete(key),
+  };
+}
+
+const LATER = "2026-12-21T04:00:00.000Z";
+// The pipeline demo with the fixed artifact of release-order and no evidence for it: the gate fails
+// on "Revalidation required" until a check of release-order passes.
+const DEMO_TO_REVALIDATE = demoWith({ releaseOrder: RELEASE_ORDER_FIXED, seedsOf: ["stable-order"] });
+
+// The case of the review. The tool chooses the demo as the newest assessment. Before it reads the
+// demo, another user imports the sample, which is newer and blocked, and the check of release-order
+// passes, so the demo passes. The tool chooses again after it has read the view, and answers for
+// the sample, which is the newest assessment when it answers.
+test("a gate whose newest assessment changed after the choice answers for the assessment that is the newest when it answers", async () => {
+  const at = site();
+  const demo = await importsThePipelineDemo(at, DEMO_TO_REVALIDATE);
+  const kv = kvThatWritesAfterTheListEnds(at.storage, 2, [
+    async () => {
+      expect(await HANDLERS.loadSample({ ...at.handlers, now: () => LATER }, request({}))).toMatchObject({ ok: true, data: { created: true } });
+      await runCheck({ repo: await at.handlers.repoFor("10000"), now: () => NOW }, demo.releaseOrder, ADMIN);
+    },
+  ]);
+
+  const during = await at.gateOf({ projectKey: "MHI" }, { kv });
+
+  expect(during.ok && [during.data.assessment, during.data.gate]).toEqual(["Meridian sample migration", "blocked"]);
+  expect(during).toStrictEqual(await at.gateOf({ projectKey: "MHI" }));
+  await createToken(at.storage, "10000", TOKEN, NOW);
+  const ofTheDemo = { method: "GET", body: "", path: "/", headers: { authorization: [`Bearer ${TOKEN}`] }, queryParameters: { assessmentId: [demo.assessmentId] } };
+  expect((await answerGate({ kv: at.storage, now: () => NOW, log: () => undefined }, ofTheDemo)).outputKey).toBe("gate-pass");
+});
+
+// The tool chooses the demo in the project's first generation. Before it reads the demo, another
+// user resets the project, imports the demo again, whose id is the same, checks release-order, and
+// loads the sample, which is newer. The view of the demo is then read in the new generation, where
+// it passes, and the list of the first generation still names the demo as the newest. The
+// generation tells the two apart, so the tool chooses again in the new one.
+test("a gate during whose choice the project was reset answers for the newest assessment after the reset", async () => {
+  const at = site();
+  const before = await importsThePipelineDemo(at, DEMO_TO_REVALIDATE);
+  const kv = kvThatWritesAfterTheListEnds(at.storage, 2, [
+    async () => {
+      await at.handlers.resetProject("10000");
+      const again = await importsThePipelineDemo(at, DEMO_TO_REVALIDATE);
+      expect(again.assessmentId).toBe(before.assessmentId);
+      await runCheck({ repo: await at.handlers.repoFor("10000"), now: () => NOW }, again.releaseOrder, ADMIN);
+      expect(await HANDLERS.loadSample({ ...at.handlers, now: () => LATER }, request({}))).toMatchObject({ ok: true, data: { created: true } });
+    },
+  ]);
+
+  const during = await at.gateOf({ projectKey: "MHI" }, { kv });
+
+  expect(during.ok && [during.data.assessment, during.data.gate]).toEqual(["Meridian sample migration", "blocked"]);
+  expect(during).toStrictEqual(await at.gateOf({ projectKey: "MHI" }));
+});
+
+// The tool chooses again twice at most, as the CI gate reads an assessment again. Here another user
+// imports a newer assessment after every list that the tool reads, so the newest assessment changes
+// after each of three choices. The tool then answers with the fixed text, and never for an
+// assessment that was no longer the newest.
+test("a gate whose newest assessment changes after each of three choices gets the fixed text, and logs the log of assessments", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const at = site();
+  await importsThePipelineDemo(at, PIPELINE_DEMO);
+  const demo = DemoSchema.parse(PIPELINE_DEMO);
+  const imports = [1, 2, 3, 4, 5, 6].map((n) => async () => {
+    const bundleJson = JSON.stringify({ ...demo, name: `Pipeline demo ${String(n)}` });
+    const later = { ...at.handlers, now: () => `2026-12-21T${String(3 + n).padStart(2, "0")}:00:00.000Z` };
+    expect(await HANDLERS.importBundle(later, request({ bundleJson }))).toMatchObject({ ok: true, data: { created: true } });
+  });
+  const kv = kvThatWritesAfterTheListEnds(at.storage, 2, imports);
+
+  expect(await at.gateOf({ projectKey: "MHI" }, { kv })).toStrictEqual(COULD_NOT_COMPLETE);
+  expect(logged.mock.calls).toEqual([[JSON.stringify({ handler: "rovoGetReleaseGate", code: "UPSTREAM", error: "ConcurrencyError", key: KEYS.assessmentLog })]]);
 });
 
 // An import writes the findings before the assessment, so no write of the app leaves a mapping

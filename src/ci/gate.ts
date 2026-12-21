@@ -1,16 +1,16 @@
 import { z } from "zod";
 
 import type { KvLike } from "../adapters/kv-types";
-import { StoredValueError, openKvsRepository } from "../adapters/kvs-repo";
-import { InputError, NotFoundError, getAssessmentView } from "../app/assessment";
+import { StoredValueError } from "../adapters/kvs-repo";
+import { InputError, NotFoundError } from "../app/assessment";
 import { ConcurrencyError, KEYS, LimitError, RepositoryError } from "../app/repository";
 import type { AssessmentView } from "../app/types";
 import { CheckInputError } from "../engine/check";
 import { SpecValidationError } from "../engine/snapshot";
 import type { Verdict } from "../engine/types";
 import { AssessmentIdSchema, JsonTextError } from "../resolvers/handlers";
-import { FindingNotStoredError, GateDoesNotWrite, verdictsAfterArtifact, verdictsOfEveryMapping } from "./artifact";
-import { readsOfOneMoment } from "./reads-of-one-moment";
+import { FindingNotStoredError, verdictsAfterArtifact, verdictsOfEveryMapping } from "./artifact";
+import { MORE_READS_OF_A_CHANGED_ASSESSMENT, viewOfTheLastRead } from "./reads-of-one-moment";
 import { TokenNotAcceptedError, projectOfToken, tokenOfHeaders, type NotAcceptedReason, type UnreadableRecord } from "./tokens";
 
 // The static outputs of the read-only gate and the artifact gate, which manifest.yml names under
@@ -104,20 +104,6 @@ class UnexpectedRequestError extends Error {
   }
 }
 
-// A GET whose reads another writer changed reads again, twice at most, and then answers as a POST
-// does.
-const MORE_READS_OF_A_CHANGED_ASSESSMENT = 2;
-
-// The gate's storage enforces "no write", not the choice of methods it calls. The connector has the
-// same storage (src/connector/read.ts), which is not exported, and its code is frozen.
-function withoutWrites(kv: KvLike): KvLike {
-  return {
-    get: (key) => kv.get(key),
-    set: (key) => Promise.reject(new GateDoesNotWrite(key)),
-    delete: (key) => Promise.reject(new GateDoesNotWrite(key)),
-  };
-}
-
 async function gateOf(deps: GateDeps, request: unknown, startedAt: string): Promise<CiGateOutput> {
   const parsed = WebTriggerRequestSchema.safeParse(request);
   if (!parsed.success) {
@@ -148,29 +134,15 @@ async function gateOf(deps: GateDeps, request: unknown, startedAt: string): Prom
 // stored. A GET reads it so, and so does the MCP server's release-gate tool (src/rovo/gate-tool.ts),
 // so the two never give different answers for one assessment. It writes nothing.
 export async function viewOfOneMoment(deps: { kv: KvLike; now: () => string }, projectId: string, assessmentId: string): Promise<AssessmentView | undefined> {
-  const reads = readsOfOneMoment(withoutWrites(deps.kv));
-  const repo = await openKvsRepository(reads.kv, projectId, () => {
-    throw new GateDoesNotWrite(`v1:p:${projectId}:generation`);
-  });
-  for (let read = 0; ; read += 1) {
-    reads.begin();
-    // The verdict that the page shows now, not the recorded one.
-    const view = await getAssessmentView({ repo, now: deps.now }, assessmentId);
-    if (view === undefined) {
-      return undefined;
-    }
-    if (await reads.heldAtOneMoment(view.assessment)) {
-      // What was read belongs to the generation the call began in, and a reset during the reads
-      // dropped it. That is a ConcurrencyError, which a GET answers with saved-at-the-same-time, as
-      // a POST does.
-      await repo.assertGenerationIsActive();
-      return view;
-    }
-    if (read === MORE_READS_OF_A_CHANGED_ASSESSMENT) {
-      const key = KEYS.assessment(assessmentId);
-      throw new ConcurrencyError(key, `${key} changed during each of ${String(read + 1)} reads`);
-    }
+  const read = await viewOfTheLastRead(deps, projectId, assessmentId);
+  if (read === undefined) {
+    return undefined;
   }
+  if (!read.heldAtOneMoment) {
+    const key = KEYS.assessment(assessmentId);
+    throw new ConcurrencyError(key, `${key} changed during each of ${String(MORE_READS_OF_A_CHANGED_ASSESSMENT + 1)} reads`);
+  }
+  return read.view;
 }
 
 function outputOfError(error: unknown): CiGateOutput {

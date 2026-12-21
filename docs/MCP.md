@@ -69,7 +69,7 @@ The input is the same `projectKey`. The answer holds ids, codes, numbers and ide
 - "No ContextGuard assessment in this project yet. Open ContextGuard in the project to load or import one."
 - "No Jira project is known for this request. Ask the user for the Jira project key."
 
-Any other failure gets "ContextGuard could not complete this request. Try again." `get-release-gate` reads the assessment as the CI gate does, so it gives that text where the CI gate answers `saved-at-the-same-time` or `stored-data-unreadable`: when the assessment changed during each of its reads, or names a finding that isn't stored. When Forge needs the user to allow access, the tool doesn't answer and the error goes back to Forge, as it does for the agent's action, so that Forge can ask the user for consent.
+Any other failure gets "ContextGuard could not complete this request. Try again." `get-release-gate` reads the assessment as the CI gate does, so it gives that text where the CI gate answers `saved-at-the-same-time` or `stored-data-unreadable`: when the assessment changed during each of its reads, or names a finding that isn't stored. It answers for the assessment that is the newest when it answers: after it has read the assessment, it looks again for the newest assessment of the project, and when that is no longer the one it read, it chooses and reads again, twice at most, before it gives that text too. When Forge needs the user to allow access, the tool doesn't answer and the error goes back to Forge, as it does for the agent's action, so that Forge can ask the user for consent.
 
 ## Use it in Rovo Studio
 

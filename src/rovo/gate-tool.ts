@@ -1,14 +1,16 @@
 import { isNeedsAuthenticationError } from "../adapters/jira";
 import type { KvLike } from "../adapters/kv-types";
+import { ConcurrencyError, KEYS } from "../app/repository";
 import { verdictsOfEveryMapping } from "../ci/artifact";
 import { viewOfOneMoment } from "../ci/gate";
+import { MORE_READS_OF_A_CHANGED_ASSESSMENT } from "../ci/reads-of-one-moment";
 import { VERDICT_LABELS } from "../engine/explain";
 import { BLOCKING_VERDICTS, GROUP_LABELS, blockingVerdicts } from "../engine/group";
 import { SUPPORTED_CLAIMS } from "../engine/registry-data";
 import type { Verdict } from "../engine/types";
 import { claimName, nextStepText } from "../frontend/labels";
 import { countedPageFrom, namedOf, remediationIssuesOf, type CountedPage } from "../resolvers/handlers";
-import { FAILED, NO_ASSESSMENT, newestAssessmentOf, type RovoDeps } from "./payload";
+import { FAILED, browsableProjectOf, newestAssessmentIn, newestOf, type NewestAssessment, type RovoDeps } from "./payload";
 import { logToolFailure } from "./tool-io";
 
 // The release gate of a project's newest assessment, in words. It is the CI gate's answer: the view
@@ -69,21 +71,53 @@ function gateOf({ page }: CountedPage, blocking: Verdict[]): Extract<GateToolRes
   };
 }
 
+// Whether the assessment that was chosen is still the newest, in the generation it was chosen in.
+// Within a generation assessments are only added, and a reset draws another generation, which never
+// returns. So the chosen one was the newest from the choice until now, and the view that was read
+// in between belongs to it.
+async function isStillTheNewest({ app, assessmentId }: NewestAssessment): Promise<boolean> {
+  if (newestOf(await app.repo.listAssessments())?.id !== assessmentId) {
+    return false;
+  }
+  try {
+    await app.repo.assertGenerationIsActive();
+    return true;
+  } catch (error: unknown) {
+    // A reset: the newest assessment is chosen again in the new generation, as remediation.ts reads
+    // again after a ConcurrencyError.
+    if (error instanceof ConcurrencyError) {
+      return false;
+    }
+    throw error;
+  }
+}
+
 // The view and the search of work items do not depend on each other. Only the work items' status
-// comes from Jira, and it decides no verdict.
+// comes from Jira, and it decides no verdict. The tool answers for the assessment that is the newest
+// when it answers: it chooses again when another became the newest while the view was read, or when
+// the chosen one is not in the generation that the view was read in, as often as the CI gate reads a
+// changed assessment again.
 async function releaseGateFor(deps: GateToolDeps, payload: unknown): Promise<GateToolResult> {
-  const newest = await newestAssessmentOf(deps, payload);
-  if (!newest.ok) {
-    return newest;
+  const project = await browsableProjectOf(deps, payload);
+  if (!project.ok) {
+    return project;
   }
-  const [view, issues] = await Promise.all([viewOfOneMoment(deps, newest.projectId, newest.assessmentId), remediationIssuesOf(deps.jira, newest.projectId)]);
-  if (view === undefined) {
-    return NO_ASSESSMENT;
+  for (let choice = 0; ; choice += 1) {
+    const newest = await newestAssessmentIn(deps, project.projectId);
+    if (!newest.ok) {
+      return newest;
+    }
+    const [view, issues] = await Promise.all([viewOfOneMoment(deps, newest.projectId, newest.assessmentId), remediationIssuesOf(deps.jira, newest.projectId)]);
+    if (view !== undefined && (await isStillTheNewest(newest))) {
+      // A mapping whose finding is not stored throws here, as it does for the CI gate, so the gate
+      // never passes without the verdict of every claim.
+      const blocking = blockingVerdicts(verdictsOfEveryMapping(view));
+      return { ok: true, data: gateOf(countedPageFrom(view, issues, deps.now()), blocking) };
+    }
+    if (choice === MORE_READS_OF_A_CHANGED_ASSESSMENT) {
+      throw new ConcurrencyError(KEYS.assessmentLog, `${KEYS.assessmentLog} named another newest assessment after each of ${String(choice + 1)} choices`);
+    }
   }
-  // A mapping whose finding is not stored throws here, as it does for the CI gate, so the gate never
-  // passes without the verdict of every claim.
-  const blocking = blockingVerdicts(verdictsOfEveryMapping(view));
-  return { ok: true, data: gateOf(countedPageFrom(view, issues, deps.now()), blocking) };
 }
 
 // The tool's function. Every failure is answered with the fixed text and logged once: among them an

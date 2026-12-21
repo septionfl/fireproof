@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { VERDICT_LABELS } from "../../engine/explain";
 import { GROUP_LABELS, blockingVerdicts, verdictGroup, type VerdictGroup } from "../../engine/group";
 import type { ChangeClass } from "../../engine/types";
-import type { AssessmentPage, FindingRow } from "../../resolvers/views";
+import type { AssessmentPage, AssessmentScreenPage, FindingRow } from "../../resolvers/views";
 import { load, type Loaded } from "../api";
 import {
   CHANGE_CLASS_LABELS,
@@ -55,11 +55,11 @@ type Props = { assessmentId: string; onInspect: (findingId: string) => void };
 
 // The screen remounts for another assessment, so it starts as loading each time.
 export function AssessmentDetail({ assessmentId, onInspect }: Props) {
-  const [page, setPage] = useState<Loaded<AssessmentPage>>({ status: "loading" });
+  const [page, setPage] = useState<Loaded<AssessmentScreenPage>>({ status: "loading" });
 
   useEffect(() => {
     let isCurrent = true;
-    load<AssessmentPage>("getAssessment", { assessmentId }, (settled) => {
+    load<AssessmentScreenPage>("getAssessment", { assessmentId }, (settled) => {
       if (isCurrent) {
         setPage(settled);
       }
@@ -82,7 +82,7 @@ export function AssessmentDetail({ assessmentId, onInspect }: Props) {
   return <PageOfAssessment page={page.data} onInspect={onInspect} />;
 }
 
-function PageOfAssessment({ page, onInspect }: { page: AssessmentPage; onInspect: (findingId: string) => void }) {
+function PageOfAssessment({ page, onInspect }: { page: AssessmentScreenPage; onInspect: (findingId: string) => void }) {
   const [filter, setFilter] = useState<Filter>("ALL");
   // The rows that the filter leaves, with what the reader needs first.
   const shown = displayOrder(page.findings.filter((finding) => filter === "ALL" || verdictGroup(finding.verdict) === filter));
@@ -96,7 +96,7 @@ function PageOfAssessment({ page, onInspect }: { page: AssessmentPage; onInspect
           <Lozenge>{SPEC_LOZENGES[spec.label]}</Lozenge>
         </Inline>
       ))}
-      <GateStatus mappings={page.assessment.mappings} findings={page.findings} />
+      <GateStatus gateConsistent={page.gateConsistent} mappings={page.assessment.mappings} findings={page.findings} />
       {/* The number stands before its label, so that a card is read as
       "3 Evidence still valid". The hint says what the group counts. */}
       <Inline space="space.150" shouldWrap>
@@ -141,7 +141,24 @@ function PageOfAssessment({ page, onInspect }: { page: AssessmentPage; onInspect
 
 // What the CI gate answers for this assessment, by the rule of the gate. A blocked gate names its
 // verdicts in the order of the gate.
-function GateStatus({ mappings, findings }: { mappings: AssessmentPage["assessment"]["mappings"]; findings: AssessmentPage["findings"] }) {
+function GateStatus({
+  gateConsistent,
+  mappings,
+  findings,
+}: {
+  gateConsistent: boolean;
+  mappings: AssessmentPage["assessment"]["mappings"];
+  findings: AssessmentPage["findings"];
+}) {
+  // The CI gate refuses an assessment that changed during each of its reads (saved-at-the-same-time),
+  // and the findings of the page's last read may never have held at once.
+  if (!gateConsistent) {
+    return (
+      <SectionMessage appearance="error" title="Release gate: unavailable">
+        <Text>{"The assessment changed while it was read, so the gate can't be evaluated. Refresh to try again."}</Text>
+      </SectionMessage>
+    );
+  }
   // The page leaves out a mapping whose finding couldn't be read, and the CI gate refuses such an
   // assessment (stored-data-unreadable). So the line doesn't judge the findings that are left.
   const shown = new Set(findings.map((finding) => finding.id));

@@ -1,6 +1,8 @@
 import type { KvLike } from "../adapters/kv-types";
-import { KEYS } from "../app/repository";
-import type { Assessment } from "../app/types";
+import { openKvsRepository } from "../adapters/kvs-repo";
+import { getAssessmentView } from "../app/assessment";
+import { KEYS, RepositoryError } from "../app/repository";
+import type { Assessment, AssessmentView } from "../app/types";
 
 // An answer's verdicts hold at one moment. A verdict is computed from the assessment's latest
 // revision, its artifacts' evidence logs, the evidence records they list, and the specs these name.
@@ -47,4 +49,60 @@ export function readsOfOneMoment(inner: KvLike): ReadsOfOneMoment {
       return now.every((value) => value === undefined);
     },
   };
+}
+
+// Only a reset draws a generation, and the gate never resets. A GET writes nothing at all
+// (withoutWrites).
+export class GateDoesNotWrite extends RepositoryError {
+  constructor(key: string) {
+    super(key, `The CI gate does not write ${key}.`);
+    this.name = "GateDoesNotWrite";
+  }
+}
+
+// The gate's storage enforces "no write", not the choice of methods it calls. The connector has the
+// same storage (src/connector/read.ts), which is not exported, and its code is frozen.
+function withoutWrites(kv: KvLike): KvLike {
+  return {
+    get: (key) => kv.get(key),
+    set: (key) => Promise.reject(new GateDoesNotWrite(key)),
+    delete: (key) => Promise.reject(new GateDoesNotWrite(key)),
+  };
+}
+
+// A GET whose reads another writer changed reads again, twice at most, and then answers as a POST
+// does. The release-gate tool chooses the newest assessment again as often.
+export const MORE_READS_OF_A_CHANGED_ASSESSMENT = 2;
+
+// An assessment's view from its last read, and whether what that read found held at one moment, or
+// undefined when the assessment is not stored. It reads again while another writer changes what it
+// read. It writes nothing. The CI gate, the release-gate tool and the page of an assessment read a
+// view so. It is in this file because the resolver's handlers read it, and gate.ts imports them.
+export async function viewOfTheLastRead(
+  deps: { kv: KvLike; now: () => string },
+  projectId: string,
+  assessmentId: string,
+): Promise<{ view: AssessmentView; heldAtOneMoment: boolean } | undefined> {
+  const reads = readsOfOneMoment(withoutWrites(deps.kv));
+  const repo = await openKvsRepository(reads.kv, projectId, () => {
+    throw new GateDoesNotWrite(`v1:p:${projectId}:generation`);
+  });
+  for (let read = 0; ; read += 1) {
+    reads.begin();
+    // The verdict that the page shows now, not the recorded one.
+    const view = await getAssessmentView({ repo, now: deps.now }, assessmentId);
+    if (view === undefined) {
+      return undefined;
+    }
+    if (await reads.heldAtOneMoment(view.assessment)) {
+      // What was read belongs to the generation the call began in, and a reset during the reads
+      // dropped it. That is a ConcurrencyError, which a GET answers with saved-at-the-same-time, as
+      // a POST does.
+      await repo.assertGenerationIsActive();
+      return { view, heldAtOneMoment: true };
+    }
+    if (read === MORE_READS_OF_A_CHANGED_ASSESSMENT) {
+      return { view, heldAtOneMoment: false };
+    }
+  }
 }

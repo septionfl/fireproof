@@ -182,7 +182,10 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesE
       {shownUrl !== undefined && <Code>{shownUrl}</Code>}
       <Text color="color.text.subtle">Treat both as secrets. Don't paste them into chats, files, or screenshots.</Text>
       <Heading size="xsmall">3. Add the workflow</Heading>
-      <Text>Set the repository variable CONTEXTGUARD_ASSESSMENT_ID to one of these assessment ids, then add this workflow under .github/workflows/.</Text>
+      {/* The sentence asks for one of the ids listed below it, so it shows only when one is. */}
+      {list.status === "loaded" && list.data.length > 0 && (
+        <Text>Set the repository variable CONTEXTGUARD_ASSESSMENT_ID to one of these assessment ids, then add this workflow under .github/workflows/.</Text>
+      )}
       {list.status === "failed" && (
         <SectionMessage appearance="error">
           <Text>{list.message}</Text>

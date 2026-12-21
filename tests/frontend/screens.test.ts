@@ -33,7 +33,7 @@ import { fakeJira, type FakeJira } from "../helpers/fake-jira";
 import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
 import { kvWithSetHook } from "../helpers/observed-kv";
-import { PIPELINE_DEMO } from "../helpers/pipeline-demo";
+import { PIPELINE_DEMO, RELEASE_ORDER_FIXED, STABLE_ORDER_IN_CONFLICT, demoWith, kvThatWritesBetweenTheEvidenceReads } from "../helpers/pipeline-demo";
 
 // The screens run as they do in Jira, on the reconciler of @forge/react, and talk to the page that
 // hosts them over globalThis.__bridge. Here the host is this file: it keeps the document that the
@@ -69,6 +69,9 @@ type Page = {
   setNow: (now: string) => void;
   // The next write to a key that isKey picks fails, as a crash between two steps of the repository does.
   failNextSet: (isKey: (key: string) => boolean) => void;
+  // From now on the handlers read the storage through what kvOf makes of it, as when another
+  // request writes while they read. kvOf gets the storage itself, for the writes of that request.
+  readsThrough: (kvOf: (storage: KvLike) => KvLike) => void;
   // The calls of the bridge that are neither a document nor an invoke, by their names, and what
   // each openRovo was given.
   asked: string[];
@@ -125,13 +128,19 @@ function openApp(permissions: Permission[], rejection?: { reason: unknown }, rov
   rootsOfEarlierApps.add(rootOfThisApp);
   let failsNext: (key: string) => boolean = () => false;
   const store = new Map<string, unknown>();
-  const kv = kvWithSetHook(fakeKv(store), (key) => {
+  const storage = kvWithSetHook(fakeKv(store), (key) => {
     if (!failsNext(key)) {
       return Promise.resolve();
     }
     failsNext = () => false;
     return Promise.reject(new Error("synthetic crash"));
   });
+  let reading: KvLike = storage;
+  const kv: KvLike = {
+    get: (key) => reading.get(key),
+    set: (key, value, opts) => storage.set(key, value, opts),
+    delete: (key) => storage.delete(key),
+  };
   const newGeneration = seqGen();
   let now = "2026-12-12T03:00:00.000Z";
   const jira = fakeJira({ permissions });
@@ -195,6 +204,9 @@ function openApp(permissions: Permission[], rejection?: { reason: unknown }, rov
     },
     failNextSet: (isKey) => {
       failsNext = isKey;
+    },
+    readsThrough: (kvOf) => {
+      reading = kvOf(storage);
     },
   };
 }
@@ -5302,7 +5314,7 @@ test("an admin sees the URL of the gate, that there is no token, Create token, a
   await showsSettings(page);
 
   await shows(page, "No token.");
-  expect(textsOf(page.doc(), "Text")).toEqual(expect.arrayContaining([CI_GATE_INTRO, "No token.", SAMPLE_LABEL]));
+  expect(textsOf(page.doc(), "Text")).toEqual(expect.arrayContaining([CI_GATE_INTRO, "No token.", CHOOSE_AN_ID, SAMPLE_LABEL]));
   expect(textsOf(page.doc(), "Text")).not.toContain("Ask a project admin to create a token.");
   expect(textsOf(page.doc(), "Text")).not.toContain(NO_ASSESSMENT_YET);
   expect(textsOf(page.doc(), "ListItem")).toEqual(SECRETS_OF_AN_ADMIN);
@@ -5778,16 +5790,105 @@ test("an assessment that names a finding which can't be read says that its relea
   expect(await answerGate({ kv: page.kv, now: () => "2026-12-12T03:00:00.000Z", log: () => undefined }, gateRequest)).toEqual({ outputKey: "stored-data-unreadable" });
 });
 
+const OF_THE_PAGE = { accountId: "synthetic-account-1" };
+
+// The finding of each artifact of the project's one assessment, by the artifact's name.
+async function findingsOfTheOneAssessment(page: Page): Promise<{ assessmentId: string; findingOf: (artifactName: string) => string }> {
+  const assessment = (await (await openKvsRepository(page.kv, "10000", seqGen())).listAssessments()).at(0);
+  return {
+    assessmentId: assessment?.id ?? "",
+    findingOf: (artifactName) => assessment?.mappings.find((candidate) => candidate.artifactName === artifactName)?.findingId ?? "",
+  };
+}
+
+// Settings and back, so the page of the assessment is read again.
+async function readsThePageAgain(page: Page, name: string): Promise<void> {
+  press(page, "Settings");
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc(), "Heading")).toEqual(SETTINGS_HEADINGS);
+  });
+  press(page, "Assessments");
+  await opens(page, name);
+}
+
+// The scenario of the CI gate's test, on the page. stable-order has evidence that it is retained,
+// and release-order the fixed artifact without evidence. While the page reads the assessment,
+// another user replaces stable-order with an artifact in conflict, and a check of release-order
+// passes. The assessment went from fail-r to fail-cr to fail-c and never passed. The page reads
+// again, as the CI gate does, and its gate is the one of the assessment after both writes.
+test("a page read while stable-order was replaced and release-order passed its check shows the gate of the assessment after both, as the CI gate answers", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import your data");
+  await importFromThePage(page, JSON.stringify(demoWith({ releaseOrder: RELEASE_ORDER_FIXED, seedsOf: ["stable-order"] })));
+  await opens(page, "Pipeline demo");
+  expect(sectionMessagesTitled(page, "Release gate").map((message) => message.props.title)).toEqual(["Release gate: blocked"]);
+  const { assessmentId, findingOf } = await findingsOfTheOneAssessment(page);
+  page.readsThrough((storage) =>
+    kvThatWritesBetweenTheEvidenceReads(storage, assessmentId, async () => {
+      const app = { repo: await openKvsRepository(storage, "10000", seqGen()), now: () => "2026-12-12T03:00:00.000Z" };
+      await runCheck(app, findingOf("stable-order"), OF_THE_PAGE, STABLE_ORDER_IN_CONFLICT);
+      await runCheck(app, findingOf("release-order"), OF_THE_PAGE);
+    }),
+  );
+
+  await readsThePageAgain(page, "Pipeline demo");
+
+  expect(sectionMessagesTitled(page, "Release gate").map((message) => [message.props.appearance, message.props.title, everyText(message)])).toEqual([
+    ["warning", "Release gate: blocked", "Blocked by: Confirmed conflict. Resolve the findings below, then ask the gate again."],
+  ]);
+  await createToken(page.kv, "10000", GATE_TOKEN, "2026-12-12T03:00:00.000Z");
+  const gateRequest = { method: "GET", body: "", path: "/", headers: { authorization: [`Bearer ${GATE_TOKEN}`] }, queryParameters: { assessmentId: [assessmentId] } };
+  expect(await answerGate({ kv: page.kv, now: () => "2026-12-12T03:00:00.000Z", log: () => undefined }, gateRequest)).toEqual({ outputKey: "gate-fail-c" });
+});
+
+// The assessment moves during each of the page's three reads, as in the CI gate's test: each read
+// of the free slot after the one seed of release-order checks stable-order with another artifact in
+// conflict. The page shows what its last read found, and says that the gate can't be evaluated.
+test("a page whose assessment moves during each of three reads shows its last read, with a release gate that is unavailable", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import your data");
+  await importFromThePage(page, JSON.stringify(PIPELINE_DEMO));
+  await opens(page, "Pipeline demo");
+  const { assessmentId, findingOf } = await findingsOfTheOneAssessment(page);
+  let moves = 0;
+  page.readsThrough((storage) => ({
+    async get(key) {
+      if (key.endsWith(`:log:evidence:${assessmentId}:release-order:2`)) {
+        moves += 1;
+        const another = { ...STABLE_ORDER_IN_CONFLICT, medicationCodeableConcept: { text: `Synthetic drug ${String(moves)}` } };
+        await runCheck({ repo: await openKvsRepository(storage, "10000", seqGen()), now: () => "2026-12-12T03:00:00.000Z" }, findingOf("stable-order"), OF_THE_PAGE, another);
+      }
+      return storage.get(key);
+    },
+    set: (key, value, opts) => storage.set(key, value, opts),
+    delete: (key) => storage.delete(key),
+  }));
+
+  await readsThePageAgain(page, "Pipeline demo");
+
+  await vi.waitFor(() => {
+    expect(sectionMessagesTitled(page, "Release gate").map((message) => [message.props.appearance, message.props.title, everyText(message)])).toEqual([
+      ["error", "Release gate: unavailable", "The assessment changed while it was read, so the gate can't be evaluated. Refresh to try again."],
+    ]);
+  });
+  expect(moves).toBe(6);
+  expect(rowsOf(page).map((cells) => cells.slice(0, 3))).toEqual([
+    ["stable-order", DOSAGE_CELL, "Confirmed conflict"],
+    ["release-order", DOSAGE_CELL, "Revalidation required"],
+  ]);
+});
+
 const NO_ASSESSMENT_YET = "Load the sample or import your data first. Each assessment then appears here with its id.";
+// Step 3 asks for one of the ids that it lists, so it asks only when it lists one.
+const CHOOSE_AN_ID = "Set the repository variable CONTEXTGUARD_ASSESSMENT_ID to one of these assessment ids, then add this workflow under .github/workflows/.";
 const SECRETS_OF_AN_ADMIN = ["CONTEXTGUARD_GATE_URL: the gate URL below.", "CONTEXTGUARD_TOKEN: the token from step 1."];
 
-// The texts of a project that has no assessment yet.
+// The texts of a project that has no assessment yet. Step 3 lists no id, so it asks for none.
 const CI_STEP_TEXTS = [
   "Let a CI pipeline ask ContextGuard whether a release can go ahead. The build passes only when no finding needs action or context. A pipeline can also send a changed artifact, which ContextGuard checks before it answers.",
   "No token.",
   "ContextGuard shows a token once. Store it as a secret in your CI system.",
   "Treat both as secrets. Don't paste them into chats, files, or screenshots.",
-  "Set the repository variable CONTEXTGUARD_ASSESSMENT_ID to one of these assessment ids, then add this workflow under .github/workflows/.",
   NO_ASSESSMENT_YET,
   "Exit 0: the gate passes. Exit 1: it's blocked, and the answer names the verdicts that block it. Exit 2: ContextGuard couldn't evaluate it.",
   "To send a changed artifact from the pipeline, use the second example workflow in the repository.",

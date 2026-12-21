@@ -31,6 +31,10 @@ export type AssessmentPage = Pick<AssessmentView, "assessment" | "summary" | "sp
   jiraDoneNotVerified: number | "UNAVAILABLE";
 };
 
+// The page of the Assessments screen. gateConsistent is false when the reads of the assessment
+// never held at one moment, as the CI gate reads it: the screen shows the last read, without a gate.
+export type AssessmentScreenPage = AssessmentPage & { gateConsistent: boolean };
+
 // No summary: the assessment page has it.
 export type AssessmentListItem = {
   id: string;

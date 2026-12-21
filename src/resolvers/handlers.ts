@@ -16,6 +16,7 @@ import { CheckInputError } from "../engine/check";
 import { verdictGroup } from "../engine/group";
 import { SpecValidationError, assertJsonComplexity } from "../engine/snapshot";
 import { nextStepText } from "../frontend/labels";
+import { viewOfTheLastRead } from "../ci/reads-of-one-moment";
 import { TokenAlreadyActiveError, TokenIncompleteError, TokenUnreadableError, createToken, revokeToken, tokenStateOf } from "../ci/tokens";
 import { buildSampleBundle } from "../sample/sample-bundle";
 import { CONTEXT_CANNOT_BE_USED, resolveCaller, type Caller } from "./auth";
@@ -25,6 +26,7 @@ import {
   toFindingRow,
   type AssessmentListItem,
   type AssessmentPage,
+  type AssessmentScreenPage,
   type CiGateView,
   type CreatedCiToken,
   type FindingRow,
@@ -442,9 +444,19 @@ export const HANDLERS: Record<HandlerName, Handler> = {
   getAssessment: handlerOf(
     "getAssessment",
     { needs: ["BROWSE_PROJECTS"], ...SMALL_ENVELOPE, payload: z.strictObject({ assessmentId: AssessmentIdSchema }) },
+    // The page reads the view as the CI gate reads it, so its gate is the CI gate's answer. When the
+    // reads never held at one moment, the CI gate refuses the assessment, and the page shows its last
+    // read without a gate.
     async ({ deps, caller, payload }) => {
-      const counted = await countedPageOf(await appOf(deps, caller), deps.jira, caller.projectId, payload.assessmentId);
-      return counted === undefined ? fail("NOT_FOUND", NOT_FOUND) : ok(counted.page);
+      const [read, issues] = await Promise.all([
+        viewOfTheLastRead({ kv: deps.ci.kv, now: deps.now }, caller.projectId, payload.assessmentId),
+        remediationIssuesOf(deps.jira, caller.projectId),
+      ]);
+      if (read === undefined) {
+        return fail("NOT_FOUND", NOT_FOUND);
+      }
+      const page: AssessmentScreenPage = { ...countedPageFrom(read.view, issues, deps.now()).page, gateConsistent: read.heldAtOneMoment };
+      return ok(page);
     },
   ),
 
