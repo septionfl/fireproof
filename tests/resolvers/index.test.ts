@@ -8,17 +8,17 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// Ping was there for the first deploy and is removed before the one to
-// production. A function key that is not defined is an error of @forge/resolver.
-// @forge/resolver takes the account id from the runtime payload's principal, not from `context`.
+// The resolver ping was there for the first deploy and is removed before the one to production. A
+// function key that is not defined is an error of @forge/resolver. @forge/resolver takes the
+// account id from the runtime payload's principal, not from `context`.
 test("ping is no deployed function", async () => {
   const call = handler({ call: { functionKey: "ping", payload: {} }, context: { extension: { project: { id: "10000" } } } }, { principal: { accountId: "acc-1" } });
 
   await expect(call).rejects.toThrow("Resolver has no definition for 'ping'.");
 });
 
-// Every handler is a deployed function. An unknown function key is an error
-// of @forge/resolver, so an answer of the handler shows that the name is defined.
+// Every handler is a deployed function. An unknown function key is an error of @forge/resolver, so
+// an answer of the handler shows that the name is defined.
 test.each(["loadSample", "importBundle", "listAssessments", "getAssessment", "getFinding", "runCheck", "createRemediation", "resetDemo"])(
   "%s is a deployed function",
   async (functionKey) => {
@@ -29,8 +29,8 @@ test.each(["loadSample", "importBundle", "listAssessments", "getAssessment", "ge
   },
 );
 
-// The wiring: Jira is asked as the user, and a reset writes a generation
-// of 32 hex digits, which the repository takes from the wiring.
+// The wiring: Jira is asked as the user, and a reset writes a generation of 32 hex digits, which
+// the repository takes from the wiring.
 test("a deployed handler asks Jira as the user for the permissions, and reads and resets the project in Forge storage", async () => {
   const storage = fakeForgeStorage();
   const jiraRequests: unknown[] = [];
@@ -60,8 +60,8 @@ test("a deployed handler asks Jira as the user for the permissions, and reads an
   expect(storage.stored.get("v1:p:10000:generation")).toMatch(/^[0-9a-f]{32}$/);
 });
 
-// @forge/resolver 2.0.2 gives a handler {} in the place of a payload that is false,
-// so a schema that takes {} would take false for a confirmation.
+// Version 2.0.2 of @forge/resolver gives a handler {} in the place of a payload that is false, so a
+// schema that takes {} would take false for a confirmation.
 test("the deployed resetDemo refuses a payload that is false, and writes no generation", async () => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   const storage = fakeForgeStorage();

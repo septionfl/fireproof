@@ -9,9 +9,9 @@ import * as entry from "../../src/ci/index";
 const manifest = readFileSync(new URL("../../manifest.yml", import.meta.url), "utf8");
 const lines = manifest.split("\n");
 
-// Static GET and POST outputs: the texts of the app
-// that the resolvers answer with (src/resolvers/handlers.ts and src/app/repository.ts), the verdict
-// labels of VERDICT_LABELS, the copy of the spec that the gate uses, and the body of
+// The outputs of stages A and B as they were decided: the texts of the app that the resolvers
+// answer with (src/resolvers/handlers.ts and src/app/repository.ts), the verdict labels of
+// VERDICT_LABELS, the approved copy of the section of the CI gate, and the body of
 // method-not-allowed for artifact submissions.
 const OUTPUTS: { key: string; statusCode: number; body: string }[] = [
   { key: "gate-pass", statusCode: 200, body: '{"gate":"pass"}' },
@@ -42,9 +42,9 @@ function linesOfTheModule(name: string): string[] {
   return start < 0 ? [] : lines.slice(start + 1, end).filter((line) => !line.trimStart().startsWith("#"));
 }
 
-// Static, so Forge sends only these outputs; urlFormat v2 as the reference advises
-// for a new web trigger.
-test("the web trigger of the CI gate is static, with the outputs of D-57 and no other field", () => {
+// The web trigger is static, so Forge sends only these outputs; urlFormat v2 as the reference
+// advises for a new web trigger.
+test("the web trigger of the CI gate is static, with the outputs of the gate and no other field", () => {
   expect(linesOfTheModule("webtrigger")).toEqual([
     "    - key: contextguard-ci-gate",
     "      function: ci-gate",
@@ -76,8 +76,8 @@ test("the gate answers only with keys that the manifest has, and the manifest ha
   expect([...CI_GATE_OUTPUTS]).toEqual(OUTPUTS.map(({ key }) => key));
 });
 
-// The runtime limit of a web trigger is 55 seconds whatever the function says, so
-// the function has no timeoutSeconds.
+// The runtime limit of a web trigger is 55 seconds whatever the function says, so the function has
+// no timeoutSeconds.
 test("the function of the web trigger is the one export of its entry, without timeoutSeconds", () => {
   const functions = linesOfTheModule("function");
   const at = functions.indexOf("    - key: ci-gate");

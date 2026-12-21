@@ -6,9 +6,9 @@ function textOf(path: string): string {
   return readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 }
 
-// The URL of the gate is a secret as the token is, because whoever has it can send
-// tokens of the right form, and each such call costs a read of app storage. The id of an assessment
-// is no secret. The example holds no token.
+// The URL of the gate is a secret as the token is, because whoever has it can send tokens of the
+// right form, and each such call costs a read of app storage. The id of an assessment is no secret.
+// The example holds no token.
 test("the example workflow takes the URL and the token from secrets, and the id of the assessment from variables", () => {
   const workflow = textOf("examples/github-actions/contextguard-gate.yml");
 
@@ -20,10 +20,10 @@ test("the example workflow takes the URL and the token from secrets, and the id 
   expect(workflow).not.toContain("cg1_");
 });
 
-// Stage B: the workflow that sends an artifact keeps the same secrets, and the name
-// of the artifact and the path of its file are no secrets. It sends one artifact with a POST, and
-// the answer to it is its result, with the exits of the workflow for GET: a GET after it would
-// answer for whatever another pipeline or a revalidation in the app stored in between.
+// Stage B: the workflow that sends an artifact keeps the same secrets, and the name of the artifact
+// and the path of its file are no secrets. It sends one artifact with a POST, and the answer to it
+// is its result, with the exits of the workflow for GET: a GET after it would answer for
+// whatever another pipeline or a revalidation in the app stored in between.
 test("the example workflow of stage B takes the URL and the token from secrets, posts one artifact, and ends with the answer to it", () => {
   const workflow = textOf("examples/github-actions/contextguard-gate-with-artifact.yml");
   const gate = textOf("examples/github-actions/contextguard-gate.yml");
@@ -95,9 +95,9 @@ test.each(["contextguard-gate.yml", "contextguard-gate-with-artifact.yml"])("eac
   }
 });
 
-// What a pipeline gets back. The README states each answer that is not a failing
-// gate with its status and its body as the manifest has them, so that a pipeline can be written
-// from the README alone.
+// What a pipeline gets back. The README states each answer that is not a failing gate with its
+// status and its body as the manifest has them, so that a pipeline can be written from the README
+// alone.
 test("the README states every answer of the gate with its status and its body as the manifest has them", () => {
   const answers = [...textOf("manifest.yml").matchAll(/statusCode: (\d+)\r?\n\s+contentType: application\/json\r?\n\s+body: '([^']*)'/g)].map((match) => ({
     statusCode: match[1],
@@ -139,9 +139,8 @@ test("the README makes the answer to the POST the result of the build, and a gat
 // What was deployed and run is stated as it was reported: which deployed development version has
 // the POST, that the commits after it are in no deployed version, that no version with the gate is
 // installed, and that the jq filters of the workflows were run off a site.
-test("the README and DECISIONS state the deployment of the gate and the run of the jq filter as they were reported", () => {
+test("the README states the deployment of the gate and the run of the jq filter as they were reported", () => {
   const readme = textOf("README.md");
-  const decisions = textOf("docs/DECISIONS.md");
 
   expect(readme).not.toContain("sending an artifact with a POST is in no deployed version");
   expect(readme).not.toContain("The commits after `4ac8385` add the POST of an artifact, which no deployed version has.");
@@ -149,47 +148,24 @@ test("the README and DECISIONS state the deployment of the gate and the run of t
   expect(readme).toContain("The commits after `deff04f`, among them the changes of the token and of the screens, are in no deployed version.");
   expect(readme).toContain("No version with the gate is installed on a site, and the gate has not been tested on a site.");
   expect(readme).toContain("production version 3.1.0 does not have it");
-  expect(readme).toContain("ran the jq filters of the example workflows three times, with `bash -e`, the real `jq` and a stand-in for `curl`.");
+  expect(readme).toContain("the jq filters of the example workflows were run three times, with `bash -e`, the real `jq` and a stand-in for `curl`.");
   expect(readme).toContain("At commit `f4ebb2d`, at about 23:55 WIB, with the workflow that sends an artifact as blob `4a81f46`:");
   expect(readme).not.toContain("that change has not been run yet");
-  expect(decisions).toContain("di `f4ebb2d` (blob workflow `4a81f46`), sekitar pukul 23.55 WIB");
   expect(readme).toContain("At commit `f7c8f05`, on both workflows as they were then:");
   expect(readme).toContain("At commit `b5e7035`, on both workflows as they are now, 14 cases each:");
   expect(readme).not.toContain("Which commit of the workflow was run is not recorded.");
-  expect(decisions).toContain("di `b5e7035`, kedua workflow sekarang, 14 kasus masing-masing");
-  expect(decisions).not.toContain("Filter `jq` belum pernah dijalankan");
-  expect(decisions).not.toContain("filter `jq`-nya belum pernah dijalankan");
 });
 
-// The size of the body is checked before JSON.parse, and the complexity of the JSON
-// after it, since assertJsonComplexity takes the value that JSON.parse gives.
-test("the spec gives the checks of the body of a POST in the order in which the gate runs them", () => {
-  const spec = textOf("docs/spec/pipeline.md");
-
-  expect(spec).not.toContain("kompleksitas JSON diperiksa sebelum parse");
-  expect(spec).not.toContain("body paling besar 400.000 byte");
-  expect(spec).toContain("body paling besar 110.000 byte, dicek sebelum parse");
-  expect(spec).toContain("lalu kompleksitas JSON diperiksa sesudah parse");
-});
-
-// The answer holds for one moment as far as the gate checks it, a 409 is
-// promised only for a change stored before those checks, a GET can be answered with 409 too, an
-// old screen can no longer revalidate, and the examples that hold are the files of the workflows.
-test("the README and the spec state the one moment and the 409 as the gate checks them, and point to the example workflows", () => {
+// The answer holds for one moment as far as the gate checks it, a 409 is promised only for a change
+// stored before those checks, and a GET can be answered with 409 too.
+test("the README states the one moment and the 409 as the gate checks them", () => {
   const readme = textOf("README.md");
-  const spec = textOf("docs/spec/pipeline.md");
 
   expect(readme).toContain(
     "after its reads, the gate reads again each key that it found empty of the assessment, of the evidence logs of its artifacts and of the evidence records that those logs list, and answers only when each is still empty and the project was not reset meanwhile. This holds up to those checks at the end of the call: a change that is stored after them is not in the answer, and the next call judges it.",
   );
   expect(readme).toContain("a GET during which the project was reset is answered with 409 at once");
   expect(readme).toContain("A call whose artifact was replaced before the checks at the end of the call is answered with 409; a replacement after them is judged by the next call.");
-  expect(spec).not.toContain("Tahap B menunggu balasan koordinator");
-  expect(spec).not.toContain("panggilan CI berikutnya mengirim artifact lagi");
-  expect(spec).not.toContain("hanya terjadi di jalur tulis");
-  expect(spec).not.toContain("name: Ask ContextGuard");
-  expect(spec).toContain("Revalidasi dari layar yang dibuka sebelum POST CI ditolak sebelum tulisan pertama");
-  expect(spec).toContain("- `examples/github-actions/contextguard-gate-with-artifact.yml`: Tahap B, satu POST satu artifact");
 });
 
 // The reads of a GET hold right after an import, and grow with each check (tests/ci/reads-of-a-gate.test.ts).

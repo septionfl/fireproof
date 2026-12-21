@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
-    // Not in the plan's list. Without it TypeScript emits ES5, and in the Forge bundle
-    // `error instanceof KeyExistsError` is then false (DECISIONS.md, "Catatan per task").
+    // Without it TypeScript emits ES5, and in the Forge bundle `error instanceof KeyExistsError` is
+    // then false.
     "target": "ES2022",
     "strict": true,
     "module": "ESNext",
@@ -9,10 +9,10 @@
     "jsx": "react-jsx",
     "resolveJsonModule": true,
     "esModuleInterop": true,
-    // Not in the plan's list: the typings shipped with @forge/react 12.6.1 import packages that are
-    // not installed, which fails the typecheck with 9 errors inside node_modules.
+    // The typings shipped with @forge/react 12.6.1 import packages that are not installed, which
+    // fails the typecheck with 9 errors inside node_modules.
     "skipLibCheck": true
-    // No "noEmit" here although the plan lists it: Forge bundles with ts-loader, which fails with
-    // "TypeScript emitted no output" when it is set. The typecheck script passes --noEmit instead.
+    // No "noEmit" here: Forge bundles with ts-loader, which fails with "TypeScript emitted no
+    // output" when it is set. The typecheck script passes --noEmit instead.
   }
 }

@@ -1,5 +1,5 @@
 // Each version is stored with every assessment. Changing the behaviour one of them names must raise
-// it (plan refinement 43).
+// it.
 
 // Reconcile logic.
 export const ENGINE_VERSION = "0.1.0";

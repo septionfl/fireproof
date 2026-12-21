@@ -20,7 +20,7 @@ const s610 = normalizeSnapshot(raw610);
 const v1 = normalizeSnapshot(syntheticV1);
 const v2 = normalizeSnapshot(syntheticV2);
 
-// withCard and withField change the raw JSON and normalize it again.
+// The helpers withCard and withField change the raw JSON and normalize it again.
 function withCard(definition: RawDefinition, card: Card): SpecSnapshot {
   return normalizeSnapshot(withElementFields(definition, DOSAGE, { min: card.min, max: String(card.max) }));
 }
@@ -50,8 +50,7 @@ test("US Core 3.1.1 → 6.1.0 relaxes requester and adds supported us-core-21", 
   expect(changes).toContainEqual({ type: "CONDITION_CHANGED", elementId: REQ, from: [], to: ["us-core-21"] });
 });
 
-// "*" counts as infinite. The first two rows are the plan's. In the last two rows both
-// upper bounds are numbers above 1.
+// "*" counts as infinite. In the last two rows both upper bounds are numbers above 1.
 const DIRECTION_CASES: { name: string; from: Card; to: Card; direction: string }[] = [
   { name: "1..1 → 0..*", from: { min: 1, max: 1 }, to: { min: 0, max: "*" }, direction: "RELAXED" },
   { name: "0..1 → 1..*", from: { min: 0, max: 1 }, to: { min: 1, max: "*" }, direction: "MIXED" },
@@ -73,7 +72,7 @@ test("semantic field change is reported as unsupported", () => {
   ]);
 });
 
-// CG-21. Both packages were read for the two cardinalities: 1..1 in 3.1.1 and 0..1 in 6.1.0.
+// Both packages were read for the two cardinalities: 1..1 in 3.1.1 and 0..1 in 6.1.0.
 test("published 3.1.1 → 6.1.0 also relaxes authoredOn (real change, not our synthetic one)", () => {
   expect(diffSnapshots(s311, s610)).toContainEqual({ type: "CARDINALITY_CHANGED", elementId: "MedicationRequest.authoredOn",
     from: { min: 1, max: 1 }, to: { min: 0, max: 1 }, direction: "RELAXED" });
@@ -93,8 +92,8 @@ test("an element that only one snapshot has is reported as added or removed", ()
   expect(diffSnapshots(withoutDosage, v1)).toEqual([{ type: "ELEMENT_ADDED", elementId: DOSAGE }]);
 });
 
-// Supported is taken from the target invariant, and from the source invariant when
-// the target no longer has it.
+// The flag supported is taken from the target invariant, and from the source invariant when the
+// target no longer has it.
 test("a removed invariant takes supported from the source", () => {
   expect(diffSnapshots(s610, s311)).toContainEqual({ type: "INVARIANT_REMOVED", key: "us-core-21", elementId: ROOT, supported: true });
 });
@@ -145,7 +144,7 @@ test("slicing added to an element is one unsupported change", () => {
   ]);
 });
 
-// Sliced is compared on its own, apart from otherHash.
+// The flag sliced is compared on its own, apart from otherHash.
 test("a slicing flag that differs is reported when otherHash is the same", () => {
   const slicedOnly = { ...v1, elements: v1.elements.map((element) => (element.id === DOSAGE ? { ...element, sliced: true } : element)) };
   expect(diffSnapshots(v1, slicedOnly)).toEqual([{ type: "UNSUPPORTED_FIELD_CHANGED", elementId: DOSAGE }]);

@@ -59,7 +59,7 @@ const THE_ISSUE: RemediationIssue = { id: "10007", key: "MHI-7", status: TO_DO, 
 
 const VISIBLE: JiraLookup = new Map([["cg-0123456789ab", [THE_ISSUE]]]);
 
-// FindingRow: the verdict of the row is the one that is computed now.
+// The verdict of the row is the one that is computed now.
 test("a row has the claim, the live verdict with its explanation, and whether the stored verdict is behind", () => {
   expect(toFindingRow(stateWith(undefined), undefined, NOW, 60_000)).toEqual({
     id: "f_1",
@@ -74,9 +74,9 @@ test("a row has the claim, the live verdict with its explanation, and whether th
   });
 });
 
-// Plan refinement 31: the key of a work item is given only when Jira showed the issue to this
-// caller. A label can be put on any issue, so the issue is the one whose property holds the
-// three values of the stored work item, and whose id is the stored one.
+// The key of a work item is given only when Jira showed the issue to this caller. A label can be
+// put on any issue, so the issue is the one whose property holds the three values of the stored
+// work item, and whose id is the stored one.
 test.each<{ name: string; jira: JiraLookup }>([
   { name: "Jira was not asked", jira: undefined },
   { name: "Jira could not be asked", jira: "UNAVAILABLE" },
@@ -147,9 +147,9 @@ const UNCERTAIN: Remediation = {
 const TWO_BOUND: JiraLookup = new Map([["cg-0123456789ab", [THE_ISSUE, { ...THE_ISSUE, id: "10008", key: "MHI-8" }]]]);
 const ONE_BOUND_AND_ONE_LABELLED: JiraLookup = new Map([["cg-0123456789ab", [THE_ISSUE, { id: "10008", key: "MHI-8", status: TO_DO, binding: undefined }]]]);
 
-// Two issues that are bound to a work item whose outcome is open are shown as
-// they are for a created one, and never with a key. A create is taken to be under way for the
-// timeout after it began, and is not looked for until then.
+// Two issues that are bound to a work item whose outcome is open are shown as they are for a
+// created one, and never with a key. A create is taken to be under way for the timeout after it
+// began, and is not looked for until then.
 test.each<{ name: string; remediation: Remediation; now: string; jira: JiraLookup; workItem: string }>([
   { name: "an uncertain work item with two bound issues", remediation: UNCERTAIN, now: "2026-12-11T03:00:30.000Z", jira: TWO_BOUND, workItem: "DUPLICATE" },
   { name: "an uncertain work item with one bound issue and one that has only the label", remediation: UNCERTAIN, now: NOW, jira: ONE_BOUND_AND_ONE_LABELLED, workItem: "UNCERTAIN" },
@@ -164,8 +164,8 @@ test.each<{ name: string; remediation: Remediation; now: string; jira: JiraLooku
   expect(JSON.stringify(row)).not.toContain("MHI-");
 });
 
-// For a create that is under way, the time is the timeout of a pending create after it
-// began, in the canonical form. The timeout is 60 seconds (PENDING_TIMEOUT_MS).
+// For a create that is under way, the time is the timeout of a pending create after it began, in the
+// canonical form. The timeout is 60 seconds (PENDING_TIMEOUT_MS).
 test.each<{ name: string; remediation: Remediation | undefined; recovery: unknown }>([
   { name: "no work item", remediation: undefined, recovery: undefined },
   { name: "a created work item", remediation: CREATED, recovery: undefined },

@@ -95,8 +95,8 @@ test("a call of the gate for the largest bundle makes 146 get operations, in 146
   expect(await readsOfAGateOn(buildMaxBundle(), "CUSTOM")).toEqual({ output: "gate-fail-cu", gets: 146, requestsOf10Kb: 146, requestsOf10KiB: 146 });
 });
 
-// A header without a token of the right form is refused before a read, and
-// a token of the right form that is not known costs one read.
+// A header without a token of the right form is refused before a read, and a token of the right
+// form that is not known costs one read.
 test("a call without a well-formed token reads nothing, and one with an unknown token reads one key", async () => {
   const kv = fakeKv();
   const sizes: number[] = [];

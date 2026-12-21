@@ -33,8 +33,8 @@ const REQUESTER_CLAIM: SupportedClaim = { profileCanonical: US_CORE_MR, elementI
   representation: "SINGLE", allowedTypes: ["Reference"], invariantKeys: ["us-core-21"] };
 const s610 = normalizeSnapshot(raw610);
 
-// Only Reference and Dosage have a shape validator. The definition gives the element the
-// type of the claim, because rule 4 of the plan answers TYPE_MISMATCH when the two differ.
+// Only Reference and Dosage have a shape validator. The definition gives the element the type of
+// the claim, because resolveConstraint answers TYPE_MISMATCH when the two differ.
 test("a claim for a complex type without a shape validator → UNSUPPORTED TYPE_NOT_SUPPORTED", () => {
   const spec = normalizeSnapshot(withElementFields(raw610, REQ, { type: [{ code: "Timing" }] }));
   vi.mocked(findSupportedClaim).mockReturnValue({ ...REQUESTER_CLAIM, allowedTypes: ["Timing"] });
@@ -42,7 +42,7 @@ test("a claim for a complex type without a shape validator → UNSUPPORTED TYPE_
     detail: "TYPE_NOT_SUPPORTED" });
 });
 
-// This rule covers complex types. Case T may register a primitive element for Case T.
+// The rule is about complex types. A primitive element may be registered for Case T.
 test("a claim for a primitive type needs no shape validator", () => {
   vi.mocked(findSupportedClaim).mockReturnValue({ profileCanonical: US_CORE_MR, elementId: "MedicationRequest.status",
     valueKind: "primitive", representation: "SINGLE", allowedTypes: ["code"], invariantKeys: [] });
@@ -66,7 +66,7 @@ test("two recognized conditions on one element → UNSUPPORTED MULTIPLE_CONDITIO
   expect(resolveConstraint(spec, REQ)).toMatchObject({ kind: "UNSUPPORTED", detail: "MULTIPLE_CONDITIONS" });
 });
 
-// appliesTo must be the element of the claim.
+// The field appliesTo must be the element of the claim.
 test("a condition whose registered invariant applies to another element → UNSUPPORTED", () => {
   vi.mocked(recognizeInvariant).mockImplementation((invariant, profileCanonical) => {
     const supported = realRegistry.recognizeInvariant(invariant, profileCanonical);

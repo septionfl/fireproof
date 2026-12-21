@@ -35,13 +35,12 @@ type Props = {
   onOpened: (assessmentId: string) => void;
 };
 
-// The content is as wide as the panel of a decision at most, so that its lines stay
-// short on a wide page.
+// The content is as wide as the panel of a decision at most, so that its lines stay short on a wide
+// page.
 const CONTENT = xcss({ maxWidth: "760px" });
 
-// The screen of a project that has no assessment. The texts above the message are the ones of the
-// UI spec, which has no heading with the name of the app: the
-// page of Jira has that name above the screen. The message and the buttons are the plan's.
+// The screen of a project that has no assessment. It has no heading with the name of the app: the
+// page of Jira has that name above the screen.
 export function Onboarding({ writes, writeUnderWay, onOpened }: Props) {
   const [sampleFailure, setSampleFailure] = useState<string | undefined>(undefined);
   const isThere = useIsThere();
@@ -60,8 +59,7 @@ export function Onboarding({ writes, writeUnderWay, onOpened }: Props) {
         return;
       }
       writes.end();
-      // The user may have left Onboarding, and then App shows what
-      // the resolver refused.
+      // The user may have left Onboarding, and then App shows what the resolver refused.
       if (isThere()) {
         setSampleFailure(settled.message);
       } else {

@@ -1,8 +1,8 @@
 import { kvsAsKvLike } from "../adapters/kv";
 import { answerGate, type StaticAnswer } from "./gate";
 
-// The function of the web trigger of the CI gate. It runs without a user and without the
-// context of a project; the project is the one that the token is bound to.
+// The function of the web trigger of the CI gate. It runs without a user and without the context of
+// a project; the project is the one that the token is bound to.
 export function handler(request: unknown): Promise<StaticAnswer> {
   return answerGate(
     {

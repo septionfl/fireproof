@@ -13,10 +13,10 @@ import { fakeJira } from "../helpers/fake-jira";
 import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
 
-// A judge pastes two texts of the README into the app. One is
-// the fixed artifact of the walkthrough. The other is the bundle that answer 4 of
-// docs/JUDGE_QA.md names ("paste the bundle from the README to see different verdicts", spec 8.4
-// and AT07). A text that the app refuses would stop a judge who has the README alone (G06).
+// A judge pastes two texts of the README into the app. One is the fixed artifact of the
+// walkthrough. The other is the bundle that answer 4 of docs/JUDGE_QA.md names ("paste the bundle
+// from the README to see different verdicts"). A text that the app refuses would stop a judge who
+// has the README alone.
 function jsonTextsOfTheReadme(): string[] {
   const readme = readFileSync("README.md", "utf8");
   // The block of a numbered step is indented, and so are its fences.
@@ -87,7 +87,7 @@ test("the bundle of the README is imported as it is pasted, its two artifacts ha
   const { deps } = judge;
   const page = await pageOfTheOneAssessment(judge);
   expect(page.assessment.name).toBe("Synthetic tightening");
-  // A specification of a bundle that is pasted is custom, whatever the bundle says of it (AUD-12).
+  // A specification of a bundle that is pasted is custom, whatever the bundle says of it.
   expect(page.specs.map((spec) => spec.label)).toEqual(["CUSTOM"]);
   expect(page.findings.map((finding) => [finding.artifactName, finding.elementId, finding.verdict])).toEqual([
     ["with-dosage", "MedicationRequest.dosageInstruction", "RETAINED"],
@@ -98,10 +98,10 @@ test("the bundle of the README is imported as it is pasted, its two artifacts ha
   expect(await HANDLERS.runCheck(deps, request({ findingId: toRevalidate?.id }))).toEqual({ ok: true, data: { verdict: "CONFLICT", reasonCode: "CURRENT_CHECK_FAILED" } });
 });
 
-// The README says, artifact by artifact, what the sample holds and which verdict it
-// gets. A row of that table begins with the name of an artifact, and its fourth cell is the
-// verdict, in the words of the screen. The verdicts are the ones that the app gives after "Load
-// sample", so the table cannot say what the engine does not.
+// The README says, artifact by artifact, what the sample holds and which verdict it gets. A row of
+// that table begins with the name of an artifact, and its fourth cell is the verdict, in the words
+// of the screen. The verdicts are the ones that the app gives after "Load sample", so the table
+// cannot say what the engine does not.
 const ARTIFACTS_OF_THE_SAMPLE = ["plan-a", "order-b", "plan-c", "order-d", "order-e", "integration-f", "case-t"];
 
 function sampleRowsOfTheReadme(): (string | undefined)[][] {

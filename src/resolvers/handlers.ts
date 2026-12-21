@@ -42,8 +42,8 @@ export type RequestLike = {
 
 export type HandlerDeps = {
   repoFor: (projectId: string) => Promise<Repository>;
-  // A reset writes the new generation without opening the repository, so it works
-  // when the stored generation cannot be read.
+  // A reset writes the new generation without opening the repository, so it works when the stored
+  // generation cannot be read.
   resetProject: (projectId: string) => Promise<void>;
   jira: JiraClient;
   now: () => string;
@@ -53,8 +53,8 @@ export type HandlerDeps = {
   ci: { kv: KvLike; gateUrl: () => Promise<string>; newToken: () => string };
 };
 
-// What a handler that reads only is given. The resolver of the panel of an issue gets this
-// much, so it has no reset and draws no key.
+// What a handler that reads only is given. The resolver of the panel of an issue gets this much, so
+// it has no reset and draws no key.
 export type ReadDeps = Pick<HandlerDeps, "repoFor" | "jira" | "now">;
 
 export type HandlerName =
@@ -72,17 +72,16 @@ export type HandlerName =
 
 type Handler = (deps: HandlerDeps, req: RequestLike) => Promise<Result<unknown>>;
 
-// The texts that a user is shown. The message of an error of the
-// repository, and of any error without a mapping, is for the log only.
+// The texts that a user is shown. The message of an error of the repository, and of any error
+// without a mapping, is for the log only.
 const SAVED_AT_THE_SAME_TIME = "Another change was saved at the same time. Refresh and try again.";
 const RECORD_DOES_NOT_MATCH = "A saved record does not match what was expected. Refresh and try again.";
 const STORED_DATA_UNREADABLE = "Stored data could not be read. A project admin can reset the demo data in Settings.";
 // The action of the Rovo agent answers with this text too.
 export const COULD_NOT_COMPLETE = "ContextGuard could not complete this request. Try again.";
-// A zod message and the message of JSON.parse can quote the input, so a payload that
-// fails its schema and text that is no JSON get this text. The message of an InputError, a
-// LimitError, a SpecValidationError and a CheckInputError holds nothing of the input and is passed
-// on.
+// A zod message and the message of JSON.parse can quote the input, so a payload that fails its
+// schema and text that is no JSON get this text. The message of an InputError, a LimitError, a
+// SpecValidationError and a CheckInputError holds nothing of the input and is passed on.
 const INPUT_FAILED = "The input failed validation.";
 const NOT_FOUND = "This item could not be found.";
 
@@ -95,8 +94,8 @@ export class JsonTextError extends Error {
 }
 
 // A bundle and a revision arrive as text. The complexity check also refuses a number that
-// JSON.parse read as Infinity, before anything is hashed. The CI gate reads the body of a POST
-// with it.
+// JSON.parse read as Infinity, before anything is hashed. The CI gate reads the body of a POST with
+// it.
 export function parsedJsonOf(text: string): unknown {
   let value: unknown;
   try {
@@ -124,8 +123,8 @@ function failureOf(error: unknown): { code: ErrorCode; message: string } {
   if (error instanceof ConcurrencyError) {
     return { code: "CONFLICT", message: SAVED_AT_THE_SAME_TIME };
   }
-  // The two outcomes of a create that is open have texts of the plan, which name the label of the
-  // work item and never an issue, so they are shown as they are.
+  // The two outcomes of a create that is open have fixed texts, which name the label of the work
+  // item and never an issue, so they are shown as they are.
   if (error instanceof UncertainOutcomeError || error instanceof MultipleMatchesError) {
     return { code: "CONFLICT", message: error.message };
   }
@@ -152,7 +151,7 @@ type Rules<P> = { needs: readonly Permission[]; maxBytes: number; tooLarge: stri
 type Call<P, D> = { deps: D; caller: Caller; payload: P; context: RequestLike["context"] };
 
 async function answerTo<P, D extends ReadDeps>(deps: D, req: RequestLike, rules: Rules<P>, run: (call: Call<P, D>) => Promise<Result<unknown>>): Promise<Result<unknown>> {
-  // Plan refinement 47: the size is checked before anything is parsed.
+  // The size is checked before anything is parsed.
   const envelope = envelopeOf(req.payload);
   if (envelope !== undefined && Buffer.byteLength(envelope, "utf8") > rules.maxBytes) {
     return fail("INPUT_INVALID", rules.tooLarge);
@@ -172,15 +171,15 @@ async function answerTo<P, D extends ReadDeps>(deps: D, req: RequestLike, rules:
   return run({ deps, caller: caller.data, payload: payload.data, context: req.context });
 }
 
-// What the log says of an error is its name and, for an error of the repository, its
-// key. Nothing of the payload or of a stored value.
+// What the log says of an error is its name and, for an error of the repository, its key. Nothing
+// of the payload or of a stored value.
 export function namedOf(error: unknown): { error: string; key: string | undefined } {
   return { error: error instanceof Error ? error.name : typeof error, key: error instanceof RepositoryError ? error.key : undefined };
 }
 
 // The one place that writes to the log. code: the code of the Result that the caller gets; a line
-// without one is a failure that the caller was not answered with. The
-// function of the Rovo action logs here too, under its own name.
+// without one is a failure that the caller was not answered with. The function of the Rovo action
+// logs here too, under its own name.
 export function logFailure(line: { handler: HandlerName | "rovoGetAssessmentStatus" | "issueFinding"; code?: ErrorCode; error: string | undefined; key: string | undefined }): void {
   console.error(JSON.stringify(line));
 }
@@ -201,8 +200,8 @@ function handlerOf<P, D extends ReadDeps>(
       }
       failure = answer.error;
     } catch (error: unknown) {
-      // Forge asks the user to allow access when this error leaves the resolver. It is no
-      // failure of the app, so it gets no Result and no log line.
+      // Forge asks the user to allow access when this error leaves the resolver. It is no failure
+      // of the app, so it gets no Result and no log line.
       if (isNeedsAuthenticationError(error)) {
         throw error;
       }
@@ -219,7 +218,7 @@ async function appOf(deps: ReadDeps, caller: Caller): Promise<AppDeps> {
 }
 
 const NoPayloadSchema = z.strictObject({});
-// @forge/resolver gives a handler {} in the place of a payload that is false or
+// The library @forge/resolver gives a handler {} in the place of a payload that is false or
 // missing, so only a payload that says so confirms a reset.
 const ConfirmedSchema = z.strictObject({ confirm: z.literal(true) });
 // The CI gate takes an assessment id of the same form.
@@ -227,12 +226,12 @@ export const AssessmentIdSchema = z.string().regex(/^a_[0-9a-f]{32}$/);
 const FindingIdSchema = z.string().regex(/^f_[0-9a-f]{32}$/);
 const ArtifactHashSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
-// For an envelope that is too large. The two handlers that take a document keep the
-// text that the plan has for theirs.
+// The text for an envelope that is too large. The two handlers that take a document keep a text of
+// their own.
 const SMALL_ENVELOPE = { maxBytes: 2_000, tooLarge: INPUT_FAILED };
 
-// createdAt decides which assessment is the newest, not the order of the log.
-// Both are in the canonical form, where a later instant is a greater text.
+// The field createdAt decides which assessment is the newest, not the order of the log. Both are in
+// the canonical form, where a later instant is a greater text.
 function newestFirst(left: { createdAt: string }, right: { createdAt: string }): number {
   if (left.createdAt === right.createdAt) {
     return 0;
@@ -252,9 +251,8 @@ async function specsOf(repo: Repository, assessment: Assessment): Promise<Assess
   );
 }
 
-// The list reads the records of the assessments and the specs that name their
-// versions, and evaluates no finding. The repository reads a spec that two assessments
-// share once.
+// The list reads the records of the assessments and the specs that name their versions, and
+// evaluates no finding. The repository reads a spec that two assessments share once.
 async function listOf(app: AppDeps): Promise<AssessmentListItem[]> {
   const assessments = await app.repo.listAssessments();
   const items = await Promise.all(
@@ -270,8 +268,8 @@ async function listOf(app: AppDeps): Promise<AssessmentListItem[]> {
 }
 
 // One search gives the work items that Jira shows this caller. When Jira cannot be asked, the page
-// is given without them, and says so (plan refinement 31): what the page shows of the assessment
-// does not depend on Jira.
+// is given without them, and says so: what the page shows of the assessment does not depend on
+// Jira.
 async function remediationIssuesOf(jira: JiraClient, projectId: string): Promise<JiraLookup> {
   try {
     return await jira.listRemediationIssues(projectId);
@@ -283,19 +281,18 @@ async function remediationIssuesOf(jira: JiraClient, projectId: string): Promise
   }
 }
 
-// Done in Jira is no verdict. A work item for an earlier revision of the
-// artifact is not counted: neither is one that has duplicates, which has no status.
+// Done in Jira is no verdict. A work item for an earlier revision of the artifact is
+// not counted, and neither is one that has duplicates, which has no status.
 function isDoneAndNotVerified(state: FindingState, row: FindingRow): boolean {
   const { workItem } = row;
   return verdictGroup(state.live.verdict) === "NEEDS_ACTION" && typeof workItem === "object" && workItem.forCurrentRevision && workItem.status.category === "done";
 }
 
 // The page of an assessment, and the ids of the findings that its number "Done in Jira, not
-// verified" counts. The action of the Rovo agent says of each finding whether it is
-// counted, and reads that here, so the agent and the page have one predicate and one evaluation of
-// it.
-// The panel of an issue reads the state of one finding beside its row, so that what it says
-// of the finding is of the one evaluation too.
+// verified" counts. The action of the Rovo agent says of each finding whether it is counted, and
+// reads that here, so the agent and the page have one predicate and one evaluation of it. The panel
+// of an issue reads the state of one finding beside its row, so that what it says of the finding is
+// of the one evaluation too.
 export type CountedPage = { page: AssessmentPage; doneNotVerified: ReadonlySet<string>; rows: readonly { state: FindingState; row: FindingRow }[] };
 
 // The view and the search do not depend on each other.
@@ -322,10 +319,10 @@ export async function countedPageOf(app: AppDeps, jira: JiraClient, projectId: s
   };
 }
 
-// Jira is asked, as the caller, about the stored issue of a created work item. What it shows
-// is given in the form of the search, with the binding that the create of that issue wrote, so that
-// a row is made in one way. A status that Jira does not give, for any reason, is UNAVAILABLE, and
-// the key stays on the server.
+// Jira is asked, as the caller, about the stored issue of a created work item. What it shows is
+// given in the form of the search, with the binding that the create of that issue wrote, so that a
+// row is made in one way. A status that Jira does not give, for any reason, is UNAVAILABLE, and the
+// key stays on the server.
 async function issueOfWorkItem(jira: JiraClient, state: FindingState): Promise<JiraLookup> {
   const { remediation } = state.finding;
   if (remediation?.state !== "CREATED") {
@@ -378,7 +375,6 @@ async function findingViewOf(app: AppDeps, jira: JiraClient, caller: Caller, fin
     canEdit: caller.permissions.has("ADMINISTER_PROJECTS"),
     canCreateWorkItem: caller.permissions.has("BROWSE_PROJECTS") && caller.permissions.has("CREATE_ISSUES"),
     ...(recovery === undefined ? {} : { recovery }),
-
     ...(lastCheck === undefined ? {} : { lastCheck: { at: lastCheck.at, actor: lastCheck.actor } }),
     ...(remediation?.state === "CREATED" ? { closedByCheckAfterWorkItem: closedByCheckAfterWorkItem(state, checkRuns) } : {}),
   };
@@ -421,7 +417,7 @@ export const HANDLERS: Record<HandlerName, Handler> = {
     },
   ),
 
-  // A check writes evidence and a verdict, so it needs the permission of an import.
+  // A check writes evidence and a verdict, so it needs the permission of an import. The handler
   // runCheck gives the state that it read back after its writes.
   runCheck: handlerOf(
     "runCheck",
@@ -429,8 +425,7 @@ export const HANDLERS: Record<HandlerName, Handler> = {
       needs: ["ADMINISTER_PROJECTS"],
       maxBytes: RUN_CHECK_ENVELOPE_BYTES,
       tooLarge: "Too large. The limit is 100 KB.",
-      // A revision names the artifact that it replaces, the one of the view that
-      // opened the modal.
+      // A revision names the artifact that it replaces, the one of the view that opened the modal.
       payload: z.union([
         z.strictObject({ findingId: FindingIdSchema }),
         z.strictObject({ findingId: FindingIdSchema, revisionJson: z.string(), expectedArtifactHash: ArtifactHashSchema }),
@@ -446,9 +441,9 @@ export const HANDLERS: Record<HandlerName, Handler> = {
     },
   ),
 
-  // The stored reference never leaves the server. Whichever way the work item came to be
-  // known, the answer is what Jira shows this caller of it. It is formed from the
-  // state that is stored after the call.
+  // The stored reference never leaves the server. Whichever way the work item came to be known, the
+  // answer is what Jira shows this caller of it. It is formed from the state that is stored after
+  // the call.
   createRemediation: handlerOf(
     "createRemediation",
     {
@@ -480,9 +475,9 @@ export const HANDLERS: Record<HandlerName, Handler> = {
     return ok({ reset: true });
   }),
 
-  // The URL of the web trigger is treated as a secret, because whoever has it can call
-  // the gate, so it is given only to those who may manage the token. Everyone who can browse the
-  // project sees whether there is one.
+  // The URL of the web trigger is treated as a secret, because whoever has it can call the gate, so
+  // it is given only to those who may manage the token. Everyone who can browse the project sees
+  // whether there is one.
   getCiGate: handlerOf("getCiGate", { needs: ["BROWSE_PROJECTS"], ...SMALL_ENVELOPE, payload: NoPayloadSchema }, async ({ deps, caller }) => {
     const token = await tokenStateOf(deps.ci.kv, caller.projectId);
     if (!caller.permissions.has("ADMINISTER_PROJECTS")) {
@@ -506,27 +501,27 @@ export const HANDLERS: Record<HandlerName, Handler> = {
   }),
 };
 
-// The work item of a finding is the issue whose id the finding stores. A work item whose
-// outcome is open names no issue.
+// The work item of a finding is the issue whose id the finding stores. A work item whose outcome is
+// open names no issue.
 function isWorkItemOf(issueId: string, finding: Finding): boolean {
   return finding.remediation?.state === "CREATED" && finding.remediation.issueId === issueId;
 }
 
-// Nothing is stored by the id of an issue, and the panel writes nothing, so the findings of
-// the active dataset are read: at most 10 assessments of 16 findings (LIMITS), and The read policy has reads
-// that do not depend on each other run together. Of more than one finding that names the issue,
-// the one of the newest assessment is taken.
+// Nothing is stored by the id of an issue, and the panel writes nothing, so the findings of the
+// active dataset are read: at most 10 assessments of 16 findings (LIMITS), and reads that do not
+// depend on each other run together. Of more than one finding that names the issue, the one of the
+// newest assessment is taken.
 async function findingOfIssue(repo: Repository, issueId: string): Promise<Finding | undefined> {
   const assessments = [...(await repo.listAssessments())].sort(newestFirst);
   const linked = await Promise.all(assessments.map(async (assessment) => (await repo.listFindings(assessment.id)).find((finding) => isWorkItemOf(issueId, finding))));
   return linked.find((finding) => finding !== undefined);
 }
 
-// The panel has no rule of its own. doneInJiraNotVerified is what the page of the assessment
-// counts and the agent says, resolvedAt uses the time that
-// the screen of the finding gives, and nextStep is the text of that screen. A work item that the
-// page shows as unavailable, because Jira did not answer the search or the search did not show
-// its issue, is UNAVAILABLE here: the panel does not say of it that it is not Done.
+// The panel has no rule of its own. doneInJiraNotVerified is what the page of the assessment counts
+// and the agent says (countedPageOf), resolvedAt is the time of the check that resolved the
+// finding, as the screen of the finding gives it, and nextStep is the text of that screen. A work
+// item that the page shows as unavailable, because Jira did not answer the search or the search did
+// not show its issue, is UNAVAILABLE here: the panel does not say of it that it is not Done.
 async function issueFindingOf(app: AppDeps, jira: JiraClient, projectId: string, linked: Finding): Promise<IssueFinding | undefined> {
   const [counted, checkRuns] = await Promise.all([countedPageOf(app, jira, projectId, linked.assessmentId), app.repo.listCheckRuns(linked.id)]);
   const found = counted?.rows.find(({ row }) => row.id === linked.id);
@@ -548,9 +543,9 @@ async function issueFindingOf(app: AppDeps, jira: JiraClient, projectId: string,
   };
 }
 
-// The one function of the resolver of the panel of a Jira issue, which is no handler of the
-// project page. It reads only: nothing is written to the storage or to Jira. The project and the
-// issue come from the Forge context, and the payload is the empty object.
+// The one function of the resolver of the panel of a Jira issue, which is no handler of the project
+// page. It reads only: nothing is written to the storage or to Jira. The project and the issue come
+// from the Forge context, and the payload is the empty object.
 export const issueFinding: (deps: ReadDeps, req: RequestLike) => Promise<Result<unknown>> = handlerOf(
   "issueFinding",
   { needs: ["BROWSE_PROJECTS"], ...SMALL_ENVELOPE, payload: NoPayloadSchema },

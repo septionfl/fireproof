@@ -13,12 +13,10 @@ const ATTESTED: EvidenceProvenance = {
 };
 const SIMULATED: EvidenceProvenance = { origin: "SIMULATED", executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00Z" };
 
-
 test("the known evaluator is the targeted check at the current evaluator version", () => {
   expect(KNOWN_EVALUATOR).toEqual({ name: "contextguard-targeted-check", version: EVALUATOR_VERSION });
 });
 
-// Aturan trust.
 test.each<{ name: string; evaluator: { name: string; version: string }; provenance: EvidenceProvenance; trusted: boolean }>([
   { name: "a server check by the known evaluator", evaluator: KNOWN_EVALUATOR, provenance: { origin: "SERVER_CHECK" }, trusted: true },
   {

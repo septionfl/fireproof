@@ -8,8 +8,7 @@ import { REASON_CODES, VERDICTS, type Verdict } from "../../src/engine/types";
 import { claimName } from "../../src/frontend/labels";
 import { checkRun, finding } from "../helpers/app-records";
 
-// The sentence that every object ends with, word
-// for word.
+// The sentence that every object ends with, word for word.
 const SENTENCE = "Only a passing check resolves a finding; ContextGuard doesn't change the work item's status in Jira.";
 
 const SITE = "https://example.atlassian.net";
@@ -34,13 +33,13 @@ function textOf(object: ReturnType<typeof findingToGraphContent>): string[] {
   return object["atlassian:document"].content.text.split("\n");
 }
 
-// The mapper gives a document without its sequence number, which the sync gives
-// it (src/connector/sequence.ts).
+// The mapper gives a document without its sequence number, which the sync gives it
+// (src/connector/sequence.ts).
 function documentOf(given: FindingForGraph): ReturnType<typeof findingToGraphContent> {
   return findingToGraphContent(given);
 }
 
-test("a finding with a work item and a check is one document, with the values of the spec", () => {
+test("a finding with a work item and a check is one document, with the values of its mapping", () => {
   const object = documentOf(
     input({ finding: finding("f_1", { remediation: created("CG-7") }), checkRuns: [checkRun("2026-12-12T04:05:06.007Z")] }),
   );
@@ -146,8 +145,8 @@ test.each(["cg-7", "CG-07", "CG-7/../../x", "CG-7 and more", "-7", "C-7"])("a st
   expect(object.url).toBe(SITE);
 });
 
-// The name of an artifact is not sent, so findings of one claim with one verdict
-// would have one title. The key of the work item, which the text already has, tells them apart.
+// The name of an artifact is not sent, so findings of one claim with one verdict would have one
+// title. The key of the work item, which the text already has, tells them apart.
 test("two findings of one claim with one verdict and a work item each have two titles", () => {
   const titles = ["CG-7", "CG-8"].map((issueKey) => documentOf(input({ finding: finding("f_1", { remediation: created(issueKey) }) })).displayName);
 
@@ -172,9 +171,8 @@ test("a finding without history is as old as its assessment", () => {
   expect(object.lastUpdatedAt).toBe("2026-12-10T01:00:00.000Z");
 });
 
-// What a document shows can change without a new stored time. The number by which
-// Teamwork Graph knows the newer document is therefore not a time of the finding
-// (src/connector/sequence.ts).
+// What a document shows can change without a new stored time. The number by which Teamwork Graph
+// knows the newer document is therefore not a time of the finding (src/connector/sequence.ts).
 test("a verdict that changes without a new stored time changes the title, and the time of the last change stays", () => {
   const given = input({ checkRuns: [checkRun("2026-12-12T04:05:06.007Z")] });
 
@@ -273,7 +271,7 @@ test("a document has the fields of the allowlist and no other, whatever the find
         type: { category: "DOCUMENT", mimeType: "text/plain" },
         content: { mimeType: "text/plain", text: object["atlassian:document"].content.text },
       });
-      // Every line is one of the six of the spec, in their order, and none is there twice.
+      // Every line is one of the six, in their order, and none is there twice.
       const places = textOf(object).map((line) => LINES_OF_THE_SPEC.findIndex((allowed) => allowed.test(line)));
       expect(places).not.toContain(-1);
       expect(places).toEqual([...new Set(places)].sort((one, other) => one - other));
@@ -315,7 +313,6 @@ function lastStoredTimeOf(given: FindingForGraph): number {
     ].map((at) => Date.parse(at)),
   );
 }
-
 
 test("lastUpdatedAt is the last stored time of what the document shows", () => {
   fc.assert(

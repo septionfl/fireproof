@@ -127,7 +127,7 @@ function openPanel(deps: HandlerDeps, issueId: string, rejection?: { reason: unk
     if (functionKey !== "issueFinding") {
       throw new Error(`the resolver of the panel has no ${functionKey}`);
     }
-    // A call without a payload reaches the resolver with an empty object, as on the tenant (G03).
+    // A call without a payload reaches the resolver with an empty object, as on the tenant.
     return issueFinding(deps, { payload: payload ?? {}, context: { ...PROJECT, extension: { ...PROJECT.extension, issue: { id: issueId } } } });
   };
   ForgeReconciler.render(createElement(IssuePanel));
@@ -314,8 +314,8 @@ test("the panel shows the fixed text when invoke is rejected, and the reason goe
   expectsAPanelThatOnlyReads(panel);
 });
 
-// MedicationRequest.intent has no name, so the first line is the one of before the
-// names, "<elementId> in <artifactName>". The finding is given a work item as
+// MedicationRequest.intent has no name, so the first line is the one of before the names,
+// "<elementId> in <artifactName>". The finding is given a work item as
 // tests/resolvers/handlers.test.ts gives one, because no work item is created for its verdict.
 test("the panel of a finding whose claim has no name shows the path in its first line, and no line of the path below it", async () => {
   const at = site();

@@ -7,7 +7,7 @@ import { assessmentOptions, formatTime } from "../labels";
 import { useIsThere, useWriteModal, type Write, type Writes } from "../writes";
 
 // A token that the section shows, to one who may revoke it: an active one, or one that only a
-// revocation clears (not stored completely; points 8 and 9: not readable).
+// revocation clears (not stored completely, or not readable).
 function offersRevocation(gate: Loaded<CiGateView>): boolean {
   return gate.status === "loaded" && gate.data.canManage && gate.data.token.state !== "NONE";
 }
@@ -29,10 +29,9 @@ function lineOf(token: CiTokenState): string {
 // of the token for the state of the token, and the sample, an import and a reset for the list.
 type Reading<T> = { afterWrites: number; read: Loaded<T> };
 
-// A reading that began before the end of the last of those writes is
-// of a state that may be gone, also when another screen sent that write. Until the reading after it
-// has come, the section shows no state and offers no button of the token, and shows
-// no id of an assessment.
+// A reading that began before the end of the last of those writes is of a state that may be gone,
+// also when another screen sent that write. Until the reading after it has come, the section shows
+// no state and offers no button of the token, and shows no id of an assessment.
 function currentOf<T>(reading: Reading<T>, writesEnded: number): Loaded<T> {
   return reading.afterWrites === writesEnded ? reading.read : { status: "loading" };
 }
@@ -46,15 +45,14 @@ type Props = {
   datasetWritesEnded: number;
 };
 
-// The section of the CI gate in Settings, with the approved copy of the spec
-// (section 8), and the assessments of the active generation with their ids, which a pipeline names
-// in its query.
+// The section of the CI gate in Settings, with its approved copy, and the assessments of the active
+// generation with their ids, which a pipeline names in its query.
 export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesEnded }: Props) {
   const [reading, setReading] = useState<Reading<CiGateView>>({ afterWrites: tokenWritesEnded, read: { status: "loading" } });
   const [listReading, setListReading] = useState<Reading<AssessmentListItem[]>>({ afterWrites: datasetWritesEnded, read: { status: "loading" } });
   const [failure, setFailure] = useState<string | undefined>(undefined);
-  // The token is kept only while its modal is open (it is shown once).
-  // As with the other modals, each opening is a session, so a Done or an Esc of an earlier one leaves it open.
+  // The token is kept only while its modal is open (it is shown once). As with the other modals,
+  // each opening is a session, so a Done or an Esc of an earlier one leaves it open.
   const [shownToken, setShownToken] = useState<{ session: number; token: string } | undefined>(undefined);
   const tokensShown = useRef(0);
   // What a callback asks: the state of the token now, not the one of the document of its click.
@@ -82,8 +80,8 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesE
     };
   }, [tokenWritesEnded]);
 
-  // Read again when a sample, an import or a reset has ended, also one whose answer
-  // was lost, so that no id is shown that a pipeline can no longer name.
+  // Read again when a sample, an import or a reset has ended, also one whose answer was lost, so
+  // that no id is shown that a pipeline can no longer name.
   useEffect(() => {
     let isCurrent = true;
     load<AssessmentListItem[]>("listAssessments", undefined, (settled) => {
@@ -96,8 +94,7 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesE
     };
   }, [datasetWritesEnded]);
 
-  // For every write: a click that arrives late does what the section offers now,
-  // or nothing.
+  // As for every write: a click that arrives late does what the section offers now, or nothing.
   function create(): void {
     const now = gateNow();
     if (!isThere() || writes.underWay !== undefined || now.status !== "loaded" || !now.data.canManage || now.data.token.state !== "NONE") {
@@ -106,8 +103,8 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesE
     setFailure(undefined);
     writes.begin("CREATE_TOKEN");
     load<CreatedCiToken>("createCiToken", {}, (settled) => {
-      // When Settings was left before the answer came, the token is never shown, and
-      // an admin revokes it and creates another.
+      // When Settings was left before the answer came, the token is never shown, and an admin
+      // revokes it and creates another.
       if (isThere()) {
         if (settled.status === "loaded") {
           tokensShown.current += 1;
@@ -254,13 +251,13 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesE
                 appearance="danger"
                 isDisabled={writeUnderWay !== undefined || !offersRevocation(gate)}
                 onClick={() => {
-                  // A confirmation that arrives when the section no longer shows a
-                  // token, such as after an answer that the bridge lost, sends nothing.
+                  // A confirmation that arrives when the section no longer shows a token, such as
+                  // after an answer that the bridge lost, sends nothing.
                   if (!offersRevocation(gateNow())) {
                     return;
                   }
-                  // The state is read again when the write ends, whatever its answer,
-                  // because the handler may have revoked the token (the resolver revokeCiToken).
+                  // The state is read again when the write ends, whatever its answer, because the
+                  // handler may have revoked the token (the resolver revokeCiToken).
                   revoke.send<unknown>(
                     session,
                     "REVOKE_TOKEN",

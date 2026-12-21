@@ -29,7 +29,7 @@ const NOT_AN_ADMIN: Permission[] = ["BROWSE_PROJECTS", "CREATE_ISSUES"];
 
 const SAMPLE_SUMMARY = { STILL_VALID: 3, NEEDS_ACTION: 3, NEEDS_CONTEXT: 1, EXCLUDED: 0 };
 
-// The texts that a user can be shown. Error mapping.
+// The texts that a user can be shown.
 const NO_PROJECT = "Open ContextGuard from a Jira project.";
 const TOO_LARGE_TO_IMPORT = "Too large to import. The limit is 400 KB.";
 const TOO_LARGE_TO_CHECK = "Too large. The limit is 100 KB.";
@@ -37,7 +37,7 @@ const SAVED_AT_THE_SAME_TIME = "Another change was saved at the same time. Refre
 const RECORD_DOES_NOT_MATCH = "A saved record does not match what was expected. Refresh and try again.";
 const STORED_DATA_UNREADABLE = "Stored data could not be read. A project admin can reset the demo data in Settings.";
 const COULD_NOT_COMPLETE = "ContextGuard could not complete this request. Try again.";
-// A zod message and the message of JSON.parse can quote the input (AUD-15).
+// A zod message and the message of JSON.parse can quote the input.
 const INPUT_FAILED = "The input failed validation.";
 const NOT_FOUND = "This item could not be found.";
 // The artifact of case-t as the sample stores it.
@@ -109,7 +109,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// SEC01: a project reads its own data only, also when the caller may browse both projects.
+// A project reads its own data only, also when the caller may browse both projects.
 test("finding from another project is not found", async () => {
   const at = site();
   const { assessmentId, findingOf } = await loadedSample(at);
@@ -120,7 +120,7 @@ test("finding from another project is not found", async () => {
   expect(await HANDLERS.getFinding(at.as(BROWSE_ONLY), request({ findingId: findingOf("case-t") }))).toMatchObject({ ok: true });
 });
 
-// SEC03: what a client sends cannot say that evidence is trusted.
+// What a client sends cannot say that evidence is trusted.
 test("payload cannot carry trust", async () => {
   const at = site();
   const { findingOf } = await loadedSample(at);
@@ -143,7 +143,7 @@ function nestedArray(levels: number): unknown {
   return value;
 }
 
-// SEC04, with the guard for the number that JSON.parse reads as Infinity.
+// A number that JSON.parse reads as Infinity.
 test.each([
   { name: "text that is no JSON", bundleJson: "{", message: INPUT_FAILED },
   { name: "400,001 characters", bundleJson: "x".repeat(400_001), message: TOO_LARGE_TO_IMPORT },
@@ -208,8 +208,8 @@ test.each<{ name: string; context: RequestLike["context"] }>([
   expect(jira.calls).toEqual([]);
 });
 
-// The history and the check runs name the CI pipeline by its actor, so no user
-// acts with that account id, and what a user writes is never shown as the pipeline.
+// The history and the check runs name the CI pipeline by its actor, so no user acts with that
+// account id, and what a user writes is never shown as the pipeline.
 test("a Run check whose context has the account id of the actor of the CI pipeline is refused, and writes nothing", async () => {
   const at = site();
   const { findingOf } = await loadedSample(at);
@@ -220,7 +220,6 @@ test("a Run check whose context has the account id of the actor of the CI pipeli
   expect(await HANDLERS.getFinding(at.as(ADMIN), request({ findingId }))).toEqual(before);
 });
 
-// IMP-10
 test("browse-only user cannot run checks", async () => {
   const at = site();
   const { findingOf } = await loadedSample(at);
@@ -288,8 +287,8 @@ test("sample round trip", async () => {
   expect(await HANDLERS.loadSample(at.as(ADMIN), request({}))).toEqual({ ok: true, data: { assessmentId, created: false } });
 });
 
-// The list reads the records of the assessments and the specs that name their
-// versions. It evaluates no finding, so it reads no finding, no evidence, no artifact and no run.
+// The list reads the records of the assessments and the specs that name their versions. It
+// evaluates no finding, so it reads no finding, no evidence, no artifact and no run.
 test("listAssessments reads no finding, no evidence, no artifact and no check run", async () => {
   const at = site();
   await loadedSample(at);
@@ -313,8 +312,8 @@ function tighteningBundle(name: string): string {
   });
 }
 
-// An import through the handler is always a custom one. The list is
-// in the order of createdAt, newest first, whatever the order of the log is.
+// An import through the handler is always a custom one. The list is in the order of createdAt,
+// newest first, whatever the order of the log is.
 test("an imported bundle is a custom assessment, and the list has the newest assessment first", async () => {
   const at = site();
   at.setNow("2026-12-11T05:00:00.000Z");
@@ -355,8 +354,8 @@ async function withRemediation(at: Site, findingId: string, remediation: Remedia
   await repo.putFinding({ ...stored, remediation }, stored.revision);
 }
 
-// Plan refinement 31: a work item may be one that the caller cannot see in Jira, so its key leaves
-// the server only when Jira showed the issue to this caller. The Jira of this test shows none.
+// A work item may be one that the caller cannot see in Jira, so its key leaves the server only when
+// Jira showed the issue to this caller. The Jira of this test shows none.
 test("issue keys never leak", async () => {
   const at = site();
   const { assessmentId, findingOf } = await loadedSample(at);
@@ -375,8 +374,8 @@ test("issue keys never leak", async () => {
   }
 });
 
-// The reset writes the new generation and does not read the old one.
-// It takes { confirm: true } and nothing else.
+// The reset writes the new generation and does not read the old one. It takes { confirm: true } and
+// nothing else.
 test("resetDemo starts a fresh dataset", async () => {
   const at = site();
   const { assessmentId } = await loadedSample(at);
@@ -401,8 +400,8 @@ test("resetDemo works when the stored generation cannot be read, and leaves anot
   expect(await HANDLERS.listAssessments(at.as(BROWSE_ONLY), request({}, "20000"))).toMatchObject({ ok: true, data: [{ name: "Meridian sample migration" }] });
 });
 
-// A reset that was not confirmed resets nothing. The generation key of the project
-// was never written, and it stays so.
+// A reset that was not confirmed resets nothing. The generation key of the project was never
+// written, and it stays so.
 test.each([
   { name: "false", payload: false },
   { name: "an empty object", payload: {} },
@@ -418,8 +417,8 @@ test.each([
   expect((await (await repoOf(at.kv)).listAssessments()).map((assessment) => assessment.id)).toEqual([assessmentId]);
 });
 
-// A text that the user is shown holds no value of the input. The two canonicals are
-// markers that must not appear in it.
+// A text that the user is shown holds no value of the input. The two canonicals are markers that
+// must not appear in it.
 test("an import whose source and target are two profiles is refused with a text and a log line that quote neither canonical", async () => {
   const at = site();
   const source = "https://example.invalid/review-source";
@@ -448,10 +447,9 @@ test("an import whose source and target are two profiles is refused with a text 
 
 const RESET_BY_ANOTHER_ADMIN = request({ confirm: true }, "10000", "synthetic-account-2");
 
-// A write operation reads the generation key again after its last write, and answers
-// CONFLICT when the project was reset since the operation began. This is one request of an admin:
-// every write of it waits until the resetDemo of another admin, which begins at its first write,
-// has finished.
+// A write operation reads the generation key again after its last write, and answers CONFLICT when
+// the project was reset since the operation began. This is one request of an admin: every write of
+// it waits until the resetDemo of another admin, which begins at its first write, has finished.
 function heldAtItsFirstWrite(at: Site): { deps: HandlerDeps; resets: Promise<Result<unknown>>[] } {
   const resets: Promise<Result<unknown>>[] = [];
   const held = kvWithSetHook(at.kv, async () => {
@@ -516,8 +514,8 @@ test("loadSample of a stored sample answers CONFLICT when the project was reset 
   expect(answer).toEqual(failure("CONFLICT", SAVED_AT_THE_SAME_TIME));
 });
 
-// Handler table: runCheck answers with the verdict and its reason.
-// They are the ones that a later read finds.
+// The handler runCheck answers with the verdict and its reason. They are the ones that a later read
+// finds.
 test("runCheck answers with the verdict that is stored afterwards, for the current revision and for a new one", async () => {
   const at = site();
   const { findingOf } = await loadedSample(at);
@@ -557,8 +555,8 @@ test.each([
   expect(await (await repoOf(at.kv)).listCheckRuns(findingOf("case-t"))).toEqual([]);
 });
 
-// A revision names the artifact that it replaces, which is the one of the view that
-// opened the modal.
+// A revision names the artifact that it replaces, which is the one of the view that opened the
+// modal.
 test.each([
   { name: "without the hash of the artifact that it replaces", payload: { revisionJson: JSON.stringify(CASE_T.artifactFixed) } },
   { name: "with a hash that is not one", payload: { revisionJson: JSON.stringify(CASE_T.artifactFixed), expectedArtifactHash: "case-t" } },
@@ -570,8 +568,8 @@ test.each([
   expect(await (await repoOf(at.kv)).listCheckRuns(findingOf("case-t"))).toEqual([]);
 });
 
-// The artifact of the view that opened the modal was replaced since, by a pipeline
-// or another tab. The revision is refused before the first write, with the stale revision message.
+// The artifact of the view that opened the modal was replaced since, by a pipeline or another tab.
+// The revision is refused before the first write, with its own text.
 test("runCheck answers CONFLICT for a revision of an artifact that is no longer the active one, and writes nothing", async () => {
   const at = site();
   const { findingOf } = await loadedSample(at);
@@ -587,7 +585,7 @@ test("runCheck answers CONFLICT for a revision of an artifact that is no longer 
   expect((await repo.getFinding(findingId))?.revision).toBe(1);
 });
 
-// The plan gives the form of both ids, and a payload is a strict object.
+// Both ids have a fixed form, and a payload is a strict object.
 test.each<{ name: string; handler: HandlerName; payload: unknown }>([
   { name: "an assessment id of another form", handler: "getAssessment", payload: { assessmentId: "a_1" } },
   { name: "a finding id in the place of an assessment id", handler: "getAssessment", payload: { assessmentId: `f_${"0".repeat(32)}` } },
@@ -615,8 +613,8 @@ test("an id of the right form that names nothing is not found", async () => {
   expect(await HANDLERS.runCheck(at.as(ADMIN), request({ findingId: `f_${"0".repeat(32)}` }))).toEqual(failure("NOT_FOUND", NOT_FOUND));
 });
 
-// The finding of case-t after a check of its current revision, which has no
-// dosage instruction, and one Jira for the calls of a test: it holds what was created in it.
+// The finding of case-t after a check of its current revision, which has no dosage instruction, and
+// one Jira for the calls of a test: it holds what was created in it.
 type Conflict = { at: Site; jira: FakeJira; assessmentId: string; findingId: string };
 
 async function conflictOfCaseT(): Promise<Conflict> {
@@ -651,14 +649,14 @@ test("createRemediation needs BROWSE_PROJECTS and CREATE_ISSUES", async () => {
     failure("FORBIDDEN", "You need the BROWSE_PROJECTS permission in this project."),
   );
 
-  // IMP-10 has the admin permission for what writes evidence. A work item needs these two.
+  // The admin permission is for what writes evidence. A work item needs these two.
   const withBoth = fakeJira({ permissions: NOT_AN_ADMIN });
   expect(await HANDLERS.createRemediation(at.as(NOT_AN_ADMIN, withBoth.client), request({ findingId }))).toEqual({ ok: true, data: { workItem: FIRST_WORK_ITEM } });
   expect(withBoth.calls).toEqual(["myPermissions 10000", "pickIssueTypeId 10000", "createIssue 10000", "getIssueStatus 10000"]);
 });
 
-// Whichever way the work item came to be known, the answer is what Jira shows this caller of
-// it now, and never the stored reference.
+// Whichever way the work item came to be known, the answer is what Jira shows this caller of it
+// now, and never the stored reference.
 test("createRemediation answers with the work item as the caller sees it: a new one, a stored one, and one that was found by its label", async () => {
   const { at, jira, findingId } = await conflictOfCaseT();
   const deps = at.as(ADMIN, jira.client);
@@ -680,7 +678,6 @@ test("createRemediation answers with the work item as the caller sees it: a new 
   expect(jira.created).toHaveLength(1);
 });
 
-// R08.
 test("createRemediation gives a caller who cannot see the stored work item no key", async () => {
   const { at, jira, findingId } = await conflictOfCaseT();
   expect(await HANDLERS.createRemediation(at.as(ADMIN, jira.client), request({ findingId }))).toEqual({ ok: true, data: { workItem: FIRST_WORK_ITEM } });
@@ -720,9 +717,9 @@ test("createRemediation passes confirmCreateAnyway on", async () => {
   expect(await HANDLERS.createRemediation(deps, request({ findingId, confirmCreateAnyway: true }))).toEqual({ ok: true, data: { workItem: FIRST_WORK_ITEM } });
 });
 
-// Handler, with the two outcomes of a create that is open are
-// CONFLICT with their own texts, which name the label and never an issue. A
-// ConcurrencyError keeps the text that the resolver has for it; its message is for the log.
+// The two outcomes of a create that is open are CONFLICT with their own texts, which name the label
+// and never an issue. A ConcurrencyError keeps the text that the resolver has for it; its message
+// is for the log.
 test("uncertain and multiple-match outcomes map to CONFLICT", async () => {
   const { at, jira, findingId } = await conflictOfCaseT();
   const deps = at.as(ADMIN, jira.client);
@@ -763,7 +760,7 @@ test("createRemediation that Jira refuses is UPSTREAM, and leaves no work item",
   expect(logged).toEqual([[JSON.stringify({ handler: "createRemediation", code: "UPSTREAM", error: "JiraError" })]]);
 });
 
-test("createRemediation for a finding that needs no action is refused with the text of the plan", async () => {
+test("createRemediation for a finding that needs no action is refused with its fixed text", async () => {
   const at = site();
   const { findingOf } = await loadedSample(at);
   const jira = fakeJira({ permissions: ADMIN });
@@ -790,10 +787,10 @@ test("createRemediation answers CONFLICT when the project was reset while Jira c
   expect(await HANDLERS.listAssessments(at.as(ADMIN), request({}))).toEqual({ ok: true, data: [] });
 });
 
-// A path that ends well and writes nothing reads a work item too,
-// and it may be one of a generation that no later request reads. The request has opened its
-// repository, and so is bound to its generation, when another request resets the project and loads
-// the sample again; the finding has the same id in both generations.
+// A path that ends well and writes nothing reads a work item too, and it may be one of a generation
+// that no later request reads. The request has opened its repository, and so is bound to its
+// generation, when another request resets the project and loads the sample again; the finding has
+// the same id in both generations.
 test.each<{ name: string; arrange: (conflict: Conflict) => Promise<void> }>([
   {
     name: "a work item that is stored",
@@ -872,9 +869,9 @@ test.each<{ name: string; arrange: (jira: FakeJira) => JiraClient }>([
 
 const PERMISSIONS_PATH = "/rest/api/3/mypermissions?projectId=10000&permissions=BROWSE_PROJECTS,ADMINISTER_PROJECTS,CREATE_ISSUES";
 
-// The client of the adapter over a transport that answers the permissions of the
-// caller, and whatever else bodyOf has a body for, with 200. For any other request it rejects the
-// promise, as fetch does when Jira cannot be reached.
+// The client of the adapter over a transport that answers the permissions of the caller, and
+// whatever else bodyOf has a body for, with 200. For any other request it rejects the promise, as
+// fetch does when Jira cannot be reached.
 function jiraThatAnswersOnly(
   permissions: Permission[],
   bodyOf: (path: string) => unknown = () => undefined,
@@ -889,9 +886,9 @@ function jiraThatAnswersOnly(
   return { client: createJiraClient(request), paths };
 }
 
-// What asUser().requestJira of @forge/api 8.6.0 rejects with when the user has not allowed
-// access (out/api/fetch.js). Forge shows "Allow access" when this error leaves the resolver, so a
-// handler is rejected with it, the same error, and makes no Result and no log line of it.
+// What asUser().requestJira of @forge/api 8.6.0 rejects with when the user has not allowed access
+// (out/api/fetch.js). Forge shows "Allow access" when this error leaves the resolver, so a handler
+// is rejected with it, the same error, and makes no Result and no log line of it.
 const NEEDS_ACCESS = new NeedsAuthenticationError("Authentication Required", "atlassian-token-service-key");
 
 test.each<{ handler: HandlerName; payload: unknown }>([
@@ -929,8 +926,8 @@ test("getAssessment is rejected with the error of Forge when it meets the search
   expect(logged).toEqual([]);
 });
 
-// The request for the create was not answered by Jira, so the outcome is
-// stored as open before the error leaves.
+// The request for the create was not answered by Jira, so the outcome is stored as open before the
+// error leaves.
 test("createRemediation is rejected with the error of Forge when it meets the create, and leaves the work item UNCERTAIN", async () => {
   const { at, findingId } = await conflictOfCaseT();
   const issueTypes = { total: 1, issueTypes: [{ id: "10005", name: "Task", subtask: false }] };
@@ -949,8 +946,8 @@ function holdsUncertain(value: unknown): boolean {
   return JSON.stringify(value).includes('"state":"UNCERTAIN"');
 }
 
-// The error that asks for access wins over what the storage does after it. The path
-// claims no success, so it does not ask about the generation.
+// The error that asks for access wins over what the storage does after it. The path claims no
+// success, so it does not ask about the generation.
 test("createRemediation is rejected with the error of Forge when the generation cannot be read after UNCERTAIN was stored", async () => {
   const { at, findingId } = await conflictOfCaseT();
   const issueTypes = { total: 1, issueTypes: [{ id: "10005", name: "Task", subtask: false }] };
@@ -1001,10 +998,9 @@ test("createRemediation is rejected with the error of Forge when UNCERTAIN canno
   expect(logged).toEqual([[JSON.stringify({ handler: "createRemediation", error: "StorageError", key: refused.at(0) })]]);
 });
 
-// The first try made MHI-1 and was answered with 504, so the panel shows a recovery.
-// Another tab then resets the project and loads the sample, both to their end. "Check again" of the
-// first tab asks with recoverOnly for a finding that has the same id and no work item: nothing is
-// created.
+// The first try made MHI-1 and was answered with 504, so the panel shows a recovery. Another tab
+// then resets the project and loads the sample, both to their end. "Check again" of the first tab
+// asks with recoverOnly for a finding that has the same id and no work item: nothing is created.
 test("createRemediation with recoverOnly creates no issue for a finding whose work item a reset took away, and answers CONFLICT", async () => {
   const { at, jira, findingId } = await conflictOfCaseT();
   jira.failNextCreateAfterItStored(new JiraError(504, "synthetic gateway timeout"));
@@ -1025,7 +1021,7 @@ test("createRemediation with recoverOnly creates no issue for a finding whose wo
   expect(await HANDLERS.getFinding(at.as(ADMIN, jira.client), request({ findingId }))).toMatchObject({ ok: true, data: { row: { id: findingId, workItem: "NONE" } } });
 });
 
-// Handler: what a view shows of the finding does not depend on Jira.
+// What a view shows of the finding does not depend on Jira.
 test("getFinding gives the finding, with its work item UNAVAILABLE and no key, when Jira does not answer the request for the status", async () => {
   const { at, jira, findingId } = await conflictOfCaseT();
   await HANDLERS.createRemediation(at.as(ADMIN, jira.client), request({ findingId }));
@@ -1098,7 +1094,7 @@ test("getAssessment counts Done not verified", async () => {
   expect(JSON.stringify(withoutJira)).not.toContain("MHI-1");
   expect(logged).toEqual([]);
 
-  // G03, step 5 of the loop: the passing check resolves the finding, so nothing is left to count.
+  // The passing check resolves the finding, so nothing is left to count.
   expect(await HANDLERS.runCheck(deps, request({ findingId, revisionJson: JSON.stringify(CASE_T.artifactFixed), expectedArtifactHash: STORED_CASE_T }))).toMatchObject({
     ok: true,
     data: { verdict: "VERIFIED" },
@@ -1107,8 +1103,8 @@ test("getAssessment counts Done not verified", async () => {
   expect(verified).toMatchObject({ ok: true, data: { jiraDoneNotVerified: 0, findings: rowsWithCaseT({ verdict: "VERIFIED", workItem: { key: "MHI-1", status: DONE, forCurrentRevision: false } }) } });
 });
 
-// A work item for an earlier revision of the artifact is shown as that,
-// and is not counted, also when the finding still needs action.
+// A work item for an earlier revision of the artifact is shown as that, and is not counted, also
+// when the finding still needs action.
 test("a done work item for an earlier artifact revision is not counted", async () => {
   const { at, jira, assessmentId, findingId } = await conflictOfCaseT();
   const deps = at.as(ADMIN, jira.client);
@@ -1126,9 +1122,9 @@ test("a done work item for an earlier artifact revision is not counted", async (
   expect(await HANDLERS.getFinding(deps, request({ findingId }))).toMatchObject({ ok: true, data: { row: { workItem: { key: "MHI-1", forCurrentRevision: false } } } });
 });
 
-// Check again sends what Create sends, so it is offered only for a work item whose
-// outcome is open, where the call looks for the issue first. The screen offers it for a view that
-// has a recovery, so the view has one for the two open states and for no other.
+// Check again sends what Create sends, so it is offered only for a work item whose outcome is open,
+// where the call looks for the issue first. The screen offers it for a view that has a recovery, so
+// the view has one for the two open states and for no other.
 const ViewWithRecovery = z.looseObject({
   recovery: z.strictObject({ state: z.enum(["PENDING_CREATE", "UNCERTAIN"]), label: z.string(), retryNotBefore: z.string() }).optional(),
 });
@@ -1185,10 +1181,10 @@ async function issueBoundToCaseT(jira: FakeJira, findingId: string): Promise<voi
   });
 }
 
-// R11. Two issues are bound to a work item whose outcome is open as they are
-// to a created one, and the next Check again would end in "More than one work item", so the page
-// says so. A create that is still taken to be under way (for 60 seconds) is not
-// looked for. The page reads only: what is stored stays as it is.
+// Two issues are bound to a work item whose outcome is open as they are to a created one, and the
+// next Check again would end in "More than one work item", so the page says so. A create that is
+// still taken to be under way (for 60 seconds) is not looked for. The page reads only: what is
+// stored stays as it is.
 test.each<{ name: string; arrange: (conflict: Conflict) => Promise<void>; state: string; workItem: string }>([
   {
     name: "a created work item",
@@ -1246,7 +1242,7 @@ test.each<{ name: string; arrange: (conflict: Conflict) => Promise<void>; state:
   expect(await (await repoOf(at.kv)).getFinding(findingId)).toEqual(stored);
 });
 
-// FindingView.
+// The tests of FindingView.
 test("getFinding gives the verdict, the last 20 history entries newest first, the evidence of the claim, the artifact and the spec", async () => {
   const at = site();
   const { findingOf } = await loadedSample(at);
@@ -1286,8 +1282,8 @@ test("getFinding gives the verdict, the last 20 history entries newest first, th
   expect(result).not.toHaveProperty("data.recovery");
 });
 
-// Both states of a work item whose outcome is open tell the UI from when it may be tried
-// again. For a create that is under way that is 60 seconds after it began.
+// Both states of a work item whose outcome is open tell the UI from when it may be tried again. For
+// a create that is under way that is 60 seconds after it began.
 test.each<{ name: string; remediation: Remediation; workItem: string; recovery: unknown }>([
   {
     name: "a work item that is being created",
@@ -1345,8 +1341,8 @@ test("getFinding says who checked last, and whether a check after the work item 
   });
 });
 
-// A check that passes on the artifact as it is resolves the finding. It
-// needs no new revision, and the work item keeps its status in Jira.
+// A check that passes on the artifact as it is resolves the finding. It needs no new revision, and
+// the work item keeps its status in Jira.
 test("a passing check without a new revision resolves the finding of order-e, and Jira keeps the status of its work item", async () => {
   const at = site();
   const jira = fakeJira({ permissions: ADMIN });
@@ -1365,8 +1361,8 @@ test("a passing check without a new revision resolves the finding of order-e, an
   expect(jira.created.map((issue) => issue.status)).toEqual([TO_DO]);
 });
 
-// The message of an error of the repository is for the log
-// only: the user gets one of these texts, and the log gets the name of the error and its key.
+// The message of an error of the repository is for the log only: the user gets one of these texts,
+// and the log gets the name of the error and its key.
 function failingRepository(error: Error): HandlerDeps["repoFor"] {
   const refuse = (): Promise<never> => Promise.reject(error);
   return () =>
@@ -1443,8 +1439,7 @@ test("a failure of Jira is UPSTREAM, and nothing is read or written", async () =
   expect(logged).toEqual([[JSON.stringify({ handler: "loadSample", code: "UPSTREAM", error: "JiraError" })]]);
 });
 
-// Logging: every failure is logged with its handler and code, and never with
-// anything of the payload.
+// Every failure is logged with its handler and code, and never with anything of the payload.
 test("every failure is logged once, without the payload, and a success is not logged", async () => {
   const at = site();
   const { findingOf } = await loadedSample(at);
@@ -1468,7 +1463,7 @@ test("every failure is logged once, without the payload, and a success is not lo
   ]);
 });
 
-// limits: the message of a LimitError is shown as it is.
+// The message of a LimitError is shown as it is.
 test("the eleventh assessment of a project is refused with the text of the limit", async () => {
   const at = site();
   for (let count = 1; count <= 10; count += 1) {
@@ -1490,17 +1485,16 @@ test("every handler asks Jira for the permissions of the project in the context,
   expect(jira.calls).toEqual(["myPermissions 10000", "myPermissions 10000", "myPermissions 20000"]);
 });
 
-// The panel of a Jira issue. Its one function, issueFinding, is no handler of the resolver of
-// the project page. The issue is the one of the Forge context.
+// The panel of a Jira issue. Its one function, issueFinding, is no handler of the resolver of the
+// project page. The issue is the one of the Forge context.
 function issueRequest(issueId: string, projectId = "10000", payload: unknown = {}): RequestLike {
   return { payload, context: { accountId: "synthetic-account-1", extension: { project: { id: projectId }, issue: { id: issueId } } } };
 }
 
 const OF_CASE_T = { assessmentName: "Meridian sample migration", artifactName: "case-t", elementId: "MedicationRequest.dosageInstruction" };
 
-// Through the loop of G03. The panel says of a finding what the page of its assessment
-// counts (refinement 32) and what the screen of the finding says of its resolution. The
-// answer names no issue, and the function reads only.
+// The panel says of a finding what the page of its assessment counts and what the screen of the
+// finding says of its resolution. The answer names no issue, and the function reads only.
 test("issueFinding gives the finding of the issue while its work item is open, when it is Done in Jira and not verified, and when a check resolved it", async () => {
   const { at, jira, assessmentId, findingId } = await conflictOfCaseT();
   const admin = at.as(ADMIN, jira.client);
@@ -1565,8 +1559,8 @@ async function findingOfAssessmentNamed(at: Site, name: string): Promise<string>
   return findingId;
 }
 
-// createdAt decides which assessment is the newest, not the order of the
-// log. The sample is the first in the log, and the import that follows it is older.
+// The field createdAt decides which assessment is the newest, not the order of the log. The sample
+// is the first in the log, and the import that follows it is older.
 test("issueFinding takes the finding of the newest assessment when more than one finding names the issue", async () => {
   const at = site();
   const reader = at.as(BROWSE_ONLY);
@@ -1586,7 +1580,7 @@ test("issueFinding takes the finding of the newest assessment when more than one
   expect(await issueFinding(reader, issueRequest("10007"))).toMatchObject({ ok: true, data: { assessmentName: "Synthetic tightening later", artifactName: "x" } });
 });
 
-// SEC01 for the panel: the dataset is the one of the project in the context.
+// For the panel too, the dataset is the one of the project in the context.
 test("issueFinding does not find the finding of another project", async () => {
   const { at, jira, findingId } = await conflictOfCaseT();
   const admin = at.as(ADMIN, jira.client);
@@ -1605,8 +1599,8 @@ test("issueFinding needs BROWSE_PROJECTS, and refuses with the text of the other
   expect(logged).toEqual([[JSON.stringify({ handler: "issueFinding", code: "FORBIDDEN" })]]);
 });
 
-// As the page of an assessment does when Jira does not answer the search (plan refinement
-// 31). The work item is Done in the Jira that created it, which the reader's Jira cannot say.
+// As the page of an assessment does when Jira does not answer the search. The work item is Done in
+// the Jira that created it, which the reader's Jira cannot say.
 test("issueFinding gives the finding, with UNAVAILABLE for Done in Jira, when Jira does not answer the search", async () => {
   const { at, jira, findingId } = await conflictOfCaseT();
   await HANDLERS.createRemediation(at.as(ADMIN, jira.client), request({ findingId }));
@@ -1623,9 +1617,9 @@ test("issueFinding gives the finding, with UNAVAILABLE for Done in Jira, when Ji
   expect(logged).toEqual([]);
 });
 
-// Jira answers the search and shows no issue of this work item, as when its labels were
-// taken off. The page of the assessment shows such a work item as unavailable and does not count
-// it, and the panel says that the status is unavailable; it does not say that the item is not Done.
+// Jira answers the search and shows no issue of this work item, as when its labels were taken off.
+// The page of the assessment shows such a work item as unavailable and does not count it, and the
+// panel says that the status is unavailable; it does not say that the item is not Done.
 test("issueFinding gives UNAVAILABLE for Done in Jira when the search of Jira does not show the work item", async () => {
   const at = site();
   const { assessmentId, findingOf } = await loadedSample(at);
@@ -1645,8 +1639,8 @@ test("issueFinding gives UNAVAILABLE for Done in Jira when the search of Jira do
   });
 });
 
-// The payload is the empty object. The issue of this context is the work item of no
-// finding, and the payload names the one that is.
+// The payload is the empty object. The issue of this context is the work item of no finding, and
+// the payload names the one that is.
 test("issueFinding takes no payload, so a payload cannot name the issue", async () => {
   const { at, jira, findingId } = await conflictOfCaseT();
   const admin = at.as(ADMIN, jira.client);

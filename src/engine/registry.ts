@@ -3,9 +3,8 @@ import { SUPPORTED_CLAIMS, SUPPORTED_INVARIANTS } from "./registry-data";
 import type { SupportedClaim, SupportedInvariant } from "./registry-data";
 import type { InvariantDef } from "./types";
 
-// The registry itself is in registry-data.ts, which the frontend can use. The lookups are
-// apart from it, because recognizeInvariant needs sha256Hex and canonical.ts brings in
-// node:crypto.
+// The registry itself is in registry-data.ts, which the frontend can use. The lookups are apart
+// from it, because recognizeInvariant needs sha256Hex and canonical.ts brings in node:crypto.
 
 // An invariant is recognized only when its profile, key and severity are the registered ones, its
 // expression is the registered one character for character, and it belongs to the registered

@@ -19,8 +19,8 @@ type SettingsProps = Props & {
   datasetWritesEnded: number;
 };
 
-// The texts are the plan's, and the claims, the invariants and the versions are read from the
-// modules that the engine itself uses.
+// The claims, the invariants and the versions are read from the modules that the engine itself
+// uses.
 export function Settings({ writes, writeUnderWay, onReset, tokenWritesEnded, datasetWritesEnded }: SettingsProps) {
   return (
     <Stack space="space.200">
@@ -107,8 +107,8 @@ function ResetDemoData({ writes, writeUnderWay, onReset }: Props) {
                     session,
                     "RESET",
                     (onSettled) => {
-                      // The resolver takes this payload and no other, and it is sent
-                      // from the modal that asks.
+                      // The resolver takes this payload and no other, and it is sent from the modal
+                      // that asks.
                       load("resetDemo", { confirm: true }, onSettled);
                     },
                     onReset,

@@ -24,8 +24,7 @@ function isOneKindOfType(types: readonly string[]): boolean {
   return types.length > 0 && (types.every(isPrimitiveType) || types.every((type) => !isPrimitiveType(type)));
 }
 
-// The registry compares types sorted (plan Task 7, rule 4 of resolveConstraint), so the filter
-// does too.
+// The registry compares types sorted (resolveConstraint), so the filter does too.
 function haveSameMembers(left: readonly string[], right: readonly string[]): boolean {
   const sortedLeft = [...left].sort();
   const sortedRight = [...right].sort();
@@ -40,8 +39,8 @@ function isUnconditionalAndUnsliced(element: ElementDef): boolean {
   return !element.sliced && element.condition.length === 0;
 }
 
-// Plan Task 10, "Filter kandidat": the registry does not hold a candidate yet, so these are the
-// conditions of the registry, applied to the two versions of the element.
+// The registry does not hold a candidate yet, so these are the conditions of the registry, applied
+// to the two versions of the element.
 function candidatesOf({ source, target }: SpecPair): Candidate[] {
   return diffSnapshots(source, target).flatMap((change) => {
     const sourceElement = source.elements.find((element) => element.id === change.elementId);
@@ -76,10 +75,9 @@ export function findTighteningCandidates(pairs: SpecPair[]): Candidate[] {
     .sort((left, right) => compareText(left.profileCanonical, right.profileCanonical) || compareText(left.elementId, right.elementId));
 }
 
-// D-01: a claim gets its JSON form from base.max of the element ("1" is SINGLE, anything else is
-// ARRAY), and normalizeSnapshot leaves base out, so the CLI reads it from the file.
-// Each element is read on its own, so an element without a readable base.max is the only one that
-// is printed as unknown.
+// A claim gets its JSON form from base.max of the element ("1" is SINGLE, anything else is ARRAY),
+// and normalizeSnapshot leaves base out, so the CLI reads it from the file. Each element is read on
+// its own, so an element without a readable base.max is the only one that is printed as unknown.
 const ElementListSchema = z.object({ snapshot: z.object({ element: z.array(z.unknown()) }) });
 const ElementBaseMaxSchema = z.object({ id: z.string(), base: z.object({ max: z.string() }) });
 
@@ -96,7 +94,7 @@ export function baseMaxByElementId(rawDefinition: unknown): Map<string, string> 
   );
 }
 
-// Plan Task 10, Step 3: a file that normalizeSnapshot refuses is left out with one line of warning.
+// A file that normalizeSnapshot refuses is left out with one line of warning.
 function definitionsByCanonical(packageFolder: string): Map<string, PackageDefinition> {
   const definitions = new Map<string, PackageDefinition>();
   const fileNames = readdirSync(packageFolder).filter((name) => name.startsWith("StructureDefinition-") && name.endsWith(".json"));

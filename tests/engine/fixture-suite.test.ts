@@ -32,10 +32,10 @@ const DOSAGE = "MedicationRequest.dosageInstruction";
 const s610 = normalizeSnapshot(raw610);
 const v2 = normalizeSnapshot(syntheticV2);
 
-// S311 and S610 are the specs of the requester pair, SD1 and SD2
-// those of the synthetic pair. An evidence entry has the hash of the spec that it was made
-// against, and with it the hash of the constraint that the element of the fixture has in that
-// spec. F34 and F46 give an entry the hash of another constraint.
+// S311 and S610 are the specs of the requester pair, SD1 and SD2 those of the synthetic pair. An
+// evidence entry has the hash of the spec that it was made against, and with it the hash of the
+// constraint that the element of the fixture has in that spec. F34 and F46 give an entry the hash
+// of another constraint.
 type CheckedSpec = { specHash: string; constraintHash: string };
 const S311: CheckedSpec = { specHash: normalizeSnapshot(raw311).hash, constraintHash: constraintHash(R311) };
 const S610: CheckedSpec = { specHash: s610.hash, constraintHash: constraintHash(R610) };
@@ -88,11 +88,11 @@ function result(verdict: Verdict, reasonCode: ReasonCode, evidenceIds: string[],
   return { verdict, reasonCode, evidenceIds, basis };
 }
 
-// F12: us-core-21 keeps its key and gets another expression (spec, Lampiran F).
+// F12: us-core-21 keeps its key and gets another expression.
 const S610_WITH_ANOTHER_EXPRESSION = normalizeSnapshot(
   withChangedConstraint(raw610, "us-core-21", (constraint) => ({ ...constraint, expression: "requester.exists()" })),
 );
-// F38: a conditional element that can hold nothing (plan refinement 38).
+// F38: a conditional element that can hold nothing.
 const S610_WITH_REQUESTER_MAX_0 = normalizeSnapshot(withElementFields(raw610, REQ, { min: 0, max: "0" }));
 // F47: an error invariant on the root that the registry does not have and that names requester.
 const S610_WITH_UNREGISTERED_INVARIANT = normalizeSnapshot(
@@ -143,14 +143,12 @@ function reconciled(id: string, title: string, input: unknown, expected: Reconci
   return { id, title, outcome: () => reconcile(input), expected };
 }
 
-// F01-F38, in the plan's order.
-
-// F39-F47 and F50 cover the additional rules. F48 and F49 are separate cases.
-// Every reconcile row gives the whole result. Basis is null for a verdict that is reached
-// before step 9, and the formula of step 9 gives it otherwise, also for INTENT_UNRESOLVED (F13 and
-// F26, against F21 and F32, which stop at step 7). The plan gives no evidence ids for steps 2 and
-// 3, where no evidence has been selected yet, so those rows expect none.
-// Where a row has two entries, the first one has the later id, so the ids come back sorted.
+// F01-F47 and F50. F48 is a test of the import and F49 one of the check. Every reconcile row gives
+// the whole result. The basis is null for a verdict that is reached before the relation of the
+// chosen evidence to the rule, and basisOf gives it otherwise, also for INTENT_UNRESOLVED (F13 and
+// F26, against F21 and F32, which stop at the check of the intents). The checks of applicability
+// and of the rule come before any evidence is selected, so those rows expect no evidence ids. Where
+// a row has two entries, the first one has the later id, so the ids come back sorted.
 const FIXTURES: Fixture[] = [
   reconciled("F01", "source check: 1 requester, plan", requester([chk("f01", S311, exact(1, "plan"))]),
     result("RETAINED", "EVIDENCE_ENTAILS_TARGET", ["f01"], "SERVER_CHECK")),
@@ -274,22 +272,22 @@ test.each(FIXTURES)("$id $title", ({ outcome, expected }) => {
   expect(outcome()).toStrictEqual(expected);
 });
 
-// G02 counts F01-F47 and F50. A row that is left out must not go unnoticed.
+// The suite has F01-F47 and F50. A row that is left out must not go unnoticed.
 test("the suite holds F01 to F47 and F50, each once", () => {
   const firstToFortySeventh = Array.from({ length: 47 }, (_, index) => `F${String(index + 1).padStart(2, "0")}`);
   expect(FIXTURES.map((fixture) => fixture.id)).toEqual([...firstToFortySeventh, "F50"]);
 });
 
-// A check binds to the target by the spec hash and by the constraint hash. F46 is a check
-// that passed. This one failed, and it must not become a confirmed conflict either.
+// A check binds to the target by the spec hash and by the constraint hash. F46 is a check that
+// passed. This one failed, and it must not become a confirmed conflict either.
 test("a failed target check with the hash of another constraint is not a confirmed conflict", () => {
   const entries = [{ ...chk("d03", S610, exact(0, "order")), constraintHash: S311.constraintHash }];
   expect(reconcile(requester(entries))).toStrictEqual(result("REVALIDATE", "EVIDENCE_INSUFFICIENT", ["d03"], "SERVER_CHECK"));
 });
 
-// VERIFIED and CONFLICT need a bound check that gives the relation alone. In every row the
-// bound check decides nothing alone, and a check that is not bound to the target supplies what it
-// lacks: the intent in the requester rows, the exact count in the dosage rows.
+// VERIFIED and CONFLICT need a bound check that gives the relation alone. In every row the bound
+// check decides nothing alone, and a check that is not bound to the target supplies what it lacks:
+// the intent in the requester rows, the exact count in the dosage rows.
 test.each<{ name: string; input: Input; verdict: Verdict; reasonCode: ReasonCode }>([
   { name: "the intent plan of a source check",
     input: requester([chk("bound", S610, exact(0)), chk("other", S311, exact(0, "plan"))]),
@@ -313,7 +311,8 @@ test.each<{ name: string; input: Input; verdict: Verdict; reasonCode: ReasonCode
   expect(reconcile(input)).toStrictEqual(result(verdict, reasonCode, ["bound", "other"], "SERVER_CHECK"));
 });
 
-// The rule calls for one bound check that gives the relation alone, not for every chosen check to be one.
+// The rule asks for one bound check that gives the relation alone, not for every chosen check to be
+// one.
 test.each<{ name: string; intent: string; verdict: Verdict; reasonCode: ReasonCode }>([
   { name: "passed", intent: "plan", verdict: "VERIFIED", reasonCode: "CURRENT_CHECK_PASSED" },
   { name: "failed", intent: "order", verdict: "CONFLICT", reasonCode: "CURRENT_CHECK_FAILED" },
@@ -322,9 +321,9 @@ test.each<{ name: string; intent: string; verdict: Verdict; reasonCode: ReasonCo
   expect(reconcile(requester(entries))).toStrictEqual(result(verdict, reasonCode, ["bound", "other"], "SERVER_CHECK"));
 });
 
-// VERIFIED and CONFLICT need a basis of server checks alone. Here the target
-// check records no intent, so it decides nothing alone, and an attestation supplies the intent.
-// The result then rests on the attestation as well, and it is not the result of a check.
+// VERIFIED and CONFLICT need a basis of server checks alone. Here the target check records no
+// intent, so it decides nothing alone, and an attestation supplies the intent. The result then
+// rests on the attestation as well, and it is not the result of a check.
 test.each<{ name: string; count: number; verdict: Verdict; reasonCode: ReasonCode }>([
   { name: "one requester", count: 1, verdict: "RETAINED", reasonCode: "EVIDENCE_ENTAILS_TARGET" },
   { name: "no requester", count: 0, verdict: "REVALIDATE", reasonCode: "EVIDENCE_INSUFFICIENT" },
@@ -333,22 +332,22 @@ test.each<{ name: string; count: number; verdict: Verdict; reasonCode: ReasonCod
   expect(reconcile(requester(entries))).toStrictEqual(result(verdict, reasonCode, ["mix-att", "mix-chk"], "ADMIN_ATTESTED"));
 });
 
-// Evidence is usable when it is trusted and complete. F17 gives complete as a
-// string, which the schema refuses, so no fixture has evidence that is trusted and not complete.
+// Evidence is usable when it is trusted and complete. F17 gives complete as a string, which the
+// schema refuses, so no fixture has evidence that is trusted and not complete.
 test("a target check that is not complete supports no verdict", () => {
   const entries = [{ ...chk("incomplete", S610, exact(0, "plan")), complete: false }];
   expect(reconcile(requester(entries))).toStrictEqual(result("UNKNOWN", "PROVENANCE_UNTRUSTED", [], null));
 });
 
-// One observation with an invalid shape stops the evaluation, also
-// beside evidence that would retain the claim alone, and the result names that observation only.
+// One observation with an invalid shape stops the evaluation, also beside evidence that would
+// retain the claim alone, and the result names that observation only.
 test("an invalid shape beside evidence that entails the rule is not counted", () => {
   const entries = [att("counted", SD1, interval(1, 1)), chk("shape", SD2, { kind: "INVALID_SHAPE", detail: "UNSUPPORTED_DOSAGE_FORM" })];
   expect(reconcile(dosage(entries))).toStrictEqual(result("UNKNOWN", "INVALID_SHAPE", ["shape"], null));
 });
 
-// The result names every observation with an
-// invalid shape, sorted by id. The entries come in the other order.
+// The result names every observation with an invalid shape, sorted by id. The entries come in the
+// other order.
 test("two invalid shapes beside evidence that can be counted are both named, sorted by id", () => {
   const invalidShape: Proven = { kind: "INVALID_SHAPE", detail: "UNSUPPORTED_DOSAGE_FORM" };
   const entries = [chk("b", SD2, invalidShape), chk("a", SD2, invalidShape), att("counted", SD1, interval(1, 1))];
@@ -361,8 +360,7 @@ test("evidence that is partly simulated has the basis SIMULATED", () => {
   expect(reconcile(dosage(entries))).toStrictEqual(result("RETAINED", "EVIDENCE_ENTAILS_TARGET", ["mix-att", "mix-sim"], "SIMULATED"));
 });
 
-// The order of the steps is binding. Step 2 answers before step 3, so the scope of a
-// claim is settled before its rule is looked at.
+// The order of the checks is binding: the scope of a claim is settled before its rule is looked at.
 test.each<{ name: string; applicability: Applicability; verdict: Verdict; reasonCode: ReasonCode }>([
   { name: "unresolved applicability", applicability: { status: "UNRESOLVED" }, verdict: "UNKNOWN", reasonCode: "APPLICABILITY_UNRESOLVED" },
   { name: "a trusted exclusion", applicability: { status: "EXCLUDED", scopeRecordTrusted: true }, verdict: "NOT_APPLICABLE",
@@ -372,8 +370,8 @@ test.each<{ name: string; applicability: Applicability; verdict: Verdict; reason
   expect(reconcile(input)).toStrictEqual(result(verdict, reasonCode, [], null));
 });
 
-// "No retest required." is said only of evidence that ContextGuard made itself. F28 rests on
-// its server check, although an attestation is beside it. F36 and F37 rest on external evidence.
+// "No retest required." is said only of evidence that ContextGuard made itself. F28 rests on its
+// server check, although an attestation is beside it. F36 and F37 rest on external evidence.
 test.each([
   { id: "F28", input: F28_INPUT,
     explanation: "Earlier evidence still proves the target rule for this selected claim and artifact revision. No retest required." },

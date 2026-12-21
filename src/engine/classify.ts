@@ -16,9 +16,8 @@ function classOfSupportedChange(elementId: string, mappings: ClaimMappings): Cha
 
 // An invariant event bears on the element that the registry says the invariant applies to, not on
 // the element that defines it, and it is supported only when the event says so.
-// The event is supported only when that element resolves to a constraint in the target and
-// the constraint carries this invariant. Otherwise the engine does not evaluate what the event
-// changes.
+// The event is supported only when that element resolves to a constraint in the target and the
+// constraint carries this invariant. Otherwise the engine does not evaluate what the event changes.
 function elementOfSupportedInvariant(change: InvariantChange, target: SpecSnapshot): string | undefined {
   const registered = SUPPORTED_INVARIANTS.find(
     (invariant) => invariant.profileCanonical === target.canonical && invariant.key === change.key,
@@ -30,8 +29,8 @@ function elementOfSupportedInvariant(change: InvariantChange, target: SpecSnapsh
   return constraint.kind === "ELEMENT" && constraint.conditional?.invariantKey === change.key ? registered.appliesTo : undefined;
 }
 
-// One switch over every type of change, so that each event is in exactly one class. The plan's
-// signature has the source spec in ctx, and no rule reads it.
+// One switch over every type of change, so that each event is in exactly one class. The signature
+// has the source spec in ctx, and no rule reads it.
 export function classifyChange(
   change: Change,
   ctx: { source: SpecSnapshot; target: SpecSnapshot; mappings: ClaimMappings },

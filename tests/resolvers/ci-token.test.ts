@@ -19,7 +19,7 @@ const FIRST_TOKEN = `cg1_${"1".padStart(43, "0")}`;
 const SECOND_TOKEN = `cg1_${"2".padStart(43, "0")}`;
 const UNKNOWN_ASSESSMENT = `a_${"0".repeat(32)}`;
 
-// The token format and the texts of the resolvers (src/resolvers/handlers.ts).
+// The texts of the resolvers (src/resolvers/handlers.ts).
 const ALREADY_ACTIVE = "A token is already active. Revoke it before you create a new one.";
 const NEEDS_ADMIN = "You need the ADMINISTER_PROJECTS permission in this project.";
 const INPUT_FAILED = "The input failed validation.";
@@ -142,8 +142,8 @@ function failsTheFirstWriteOfATokenKey(): (key: string) => Promise<void> {
   };
 }
 
-// Without a transaction, a create can stop after its first write. That token is not
-// active: the section says so, a create is refused with the way out, and a revocation clears it.
+// Without a transaction, a create can stop after its first write. That token is not active: the
+// section says so, a create is refused with the way out, and a revocation clears it.
 test("a create that stops after its first write leaves a token that is not active, until it is revoked", async () => {
   const at = site(failsTheFirstWriteOfATokenKey());
   const admin = at.as(ADMIN);
@@ -161,8 +161,8 @@ test("a create that stops after its first write leaves a token that is not activ
   expect(await HANDLERS.getCiGate(admin, request({}))).toMatchObject({ ok: true, data: { token: { state: "ACTIVE", createdAt: NOW } } });
 });
 
-// A reset leaves the records of the token, so the text of an unreadable
-// record names the revocation, and not the reset.
+// A reset leaves the records of the token, so the text of an unreadable record names the
+// revocation, and not the reset.
 test("an unreadable project record of the token is answered as such, a create is refused, and a revocation clears it", async () => {
   const at = site();
   at.store.set("v1:ci:project:10000", { tokenHash: 7 });
@@ -178,8 +178,8 @@ test("an unreadable project record of the token is answered as such, a create is
   expect(await HANDLERS.getCiGate(admin, request({}))).toMatchObject({ ok: true, data: { token: { state: "NONE" } } });
 });
 
-// Revoking asks for the confirmation that a reset asks for, and the project comes
-// from the context only.
+// Revoking asks for the confirmation that a reset asks for, and the project comes from the context
+// only.
 test.each([{}, { confirm: false }, { confirm: true, projectId: "10001" }])("revoking with the payload %j fails validation", async (payload) => {
   const at = site();
   await HANDLERS.createCiToken(at.as(ADMIN), request({}));

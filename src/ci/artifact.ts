@@ -16,8 +16,8 @@ import { readsOfOneMoment } from "./reads-of-one-moment";
 // No check starts once this much time has gone by since the handler began.
 const CHECKS_START_WITHIN_MS = 40_000;
 
-// The pipeline never imports. It sends the content of an artifact of an assessment
-// that was imported in the app, and nothing that could stand for a result.
+// The pipeline never imports. It sends the content of an artifact of an assessment that was
+// imported in the app, and nothing that could stand for a result.
 const ArtifactRequestSchema = z.strictObject({
   assessmentId: AssessmentIdSchema,
   artifacts: z.tuple([z.strictObject({ name: z.string(), resource: z.unknown() })]),
@@ -32,8 +32,8 @@ class TimeForChecksIsOverError extends Error {
   }
 }
 
-// Only a reset draws a generation, and the gate never resets. A GET writes
-// nothing at all (withoutWrites in gate.ts).
+// Only a reset draws a generation, and the gate never resets. A GET writes nothing at all
+// (withoutWrites in gate.ts).
 export class GateDoesNotWrite extends RepositoryError {
   constructor(key: string) {
     super(key, `The CI gate does not write ${key}.`);
@@ -41,9 +41,9 @@ export class GateDoesNotWrite extends RepositoryError {
   }
 }
 
-// An import writes the findings of an assessment before the assessment, so a
-// mapping without its finding is stored data that no write of the app leaves. The view leaves such
-// a mapping out (getAssessmentView), and a gate without its verdict could pass a claim that blocks.
+// An import writes the findings of an assessment before the assessment, so a mapping without its
+// finding is stored data that no write of the app leaves. The view leaves such a mapping out
+// (getAssessmentView), and a gate without its verdict could pass a claim that blocks.
 export class FindingNotStoredError extends Error {
   constructor(findingId: string) {
     super(`The assessment names the finding ${findingId}, which is not stored.`);
@@ -71,16 +71,16 @@ async function viewOf(app: AppDeps, assessmentId: string): Promise<AssessmentVie
   return view;
 }
 
-// The whole request is validated before the first write; the checks are those
-// of runCheck, on the server, as the page runs them. A new revision is
-// checked with the first finding of its artifact and becomes the revision of every claim about
-// it; then every finding of the artifact that needs revalidation is checked, so an artifact that
-// did not change adds no run to a finding that was checked already. The checks run one after the
-// other, since each one moves the record of the assessment. The answer judges the artifact that
-// this call sent (G3), and what was read is of the generation that the call began in.
+// The whole request is validated before the first write; the checks are those of runCheck, on the
+// server, as the page runs them. A new revision is checked with the first finding of its artifact
+// and becomes the revision of every claim about it; then every finding of the artifact that needs
+// revalidation is checked, so an artifact that did not change adds no run to a finding that was
+// checked already. The checks run one after the other, since each one moves the record of the
+// assessment. The answer judges the artifact that this call sent, and what was read is of the
+// generation that the call began in.
 export async function verdictsAfterArtifact(deps: { kv: KvLike; now: () => string }, projectId: string, body: string, startedAt: string): Promise<AfterTheArtifact> {
-  // One artifact a POST, so the request has the limits of "Update artifact and
-  // revalidate": the envelope of runCheck and the revision (MAX_REVISION_BYTES).
+  // One artifact a POST, so the request has the limits of "Update artifact and revalidate": the
+  // envelope of runCheck and the revision (MAX_REVISION_BYTES).
   if (utf8Bytes(body) > RUN_CHECK_ENVELOPE_BYTES) {
     return { refused: "too-large" };
   }
@@ -116,10 +116,10 @@ export async function verdictsAfterArtifact(deps: { kv: KvLike; now: () => strin
   const revision = revisionOfType(artifact.resource, first.elementId.split(".")[0]);
 
   const startedMs = Date.parse(startedAt);
-  // Each check names the revision of the artifact that it may judge: the one that
-  // the call read first, for the check of a new revision, and the one that the call sent, for the
-  // others. A check is refused, before it runs and before its first write, when another writer has
-  // replaced that revision; the call then answers saved-at-the-same-time.
+  // Each check names the revision of the artifact that it may judge: the one that the call read
+  // first, for the check of a new revision, and the one that the call sent, for the others. A check
+  // is refused, before it runs and before its first write, when another writer has replaced that
+  // revision; the call then answers saved-at-the-same-time.
   const check = async (findingId: string, expectedArtifactHash: string, newRevision?: unknown): Promise<void> => {
     if (Date.parse(deps.now()) - startedMs >= CHECKS_START_WITHIN_MS) {
       throw new TimeForChecksIsOverError();
@@ -127,7 +127,7 @@ export async function verdictsAfterArtifact(deps: { kv: KvLike; now: () => strin
     try {
       await runCheck(app, findingId, CI_ACTOR, newRevision, expectedArtifactHash);
     } catch (error: unknown) {
-      // runCheck reads the finding before anything else and writes nothing then. A
+      // The function runCheck reads the finding before anything else and writes nothing then. A
       // finding that the assessment names and that is not stored is the state of a mapping without
       // its finding, as the gate answers it after the checks; any other record that is not stored
       // stays not-found.
@@ -156,8 +156,8 @@ export async function verdictsAfterArtifact(deps: { kv: KvLike; now: () => strin
   if (after.assessment.mappings.some((mapping) => mapping.artifactName === artifact.name && mapping.artifactHash !== revision.hash)) {
     throw new ConcurrencyError(key, `${key} holds another revision of the artifact than the one that this call sent`);
   }
-  // The view held at one moment after the last check, so the revision above is the
-  // one that the assessment had then.
+  // The view held at one moment after the last check, so the revision above is the one that the
+  // assessment had then.
   if (!(await reads.heldAtOneMoment(after.assessment))) {
     throw new ConcurrencyError(key, `${key} or the evidence of its artifacts changed while the gate read them`);
   }

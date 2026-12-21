@@ -4,8 +4,8 @@ import { remediationLabel } from "../app/remediation-label";
 import type { ArtifactRevision, AssessmentView, EvidenceRecord, FindingState, HistoryEntry, LiveVerdict, Remediation, SpecLabel } from "../app/types";
 import type { EvidenceOrigin, ReasonCode, Verdict } from "../engine/types";
 
-// Plan refinement 31: these are the only shapes that leave the server. A stored finding names its
-// work item, and the caller may be someone who cannot see that issue in Jira.
+// These are the only shapes that leave the server. A stored finding names its work item, and the
+// caller may be someone who cannot see that issue in Jira.
 
 export type WorkItemView = "NONE" | "PENDING" | "UNCERTAIN" | "UNAVAILABLE" | "DUPLICATE" | { key: string; status: IssueStatus; forCurrentRevision: boolean };
 
@@ -22,8 +22,8 @@ export type FindingRow = {
 };
 
 // The issues that Jira showed to this caller, by their label cg-<key>, each with what its issue
-// property says. A label has a list, so that two issues with one label are both there.
-// undefined: Jira was not asked.
+// property says. A label has a list, so that two issues with one label are both there. undefined:
+// Jira was not asked.
 export type JiraLookup = Map<string, RemediationIssue[]> | "UNAVAILABLE" | undefined;
 
 export type AssessmentPage = Pick<AssessmentView, "assessment" | "summary" | "specs" | "changeGroups"> & {
@@ -31,7 +31,7 @@ export type AssessmentPage = Pick<AssessmentView, "assessment" | "summary" | "sp
   jiraDoneNotVerified: number | "UNAVAILABLE";
 };
 
-// No summary, where the plan has one. The page of an assessment has it.
+// No summary: the page of an assessment has it.
 export type AssessmentListItem = {
   id: string;
   name: string;
@@ -54,13 +54,12 @@ export type FindingView = {
   canEdit: boolean;
   canCreateWorkItem: boolean;
   recovery?: Recovery;
-
   lastCheck?: { at: string; actor: string };
   closedByCheckAfterWorkItem?: boolean;
 };
 
-// What the panel of a Jira issue is given: the finding whose work item the issue is, or
-// that the issue is the work item of none. The reader is on the issue, so its key is not here.
+// What the panel of a Jira issue is given: the finding whose work item the issue is, or that the
+// issue is the work item of none. The reader is on the issue, so its key is not here.
 export type IssueFinding =
   | "NOT_LINKED"
   | {
@@ -78,8 +77,8 @@ export type IssueFinding =
       resolvedAt?: string;
     };
 
-// A label can be put on any issue, so the issues of a work item are the ones whose property
-// holds what its create wrote.
+// A label can be put on any issue, so the issues of a work item are the ones whose property holds
+// what its create wrote.
 function issuesBoundTo(findingId: string, remediation: Remediation, issues: Map<string, RemediationIssue[]>): RemediationIssue[] {
   return (issues.get(remediationLabel(remediation.correlationKey)) ?? []).filter(
     ({ binding }) => binding?.findingId === findingId && binding.correlationKey === remediation.correlationKey && binding.artifactHash === remediation.forArtifactHash,
@@ -92,14 +91,14 @@ function workItemOf(state: FindingState, jira: JiraLookup, now: string, pendingT
     return "NONE";
   }
   const bound = jira === undefined || jira === "UNAVAILABLE" ? undefined : issuesBoundTo(state.finding.id, remediation, jira);
-  // Two bound issues are never told apart. That holds for a work item whose outcome
-  // is open too, where the next Check again would find both. The view reads only, so the stored
-  // state stays as it is.
+  // Two bound issues are never told apart. That holds for a work item whose outcome is open too,
+  // where the next Check again would find both. The view reads only, so the stored state stays as
+  // it is.
   const isDuplicated = bound !== undefined && bound.length > 1;
   switch (remediation.state) {
     case "PENDING_CREATE":
-      // Until the timeout a create is taken to be under way, and is not looked for. Both
-      // times are in the canonical form, where an earlier instant is a smaller text.
+      // Until the timeout a create is taken to be under way, and is not looked for. Both times are
+      // in the canonical form, where an earlier instant is a smaller text.
       return isDuplicated && now >= instantAfter(remediation.startedAt, pendingTimeoutMs) ? "DUPLICATE" : "PENDING";
     case "UNCERTAIN":
       return isDuplicated ? "DUPLICATE" : "UNCERTAIN";
@@ -136,9 +135,9 @@ export function toFindingRow(state: FindingState, jira: JiraLookup, now: string,
   };
 }
 
-// For a create that is under way, the time is startedAt + PENDING_TIMEOUT_MS. The caller
-// gives that timeout: it is in src/app/remediation.ts, a module that reaches node:crypto, which
-// this one must not. Both times are in the canonical form.
+// For a create that is under way, the time is startedAt + PENDING_TIMEOUT_MS. The caller gives that
+// timeout: it is in src/app/remediation.ts, a module that reaches node:crypto, which this one must
+// not. Both times are in the canonical form.
 export function recoveryOf(remediation: Remediation | undefined, pendingTimeoutMs: number): Recovery | undefined {
   switch (remediation?.state) {
     case "PENDING_CREATE":
@@ -155,9 +154,9 @@ export function recoveryOf(remediation: Remediation | undefined, pendingTimeoutM
   }
 }
 
-// Whether a project has a token for the CI gate. The token itself is never read back.
-// INCOMPLETE is a project record without the token record that it names. Points 8
-// and 9: UNREADABLE is a record of the token that this version does not write.
+// Whether a project has a token for the CI gate. The token itself is never read back. INCOMPLETE is
+// a project record without the token record that it names. Points 8 and 9: UNREADABLE is a record
+// of the token that this version does not write.
 export type CiTokenState = { state: "NONE" } | { state: "ACTIVE"; createdAt: string } | { state: "INCOMPLETE" } | { state: "UNREADABLE" };
 
 // The URL of the gate is for those who may manage the token.

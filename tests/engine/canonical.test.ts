@@ -4,9 +4,8 @@ import { expect, test } from "vitest";
 
 import { canonicalJson, hashJson, sha256Hex } from "../../src/engine/canonical";
 
-// The plan writes these five tests as arrow shorthands. strictTypeChecked
-// rejects a shorthand that returns a void expression, so each body has braces. Names and values
-// are the plan's.
+// The lint rules (strictTypeChecked) reject an arrow shorthand that returns a void expression, so
+// each body has braces.
 test("sorts object keys recursively, keeps array order", () => {
   expect(canonicalJson({ b: 1, a: [2, { d: 1, c: 2 }] })).toBe('{"a":[2,{"c":2,"d":1}],"b":1}');
 });
@@ -27,8 +26,8 @@ test("hashJson ignores key order and whitespace", () => {
   expect(hashJson(JSON.parse('{ "b":2,\n "a":1 }'))).toBe(hashJson({ a: 1, b: 2 }));
 });
 
-// The plan's first test cannot tell a sorted array from an unsorted one: its two elements are
-// already in sorted order.
+// The first test cannot tell a sorted array from an unsorted one: its two elements are already in
+// sorted order.
 test("keeps array elements in the order given", () => {
   expect(canonicalJson(["b", "a", ["d", "c"]])).toBe('["b","a",["d","c"]]');
 });
@@ -65,8 +64,8 @@ test("rejects a number that overflowed to Infinity while JSON text was parsed", 
   expect(() => canonicalJson(JSON.parse('{"a":1e999}'))).toThrow(TypeError);
 });
 
-// JSON.stringify would drop these as properties and write null for them in arrays. The plan
-//  asks for a TypeError.
+// JSON.stringify would drop these as properties and write null for them in arrays. They give a
+// TypeError instead.
 test.each([
   { name: "a function", value: () => 1 },
   { name: "a symbol", value: Symbol("s") },

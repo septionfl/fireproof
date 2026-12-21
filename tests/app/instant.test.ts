@@ -79,8 +79,8 @@ test.each([
   expect(canonicalInstantOf(text)).toBeUndefined();
 });
 
-// The day on which a spec was accessed is a calendar date and no
-// instant. It is a valid ISO date, YYYY-MM-DD, and nothing else.
+// The day on which a spec was accessed is a calendar date and no instant. It is a valid ISO date,
+// YYYY-MM-DD, and nothing else.
 test.each(["2026-12-09", "2024-02-29", "2000-02-29", "0001-01-01", "9999-12-31"])("%s is a calendar date", (text) => {
   expect(isCalendarDate(text)).toBe(true);
 });
@@ -105,8 +105,8 @@ test.each([
   expect(isCalendarDate(text)).toBe(false);
 });
 
-// A create that is under way, and one whose outcome is not known, may be tried again
-// a number of milliseconds after a stored time. Both times are in the canonical form.
+// A create that is under way, and one whose outcome is not known, may be tried again a number of
+// milliseconds after a stored time. Both times are in the canonical form.
 test.each<[canonical: string, milliseconds: number, later: string]>([
   ["2026-12-12T03:00:00.000Z", 0, "2026-12-12T03:00:00.000Z"],
   ["2026-12-12T03:00:00.000Z", 60_000, "2026-12-12T03:01:00.000Z"],

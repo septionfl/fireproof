@@ -9,8 +9,8 @@ export type ObservedKv = {
   mostWatchedGetsAtOnce: () => number;
 };
 
-// Passes every call on and notes it. The limit controls how many reads of log slots run at once, so the
-// reads of the keys that isWatched picks are counted while they are under way.
+// Passes every call on and notes it. The repository limits how many reads of log slots run at once,
+// so the reads of the keys that isWatched picks are counted while they are under way.
 export function observedKv(inner: KvLike, isWatched: (key: string) => boolean = () => false): ObservedKv {
   const gets: string[] = [];
   const sets: string[] = [];

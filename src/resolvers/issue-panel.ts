@@ -9,8 +9,8 @@ import { openKvsRepository } from "../adapters/kvs-repo";
 import { issueFinding, type ReadDeps } from "./handlers";
 
 const deps: ReadDeps = {
-  // Opening a repository writes nothing. The id of a new generation is drawn by a reset
-  // only, which this function cannot ask for.
+  // Opening a repository writes nothing. The id of a new generation is drawn by a reset only, which
+  // this function cannot ask for.
   repoFor: (projectId) => openKvsRepository(kvsAsKvLike, projectId, () => randomBytes(16).toString("hex")),
   // asUser: Jira answers for the person who is looking at the issue, so the permissions are theirs.
   // assumeTrustedRoute does not validate; the client checks every value that it puts into a path.

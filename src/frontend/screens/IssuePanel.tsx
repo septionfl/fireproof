@@ -8,9 +8,9 @@ import { JIRA_STATUS_UNAVAILABLE, VERDICT_APPEARANCE, claimHeading, claimName, r
 
 type LinkedFinding = Exclude<IssueFinding, "NOT_LINKED">;
 
-// One of three, in this order. A finding that is counted under "Done in Jira, not verified"
-// has the warning, one that a check resolved has the text of the screen of the finding, and
-// any other has its next step.
+// One of three, in this order. A finding that is counted under "Done in Jira, not verified" has the
+// warning, one that a check resolved has the text of the screen of the finding, and any other has
+// its next step.
 function Outcome({ finding }: { finding: LinkedFinding }) {
   if (finding.doneInJiraNotVerified === true) {
     return (
@@ -32,8 +32,8 @@ function Outcome({ finding }: { finding: LinkedFinding }) {
   );
 }
 
-// The panel of a Jira issue. It asks its resolver once for the finding whose work item the
-// issue is, and has no button: a finding is acted on in ContextGuard on the project page.
+// The panel of a Jira issue. It asks its resolver once for the finding whose work item the issue
+// is, and has no button: a finding is acted on in ContextGuard on the project page.
 export function IssuePanel() {
   const [finding, setFinding] = useState<Loaded<IssueFinding>>({ status: "loading" });
 

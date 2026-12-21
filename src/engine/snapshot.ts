@@ -44,11 +44,10 @@ export class SpecValidationError extends Error {
 const DEFAULT_COMPLEXITY_LIMITS = { maxDepth: 25, maxNodes: 50_000 };
 
 // Depth counts the objects and arrays around a value, the value itself included, so [[0]] has depth
-// 2. A node is any value: the root, every container and every scalar.
-// The recursion goes no deeper than maxDepth. The guard is for what JSON.parse returns. A
-// value that JSON text cannot hold, such as an undefined array element, is not rejected here: it
-// comes from a bug in the caller, and The code keeps the TypeError that hashJson throws for it apart
-// from input errors.
+// 2. A node is any value: the root, every container and every scalar. The recursion goes no deeper
+// than maxDepth. The guard is for what JSON.parse returns. A value that JSON text cannot hold, such
+// as an undefined array element, is not rejected here: it comes from a bug in the caller, and the
+// TypeError that hashJson throws for it is kept apart from input errors.
 export function assertJsonComplexity(
   value: unknown,
   limits: { maxDepth: number; maxNodes: number } = DEFAULT_COMPLEXITY_LIMITS,
@@ -79,8 +78,8 @@ export function assertJsonComplexity(
 }
 
 // These identifiers reach the UI and the Rovo output, so free text must not pass as one. The
-// element id pattern is the plan's without the backslash before "[", which no-useless-escape
-// rejects inside a character class; it matches the same characters.
+// element id pattern has no backslash before "[", which no-useless-escape rejects inside a
+// character class; it matches the same characters.
 const CANONICAL_PATTERN = /^https?:\/\/\S{1,200}$/;
 const VERSION_PATTERN = /^[0-9A-Za-z.+-]{1,40}$/;
 const ELEMENT_ID_PATTERN = /^[A-Za-z][A-Za-z0-9.[\]:_-]{0,199}$/;
@@ -106,8 +105,8 @@ export const IGNORED_ELEMENT_FIELDS: readonly string[] = [
   "example",
 ];
 
-// Zod 4. These are not strict objects, because a StructureDefinition has many fields that
-// are not read here.
+// Zod 4. These are not strict objects, because a StructureDefinition has many fields that are not
+// read here.
 const CardinalitySchema = z.object({
   min: z.int().nonnegative(),
   max: z.union([
@@ -202,7 +201,7 @@ export function normalizeSnapshot(raw: unknown): SpecSnapshot {
   }
   const canonical = readIdentityText(raw.url);
   const version = readIdentityText(raw.version);
-  // resolveConstraint reads these four to decide whether it supports the definition.
+  // The function resolveConstraint reads these four to decide whether it supports the definition.
   const type = readIdentityText(raw.type);
   const kind = readIdentityText(raw.kind);
   const derivation = readIdentityText(raw.derivation);

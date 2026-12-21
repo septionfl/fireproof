@@ -4,8 +4,8 @@ import { GROUP_LABELS, verdictGroup } from "../engine/group";
 import type { Verdict } from "../engine/types";
 import { claimName } from "../frontend/labels";
 
-// No content of an artifact reaches the mapper, and of the verdict computed now (plan refinement
-// 28) only the verdict itself does.
+// No content of an artifact reaches the mapper, and of the verdict computed now only the verdict
+// itself does.
 export type FindingForGraph = {
   projectId: string;
   siteUrl: string;
@@ -32,11 +32,10 @@ export type GraphDocument = {
   };
 };
 
-// Word for word from the connector specification, "Sinkron penuh".
 const RESOLVED_ONLY_BY_A_CHECK = "Only a passing check resolves a finding; ContextGuard doesn't change the work item's status in Jira.";
 
-// A path is sent only with the name of a registry claim. Any other path is text
-// written by the author of a custom bundle.
+// A path is sent only with the name of a registry claim. Any other path is text written by the
+// author of a custom bundle.
 const CUSTOM_CLAIM = "Custom claim";
 
 // A Jira issue key, with the form of a project key of src/rovo/actions.ts. The key becomes part of

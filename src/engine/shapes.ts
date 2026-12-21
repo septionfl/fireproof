@@ -1,13 +1,12 @@
-// One validator for each complex type that the registry has, in place of one general rule for
-// all complex types. A value counts only in the synthetic form that ContextGuard supports. Another
-// FHIR form is not called wrong, it is just not counted.
-// Each validator returns the detail of the INVALID_SHAPE observation for a value that does not
-// count, and undefined for one that does.
+// One validator for each complex type that the registry has, in place of one general rule for all
+// complex types. A value counts only in the synthetic form that ContextGuard supports. Another FHIR
+// form is not called wrong, it is just not counted. Each validator returns the detail of the
+// INVALID_SHAPE observation for a value that does not count, and undefined for one that does.
 
 const REFERENCE_KEYS: readonly string[] = ["reference", "type", "display"];
 const DOSAGE_KEYS: readonly string[] = ["text", "sequence", "patientInstruction"];
 
-// Relative reference pattern: a relative literal reference such as Practitioner/synthetic-1.
+// The pattern of a relative literal reference such as Practitioner/synthetic-1.
 const RELATIVE_REFERENCE = /^[A-Z][A-Za-z]+\/[A-Za-z0-9\-.]{1,64}$/;
 
 // The values are those of JSON text, where an object that is not an array is a plain one.
@@ -34,9 +33,9 @@ function isAbsoluteUrl(reference: string): boolean {
   return reference === reference.trim() && URL.canParse(reference);
 }
 
-// Four forms are unsupported: identifier-only, extension, logical reference and
-// absolute URL. A logical reference is one with an identifier (FHIR R4, Reference.identifier), so
-// the identifier covers the first and the third.
+// Four forms are not supported: identifier-only, extension, logical reference and absolute URL. A
+// logical reference is one with an identifier (FHIR R4, Reference.identifier), so the identifier
+// covers the first and the third.
 export function invalidReferenceDetail(value: unknown): "UNSUPPORTED_REFERENCE_FORM" | "MALFORMED_REFERENCE" | undefined {
   if (!isPlainObject(value)) {
     return "MALFORMED_REFERENCE";

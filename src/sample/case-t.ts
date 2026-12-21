@@ -14,9 +14,9 @@ export type CaseT = {
 };
 
 // No change from US Core 3.1.1 to 6.1.0 passes the candidate filter (docs/CASE_T.md), so Case T is
-// the synthetic pair, and it is shown with the label "Synthetic" wherever it appears (plan
-// refinement 23). The source URLs and the one-liner are the project owner's, word for word.
-// D-31: the sample is in reach of the frontend, so this module imports JSON and nothing else.
+// the synthetic pair, and it is shown with the label "Synthetic" wherever it appears. The source
+// URLs and the one-liner are the project owner's, word for word. The sample is in reach of the
+// frontend, so this module imports JSON and nothing else.
 export const CASE_T: CaseT = {
   mode: "SYNTHETIC",
   source: { structureDefinition: syntheticV1, sourceUrl: "synthetic" },

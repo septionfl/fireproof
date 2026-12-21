@@ -1,7 +1,7 @@
 // This file is the contract of what ContextGuard evaluates. A change to it needs a new
 // REGISTRY_VERSION.
-// The Settings screen reads the registry from this file, and a module that the frontend uses
-// must not reach node:*, also through a type import. So nothing here may import canonical.ts. The
+// The Settings screen reads the registry from this file, and a module that the frontend uses must
+// not reach node:*, also through a type import. So nothing here may import canonical.ts. The
 // lookups hash an expression and are in registry.ts. rule has the fields of ConditionalRule,
 // read-only. resolveConstraint copies it into the constraint.
 export type SupportedInvariant = {
@@ -19,7 +19,7 @@ export type SupportedInvariant = {
   };
 };
 
-// Representation comes from the base FHIR element (base.max "1" is SINGLE, anything else is
+// The representation comes from the base FHIR element (base.max "1" is SINGLE, anything else is
 // ARRAY), so it is set here and not read from max in the profile.
 export type SupportedClaim = {
   readonly profileCanonical: string;

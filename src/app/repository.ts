@@ -4,9 +4,9 @@ import { canonicalJson } from "../engine/canonical-json";
 import type { SpecSnapshot } from "../engine/types";
 import type { ArtifactRevision, Assessment, CheckRun, EvidenceRecord, Finding } from "./types";
 
-// An error of a repository says in key which record or list it is
-// about, and the log of the resolver takes it from there. The message is for a reader of the
-// code. Neither holds a value, and the resolver gives the user a text of its own.
+// An error of a repository says in key which record or list it is about, and the log of the
+// resolver takes it from there. The message is for a reader of the code. Neither holds a value, and
+// the resolver gives the user a text of its own.
 export abstract class RepositoryError extends Error {
   readonly key: string;
 
@@ -30,8 +30,8 @@ export class ImmutableRecordError extends RepositoryError {
   }
 }
 
-// What a caller gave to store is not a record that could be read back. That is a
-// fault of the caller, and nothing was written.
+// What a caller gave to store is not a record that could be read back. That is a fault of the
+// caller, and nothing was written.
 export class UnstorableValueError extends RepositoryError {
   constructor(key: string, message: string) {
     super(key, message);
@@ -52,7 +52,7 @@ export class LimitError extends RepositoryError {
 
 // A bundle takes what one import can write within the time of an invocation (8 artifacts, 16
 // mappings, 32 evidence seeds), and an artifact keeps 10 evidence records, its seeds and the
-// results of its checks together, where the plan has 200. 200 check runs for one finding.
+// results of its checks together. A finding keeps at most 200 check runs.
 export const LIMITS = {
   maxAssessments: 10,
   maxArtifactsPerBundle: 8,
@@ -67,7 +67,6 @@ export const LIMITS = {
 
 // The name of each record and of each list. The KVS repository stores a record under its name
 // within the prefix of a generation, and both repositories give the name as the key of an error.
-
 export const KEYS = {
   spec: (hash: string): string => `spec:${hash}`,
   artifact: (hash: string): string => `artifact:${hash}`,
@@ -88,9 +87,9 @@ export interface Repository {
   getArtifact(hash: string): Promise<ArtifactRevision | undefined>;
   putArtifact(artifact: ArtifactRevision): Promise<void>;
 
-  // A put with an id that is stored gives the stored record, with what it says of who
-  // wrote and who approved it. It fails with an ImmutableRecordError only when something that the
-  // id is made of differs.
+  // A put with an id that is stored gives the stored record, with what it says of who wrote and who
+  // approved it. It fails with an ImmutableRecordError only when something that the id is made of
+  // differs.
   putEvidence(record: EvidenceRecord): Promise<EvidenceRecord>;
   // In the order of the puts.
   listEvidence(assessmentId: string, artifactName: string): Promise<EvidenceRecord[]>;
@@ -109,10 +108,10 @@ export interface Repository {
   appendCheckRun(findingId: string, run: CheckRun): Promise<void>;
   listCheckRuns(findingId: string): Promise<CheckRun[]>;
 
-  // the LimitError that a create of this assessment, or of evidence with these ids for
-  // this artifact, would end in is thrown here, and nothing is written. An id that has its record
-  // needs no room. The KVS repository counts the slots of its log too: a write that failed
-  // keeps its slot, so a log can be full while its list is not.
+  // The LimitError that a create of this assessment, or of evidence with these ids for this
+  // artifact, would end in is thrown here, and nothing is written. An id that has its record needs
+  // no room. The KVS repository counts the slots of its log too: a write that failed keeps its
+  // slot, so a log can be full while its list is not.
   assertRoomForAssessment(id: string): Promise<void>;
   assertRoomForEvidence(assessmentId: string, artifactName: string, ids: string[]): Promise<void>;
 
@@ -120,9 +119,9 @@ export interface Repository {
   // a new generation.
   reset(): Promise<void>;
 
-  // A ConcurrencyError when another request reset the project since this repository
-  // was opened, so that what it wrote is where no later request reads. A write operation asks
-  // after its last write. The KVS repository reads the generation key again for the answer.
+  // A ConcurrencyError when another request reset the project since this repository was opened, so
+  // that what it wrote is where no later request reads. A write operation asks after its last
+  // write. The KVS repository reads the generation key again for the answer.
   assertGenerationIsActive(): Promise<void>;
 }
 
@@ -147,18 +146,17 @@ export function assertBelowLimit(key: string, count: number, limit: number): voi
 }
 
 // The limit is in UTF-8 bytes of the JSON text of a value. KVS took 245,760 characters in one value
-// in a tenant test, and the limit is below that. The KVS repository
-// checks it before every write, and the import checks it for every record before its first write.
-
+// in a tenant test, and the limit is below that. The KVS repository checks it before every write,
+// and the import checks it for every record before its first write.
 export function assertFitsInOneValue(key: string, value: unknown): void {
   if (new TextEncoder().encode(JSON.stringify(value)).length > LIMITS.maxValueBytes) {
     throw new LimitError(key, TOO_LARGE_TO_STORE);
   }
 }
 
-// what a put would refuse this record for, by the schema that reads it back or by its
-// size, is refused here, so that the import and the check can ask for every record before their
-// first write. A time that is not in the canonical form is one such reason.
+// What a put would refuse this record for, by the schema that reads it back or by its size, is
+// refused here, so that the import and the check can ask for every record before their first write.
+// A time that is not in the canonical form is one such reason.
 export function assertStorable<T>(key: string, record: T, schema: z.ZodType<T>): void {
   assertFitsInOneValue(key, storedFormOf(key, record, schema));
 }
@@ -175,11 +173,11 @@ export function assertSameContent(key: string, stored: unknown, put: unknown): v
   }
 }
 
-// What makes a piece of evidence the one it is. The id of evidence is the hash of
-// this (ids.ts), and the fields are named one by one so that a whole record can be given. When and
-// by whom a record was written is outside it, and so is who approved an attested run: those are
-// facts about an import, not about the run. executionRef and executedAt say which run it was, so
-// they are inside.
+// What makes a piece of evidence the one it is. The id of evidence is the hash of this (ids.ts),
+// and the fields are named one by one so that a whole record can be given. When and by whom a
+// record was written is outside it, and so is who approved an attested run: those are facts about
+// an import, not about the run. executionRef and executedAt say which run it was, so they are
+// inside.
 export function evidenceIdentityOf(evidence: Omit<EvidenceRecord, "id" | "createdAt" | "createdBy">): unknown {
   const { assessmentId, artifactName, profileCanonical, elementId, artifactHash, specHash, constraintHash, proven, evaluator, provenance } = evidence;
   const run =
@@ -197,8 +195,8 @@ export function firstWriteOf(stored: EvidenceRecord, put: EvidenceRecord): Evide
   return stored;
 }
 
-// The assessment of a finding says which list the finding is in. An update that
-// changed it would take the finding out of that list, and no other list would have it.
+// The assessment of a finding says which list the finding is in. An update that changed it would
+// take the finding out of that list, and no other list would have it.
 export function assertSameAssessment(latest: Finding | undefined, put: Finding): void {
   if (latest !== undefined && latest.assessmentId !== put.assessmentId) {
     const key = KEYS.finding(put.id);
@@ -216,10 +214,10 @@ function holdsNonFiniteNumber(value: unknown): boolean {
   return typeof value === "object" && value !== null && Object.values(value).some(holdsNonFiniteNumber);
 }
 
-// A repository stores the JSON form of a record, and the form has to pass the schema
-// that reads it. A number that is not finite is refused first, because JSON writes null for it
-// without a word. The result is what both repositories store, keep and hand back, so a caller
-// never holds a record that a later request would read differently.
+// A repository stores the JSON form of a record, and the form has to pass the schema that reads it.
+// A number that is not finite is refused first, because JSON writes null for it without a word. The
+// result is what both repositories store, keep and hand back, so a caller never holds a record that
+// a later request would read differently.
 export function storedFormOf<T>(key: string, value: T, schema: z.ZodType<T>): T {
   if (holdsNonFiniteNumber(value)) {
     throw new UnstorableValueError(key, `${key} holds a number that is not finite`);

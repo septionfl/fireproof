@@ -12,9 +12,9 @@ export type FakePrefixKv = ConnectorKv & {
 // The storage of the connector. The query yields one tick like every other operation, so two
 // runs at the same time interleave around it too.
 //
-// A value that expires stays. The reference of kvs.set gives Forge storage up to
-// 48 hours after the time of a value to delete it, and until then the value is read and its key
-// counts as stored; the fake is the storage that has not deleted it yet.
+// A value that expires stays. The reference of kvs.set gives Forge storage up to 48 hours after the
+// time of a value to delete it, and until then the value is read and its key counts as stored; the
+// fake is the storage that has not deleted it yet.
 export function fakePrefixKv(): FakePrefixKv {
   const store = new Map<string, unknown>();
   const hours = new Map<string, number>();

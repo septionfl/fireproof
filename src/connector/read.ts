@@ -64,7 +64,7 @@ async function findingsOfProject(kv: KvLike, projectId: string, siteUrl: string,
       unreadableFindings += mappings.length;
       continue;
     }
-    // Plan refinement 28: the verdict that the page shows now, not the recorded one.
+    // The verdict that the page shows now, not the recorded one.
     const view = await getAssessmentView({ repo, now }, id);
     if (view === undefined) {
       continue;
@@ -86,9 +86,9 @@ async function findingsOfProject(kv: KvLike, projectId: string, siteUrl: string,
   return { findings, unreadableFindings };
 }
 
-// A project with a stored value that cannot be read is counted and left out, as its
-// page shows no finding either. Any other error ends the read, also a failure of the storage,
-// so the sync fails and is tried again.
+// A project with a stored value that cannot be read is counted and left out, as its page shows no
+// finding either. Any other error ends the read, also a failure of the storage, so the sync fails
+// and is tried again.
 export async function findingsOfEveryProject({ kv, now, siteUrl }: ReadDeps): Promise<FindingsOfTheSite> {
   const projectIds = await projectIdsOf(kv);
   if (projectIds.length === 0) {

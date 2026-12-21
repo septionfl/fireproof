@@ -34,22 +34,22 @@ export type RovoStatus = {
     basis: EvidenceOrigin | null;
     workItemKey?: string;
     jiraStatusCategory?: "new" | "indeterminate" | "done";
-    // Whether jiraDoneNotVerified counts the work item of this finding. A work item
-    // can be Done and not be counted: one that was made for an earlier revision of the artifact is
-    // not, and the number alone does not say which one it is.
+    // Whether jiraDoneNotVerified counts the work item of this finding. A work item can be Done and
+    // not be counted: one that was made for an earlier revision of the artifact is not, and the
+    // number alone does not say which one it is.
     doneInJiraNotVerified: boolean;
   }[];
 };
 
 export type RovoResult = { ok: true; data: RovoStatus } | { ok: false; message: string };
 
-// Texts of the plan. They hold nothing of what was asked.
+// Fixed texts. They hold nothing of what was asked.
 const NOT_ACCESSIBLE: RovoResult = { ok: false, message: "Project not found or not accessible." };
 const NO_ASSESSMENT: RovoResult = { ok: false, message: "No ContextGuard assessment in this project yet. Open ContextGuard in the project to load or import one." };
 // Neither the input nor the context names a project, so the agent asks the user.
 const PROJECT_NEEDED: RovoResult = { ok: false, message: "No Jira project is known for this request. Ask the user for the Jira project key." };
-// The text for a failure that has none of its own, which is the one of the resolver.
-// It names nothing.
+// The text for a failure that has none of its own, which is the one of the resolver. It names
+// nothing.
 const FAILED: RovoResult = { ok: false, message: COULD_NOT_COMPLETE };
 
 const ProjectKeySchema = z.string().regex(/^[A-Z][A-Z0-9_]{1,9}$/);
@@ -74,8 +74,8 @@ function projectKeyIn(payload: unknown): unknown {
   return isNotGiven(ofInput) ? fieldOf(fieldOf(fieldOf(payload, "context"), "jira"), "projectKey") : ofInput;
 }
 
-// The newest by createdAt. Stored times are in the canonical form, where a
-// later instant is a greater text. Of two with one time the first stays, as on Home.
+// The newest by createdAt. Stored times are in the canonical form, where a later instant is a
+// greater text. Of two with one time the first stays, as on Home.
 function newestOf(assessments: Assessment[]): Assessment | undefined {
   return assessments.reduce<Assessment | undefined>((newest, candidate) => (newest === undefined || candidate.createdAt > newest.createdAt ? candidate : newest), undefined);
 }
@@ -85,9 +85,9 @@ function resourceTypeOf(elementId: string): string {
   return resourceType;
 }
 
-// A claim is named when the registry has it. The id of an element of a custom bundle is
-// held to a set of characters only, which is room enough for a sentence, and so is its first
-// segment, the resource type.
+// A claim is named when the registry has it. The id of an element of a custom bundle is held to a
+// set of characters only, which is room enough for a sentence, and so is its first segment, the
+// resource type.
 const KNOWN_CLAIMS: ReadonlySet<string> = new Set(SUPPORTED_CLAIMS.map((claim) => claim.elementId));
 const KNOWN_RESOURCE_TYPES: ReadonlySet<string> = new Set(SUPPORTED_CLAIMS.map((claim) => resourceTypeOf(claim.elementId)));
 const OTHER = "other";
@@ -108,7 +108,7 @@ function findingOf(row: FindingRow, artifact: string, specLabel: SpecLabel | und
     group: verdictGroup(row.verdict),
     reasonCode: row.reasonCode,
     basis: row.basis,
-    // The row names an issue when Jira showed it to this user (plan refinement 31).
+    // The row names an issue when Jira showed it to this user.
     ...(typeof row.workItem === "object" ? { workItemKey: row.workItem.key, jiraStatusCategory: row.workItem.status.category } : {}),
     doneInJiraNotVerified: isCounted,
   };
@@ -116,8 +116,8 @@ function findingOf(row: FindingRow, artifact: string, specLabel: SpecLabel | und
 
 function statusOf({ page, doneNotVerified }: CountedPage): RovoStatus {
   const { assessment } = page;
-  // The name of a fixture for the bundled sample, and the place of the artifact in the
-  // assessment for a custom one, whose names are its author's.
+  // The name of a fixture for the bundled sample, and the place of the artifact in the assessment
+  // for a custom one, whose names are its author's.
   const artifactNames = [...new Set(assessment.mappings.map((mapping) => mapping.artifactName))];
   const artifactOf = (name: string): string => (assessment.origin === "BUNDLED" ? name : `artifact-${String(artifactNames.indexOf(name) + 1)}`);
   // A finding is of one mapping, and a mapping names its profile. Should the stored mappings and
@@ -151,9 +151,9 @@ function statusOf({ page, doneNotVerified }: CountedPage): RovoStatus {
   };
 }
 
-// Jira answers the question for the permissions with 404, or with 403, when the user
-// may not see the project, as it answers the lookup with 404. The user can lose that access between
-// the two requests. Any other failure is none of these.
+// Jira answers the question for the permissions with 404, or with 403, when the user may not see
+// the project, as it answers the lookup with 404. The user can lose that access between the two
+// requests. Any other failure is none of these.
 async function canBrowse(jira: JiraClient, projectId: string): Promise<boolean> {
   try {
     return (await jira.myPermissions(projectId)).has("BROWSE_PROJECTS");
@@ -188,10 +188,10 @@ async function statusFor(deps: RovoDeps, payload: unknown): Promise<RovoResult> 
 }
 
 // The one action of the agent, and all that the function of the manifest does. It reads only.
-// This is where an error ends, as the handler is for a resolver. An error of the
-// repository names its key, and a key holds the name of an artifact, which for a custom bundle is
-// text of its author; what the function throws may reach the agent. So the answer is the
-// fixed text, and the name and the key go to the log, once.
+// This is where an error ends, as the handler is for a resolver. An error of the repository names
+// its key, and a key holds the name of an artifact, which for a custom bundle is text of its
+// author; what the function throws may reach the agent. So the answer is the fixed text, and the
+// name and the key go to the log, once.
 export async function getAssessmentStatusAction(deps: RovoDeps, payload: unknown): Promise<RovoResult> {
   try {
     return await statusFor(deps, payload);

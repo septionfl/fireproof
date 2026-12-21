@@ -20,10 +20,10 @@ afterEach(() => {
 const manifest = readFileSync(new URL("../../manifest.yml", import.meta.url), "utf8");
 const lines = manifest.split("\n");
 
-// A native module with the title "ContextGuard" and no display conditions, whose resolver
-// and resource are its own. Forge needs a label beside the title (manifest reference, "Jira issue
-// context"). The head of the folded panel read "ContextGuard ContextGuard" on the
-// tenant, so the label is "Finding status".
+// A native module with the title "ContextGuard" and no display conditions, whose resolver and
+// resource are its own. Forge needs a label beside the title (manifest reference, "Jira issue
+// context"). The head of the folded panel read "ContextGuard ContextGuard" on the tenant, so the
+// label is "Finding status".
 test("the manifest has the panel of an issue, with a resolver and a resource of its own and no display conditions", () => {
   expect(manifest).toContain(
     [
@@ -51,7 +51,7 @@ test("the function of the panel is the third function of the manifest, and its k
   const end = lines.findIndex((line, index) => index > start && /^ {0,2}\S/.test(line));
   const keys = lines.slice(start + 1, end).flatMap((line) => /^ {4}- key: (\S+)$/.exec(line)?.slice(1) ?? []);
 
-  // The two functions of the connector come after it: the one of the CI gate.
+  // The two functions of the connector come after it, and the one of the CI gate.
   expect(keys).toEqual(["resolver", "rovo-status", "issue-panel", "connector-change", "connector-task", "ci-gate"]);
   expect(keys.filter((key) => key.length > 23)).toEqual([]);
 });
@@ -73,11 +73,11 @@ test("the module of the project page is as it was before the panel", () => {
   expect(manifest).toContain("  - key: main\n    path: src/frontend/index.tsx\n");
 });
 
-// The panel needs no scope that the app did not have: the first four are
-// the original scopes. The connector adds the scopes of Teamwork Graph, and no scope of the Jira REST API.
-// Delete:object:jira is one of them again, because the platform requires the three; the
-// connector still deletes no document.
-test("the scopes of the manifest are the four of Task 1 and the three of Teamwork Graph", () => {
+// The panel needs no scope that the app did not have: the first four are those of the first deploy.
+// The connector adds the scopes of Teamwork Graph, and no scope of the Jira REST API.
+// delete:object:jira is one of them, because the platform requires the three; the connector still
+// deletes no document.
+test("the scopes of the manifest are the four of the first deploy and the three of Teamwork Graph", () => {
   const start = lines.indexOf("  scopes:");
   const end = lines.findIndex((line, index) => index > start && !line.startsWith("    - "));
   expect(start).toBeGreaterThan(-1);
@@ -205,7 +205,7 @@ async function caseTHasTheWorkItem(): Promise<void> {
   );
 }
 
-// @forge/resolver 2.0.2 gives a function the empty object for a payload that is falsy
+// Version 2.0.2 of @forge/resolver gives a function the empty object for a payload that is falsy
 // (out/index.js: "payload || {}"), as it does for the eight functions of the project page. The
 // three tests below hold that behaviour of the SDK as it is now; it is no rule of the app. A
 // payload that the SDK made empty names nothing, so the project, the issue and the permissions are

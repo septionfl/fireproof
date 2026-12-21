@@ -20,10 +20,9 @@ const REQUESTER = "MedicationRequest.requester";
 
 // Seven synthetic artifacts, one for each verdict that the demo shows. The loader of the sample
 // imports it with the origin BUNDLED, which makes the attested run of case-t simulated evidence.
-// D-17: its time is a UTC timestamp.
-// D-36 point 5: the definitions and the artifacts are JSON modules that every call shares, so the
-// caller gets a copy. A caller that changed its bundle would otherwise change the sample of
-// everyone after it.
+// Its time is a UTC timestamp. The definitions and the artifacts are JSON modules that every call
+// shares, so the caller gets a copy. A caller that changed its bundle would otherwise change the
+// sample of everyone after it.
 export function buildSampleBundle(): AssessmentBundle {
   const usCore = normalizeSnapshot(usCore610).canonical;
   const caseT = normalizeSnapshot(CASE_T.target.structureDefinition).canonical;

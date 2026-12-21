@@ -14,8 +14,8 @@ const NEW_ISSUE = {
   binding: BINDING,
 };
 
-// The tests rest on this fake, so what it does is pinned here: it answers as the Jira
-// client does for the issues that it holds.
+// The tests of the remediation rest on this fake, so what it does is pinned here: it answers as the
+// Jira client does for the issues that it holds.
 test("an issue that the fake created is found by its label and binding, has a status, and is listed", async () => {
   const jira = fakeJira({ permissions: [] });
 
@@ -31,7 +31,6 @@ test("an issue that the fake created is found by its label and binding, has a st
   expect(jira.calls).toEqual(["createIssue 10000", `findIssuesByLabel 10000 ${LABEL}`, "getIssueStatus 10000", "listRemediationIssues 10000"]);
 });
 
-// Duplicate detection.
 test("the fake finds both of two issues with one label and one binding, and none with another binding or in another project", async () => {
   const jira = fakeJira({ permissions: [] });
   const first = await jira.client.createIssue(NEW_ISSUE);
@@ -44,8 +43,8 @@ test("the fake finds both of two issues with one label and one binding, and none
   expect([...(await jira.client.listRemediationIssues("20000"))]).toEqual([]);
 });
 
-// The client reads on, so an issue with the binding is found behind any number of
-// issues that have the label and another binding.
+// The client reads on, so an issue with the binding is found behind any number of issues that have
+// the label and another binding.
 test("the fake finds an issue with the binding behind two issues with the label and another binding", async () => {
   const jira = fakeJira({ permissions: [] });
   const otherBinding = { ...BINDING, artifactHash: "b".repeat(64) };
@@ -75,8 +74,8 @@ test("the fake gives all 250 issues with one label and one binding, and fails th
   expect(rejection).toHaveProperty("status", 200);
 });
 
-// The client lists one page of a hundred issues, so
-// a test must not see an issue through the fake that the client would not list.
+// The client lists one page of a hundred issues, so a test of the remediation must not see an issue
+// through the fake that the client would not list.
 test("the fake lists the first hundred of 101 issues with the label contextguard", async () => {
   const jira = fakeJira({ permissions: [] });
   for (let number = 1; number <= 101; number += 1) {
@@ -116,7 +115,7 @@ test("failNext fails the next call of one method, which does nothing, and no cal
   expect(jira.calls).toEqual(["pickIssueTypeId 10000", "createIssue 10000", "createIssue 10000"]);
 });
 
-// AT11: Jira made the issue, and its answer did not arrive.
+// Jira made the issue, and its answer did not arrive.
 test("failNextCreateAfterItStored keeps the issue and fails the call", async () => {
   const jira = fakeJira({ permissions: [] });
   const fault = new JiraError(504, "Synthetic failure");

@@ -11,7 +11,7 @@ type ObserveCase = { name: string; resource: unknown; constraint: ElementConstra
 const mr = (fields: object) => ({ resourceType: "MedicationRequest", ...fields });
 const DAR = { extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }] };
 
-// Constraints that the test makes. The schema adds representation.
+// Constraints that the test makes, with their representation.
 const AUTH: ElementConstraint = { kind: "ELEMENT", profileCanonical: "t", elementId: "MedicationRequest.authoredOn",
   min: 0, max: 1, representation: "SINGLE", valueKind: "primitive", allowedTypes: ["dateTime"] };
 const URIS: ElementConstraint = { kind: "ELEMENT", profileCanonical: "t", elementId: "MedicationRequest.instantiatesUri",
@@ -21,18 +21,15 @@ const primitive = (type: string): ElementConstraint => ({ ...AUTH, elementId: "M
 const PROTOCOL_A = "https://example.org/protocol/a";
 const PROTOCOL_B = "https://example.org/protocol/b";
 
-// The plan's cases, in the plan's order. Seven of them have another expected
-// value than in the plan, because the revised constraints replaced the rule behind them.
-const PLAN_CASES: ObserveCase[] = [
+const OBSERVE_CASES: ObserveCase[] = [
   { name: "no requester", resource: mr({}), constraint: R610, expected: { kind: "EXACT", count: 0 } },
   { name: "requester null", resource: mr({ requester: null }), constraint: R610, expected: { kind: "EXACT", count: 0 } },
   { name: "requester with a literal reference", resource: mr({ requester: { reference: "Practitioner/s1" } }), constraint: R610,
     expected: { kind: "EXACT", count: 1 } },
-  // A Reference that has an extension only is a form that is not counted. The plan counted it.
+  // A Reference that has an extension only is a form that is not counted.
   { name: "requester with only an extension", resource: mr({ requester: DAR }), constraint: R610,
     expected: { kind: "INVALID_SHAPE", detail: "UNSUPPORTED_REFERENCE_FORM" } },
-  // The validator of the type gives the detail of the next five. The plan's general rule for
-  // complex types gave NOT_AN_OBJECT, EMPTY_OBJECT and NOT_A_REFERENCE.
+  // The validator of the type gives the detail of the next five.
   { name: "requester false", resource: mr({ requester: false }), constraint: R610,
     expected: { kind: "INVALID_SHAPE", detail: "MALFORMED_REFERENCE" } },
   { name: "requester 123", resource: mr({ requester: 123 }), constraint: R610,
@@ -47,7 +44,7 @@ const PLAN_CASES: ObserveCase[] = [
     expected: { kind: "INVALID_SHAPE", detail: "EXTENSION_PAIR_ON_COMPLEX" } },
   { name: "requester in an array", resource: mr({ requester: [{ reference: "Practitioner/s1" }] }), constraint: R610,
     expected: { kind: "INVALID_SHAPE", detail: "ARRAY_FOR_SINGLE" } },
-  // FHIR JSON has no empty array. The plan counted it as 0.
+  // FHIR JSON has no empty array.
   { name: "dosageInstruction an empty array", resource: mr({ dosageInstruction: [] }), constraint: D2,
     expected: { kind: "INVALID_SHAPE", detail: "EMPTY_ARRAY" } },
   { name: "dosageInstruction with two items", resource: mr({ dosageInstruction: [{ text: "a" }, { text: "b" }] }), constraint: D2,
@@ -65,7 +62,7 @@ const PLAN_CASES: ObserveCase[] = [
     expected: { kind: "INVALID_SHAPE", detail: "BAD_EXTENSION_PAIR" } },
 ];
 
-test.each(PLAN_CASES)("plan case: $name", ({ resource, constraint, expected }) => {
+test.each(OBSERVE_CASES)("observe: $name", ({ resource, constraint, expected }) => {
   expect(observeElement(resource, constraint)).toEqual(expected);
 });
 
@@ -77,8 +74,8 @@ test("not a resource", () => {
   expect(() => observeElement("x", R610)).toThrow(expect.objectContaining({ code: "NOT_A_RESOURCE" }));
 });
 
-// The resource must be an object. The top value of JSON text can also be null or an
-// array, and neither is one.
+// The resource must be an object. The top value of JSON text can also be null or an array, and
+// neither is one.
 test.each([
   { name: "null", resource: null },
   { name: "an array of resources", resource: [mr({})] },
@@ -86,8 +83,8 @@ test.each([
   expect(() => observeElement(resource, R610)).toThrow(expect.objectContaining({ code: "NOT_A_RESOURCE" }));
 });
 
-// The resolver shows the message of a CheckInputError to the user. The text is the one that plan
-// The work-item case has for a revision that is not a resource of the right type.
+// The resolver shows the message of a CheckInputError to the user. The text is the one for a
+// revision that is not a resource of the right type.
 test.each([
   { name: "a resource of another type", resource: { resourceType: "Patient" } },
   { name: "a value that is not an object", resource: "x" },
@@ -100,8 +97,8 @@ test("check records intent", () => {
   expect(runTargetedCheck(mr({ intent: "plan" }), R610)).toEqual({ kind: "EXACT", count: 0, intent: "plan" });
 });
 
-// Intent is added to an EXACT observation, and only when it is a string. The
-// observation is stored and hashed, so a key without a value must not be there either.
+// An intent is added to an EXACT observation, and only when it is a string. The observation is
+// stored and hashed, so a key without a value must not be there either.
 test("an intent that is not a string is left out", () => {
   expect(runTargetedCheck(mr({ intent: 5 }), R610)).toStrictEqual({ kind: "EXACT", count: 0 });
 });
@@ -111,8 +108,8 @@ test("an invalid shape carries no intent", () => {
     detail: "MALFORMED_REFERENCE" });
 });
 
-// The supported Reference is a plain object with a relative literal reference, and with type
-// and display at most. The second row checks this rule at the check level.
+// The supported Reference is a plain object with a relative literal reference, and with type and
+// display at most. The second row is the same case at the level of the check.
 test.each([
   { name: "a reference and a type", requester: { reference: "Practitioner/synthetic-1", type: "Practitioner" } },
   { name: "a reference and a display", requester: { reference: "Practitioner/synthetic-1", display: "x" } },
@@ -121,8 +118,8 @@ test.each([
   expect(observeElement(mr({ requester }), R610)).toEqual({ kind: "EXACT", count: 1 });
 });
 
-// Forms that FHIR has and ContextGuard does not evaluate. F39 and F40 have the
-// first two values. The third is a logical reference.
+// Forms that FHIR has and ContextGuard does not evaluate. F39 and F40 have the first two values.
+// The third is a logical reference.
 test.each([
   { name: "an identifier only", requester: { identifier: {} } },
   { name: "an extension only", requester: { extension: [false] } },
@@ -133,18 +130,18 @@ test.each([
   expect(observeElement(mr({ requester }), R610)).toEqual({ kind: "INVALID_SHAPE", detail: "UNSUPPORTED_REFERENCE_FORM" });
 });
 
-// Reference is a string with the pattern ^[A-Z][A-Za-z]+\/[A-Za-z0-9\-.]{1,64}$. A string
+// The field reference is a string with the pattern ^[A-Z][A-Za-z]+\/[A-Za-z0-9\-.]{1,64}$. A string
 // that only starts like a URL and cannot be parsed as one is not an absolute URL. A pattern reads
 // an array of one string as that string, so the second row fails when the type of reference is not
 // checked. A URL parser drops whitespace at both ends of its input, so a reference that has some is
-// no absolute URL as it is written (decided 9 Dec, "Catatan per task").
+// no absolute URL as it is written.
 test.each([
   { name: "a URL that cannot be parsed", requester: { reference: "https://[broken" } },
   { name: "a space before a URL", requester: { reference: " https://example.org/Practitioner/s1" } },
   { name: "a space after a URL", requester: { reference: "https://example.org/Practitioner/s1 " } },
   { name: "a tab before a URL", requester: { reference: "\thttps://example.org/Practitioner/s1" } },
   { name: "a reference in an array", requester: { reference: ["Practitioner/s1"] } },
-  { name: "a key that D-02 does not list", requester: { reference: "Practitioner/synthetic-1", id: "r1" } },
+  { name: "a key that the validator does not list", requester: { reference: "Practitioner/synthetic-1", id: "r1" } },
   { name: "a display and no reference", requester: { display: "x" } },
   { name: "a resource type in lower case", requester: { reference: "practitioner/synthetic-1" } },
   { name: "no id after the resource type", requester: { reference: "Practitioner/" } },
@@ -167,7 +164,7 @@ test.each([
   { name: "a second item of another form", dosageInstruction: [{ text: "a" }, { garbage: true }] },
   { name: "an item without text", dosageInstruction: [{ sequence: 1 }] },
   { name: "an empty text", dosageInstruction: [{ text: "" }] },
-  { name: "a key that D-02 does not list",
+  { name: "a key that the validator does not list",
     dosageInstruction: [{ text: "a", timing: { code: { text: "daily" } } }] },
   { name: "a sequence that is not a whole number", dosageInstruction: [{ text: "a", sequence: 1.5 }] },
   { name: "an empty patientInstruction", dosageInstruction: [{ text: "a", patientInstruction: "" }] },
@@ -180,8 +177,8 @@ test("an array element that the resource does not have is counted as 0", () => {
   expect(observeElement(mr({}), D2)).toEqual({ kind: "EXACT", count: 0 });
 });
 
-// An element that repeats in the base resource is an array, also where a profile limits it
-// to 0..1. The count does not depend on max, which only relate compares.
+// An element that repeats in the base resource is an array, also where a profile limits it to 0..1.
+// The count does not depend on max, which only relate compares.
 const DOSAGE_LIMITED_TO_ONE: ElementConstraint = { kind: "ELEMENT", profileCanonical: "t",
   elementId: "MedicationRequest.dosageInstruction", min: 0, max: 1, representation: "ARRAY", valueKind: "complex",
   allowedTypes: ["Dosage"] };
@@ -196,8 +193,8 @@ test("F43: two items of an array element that is limited to 0..1 are disjoint fr
   expect(relate(proven, DOSAGE_LIMITED_TO_ONE)).toBe("DISJOINT");
 });
 
-// Only Reference and Dosage have a validator. resolveConstraint gives no ELEMENT constraint
-// for another complex type, so the test makes one.
+// Only Reference and Dosage have a validator. resolveConstraint gives no ELEMENT constraint for
+// another complex type, so the test makes one.
 const CATEGORY: ElementConstraint = { kind: "ELEMENT", profileCanonical: "t", elementId: "MedicationRequest.category",
   min: 0, max: "*", representation: "ARRAY", valueKind: "complex", allowedTypes: ["CodeableConcept"] };
 
@@ -214,8 +211,7 @@ test.each<{ name: string; resource: unknown }>([
   expect(observeElement(resource, CATEGORY)).toEqual({ kind: "INVALID_SHAPE", detail: "TYPE_NOT_SUPPORTED" });
 });
 
-// Every primitive type that the plan lists, with a value of that type. false and 0
-// are values too.
+// Every primitive type that the check knows, with a value of that type. false and 0 are values too.
 test.each<{ type: string; value: unknown }>([
   { type: "date", value: "2025" },
   { type: "dateTime", value: "2025-06-01T10:30+07:00" },
@@ -252,7 +248,7 @@ test.each<{ type: string; what: string; value: unknown }>([
   expect(observeElement(mr({ value }), primitive(type))).toEqual({ kind: "INVALID_SHAPE", detail: "BAD_VALUE" });
 });
 
-test("a value of a primitive type that the plan does not list is not counted", () => {
+test("a value of a primitive type that the check does not know is not counted", () => {
   expect(observeElement(mr({ value: "AAAA" }), primitive("base64Binary"))).toEqual({ kind: "INVALID_SHAPE",
     detail: "UNSUPPORTED_PRIMITIVE_TYPE" });
 });
@@ -268,15 +264,14 @@ test.each<{ name: string; resource: unknown; constraint: ElementConstraint }>([
   { name: "no such element in the resource", resource: mr({}), constraint: BINARY },
   { name: "a value in an array", resource: mr({ value: ["AAAA"] }), constraint: BINARY },
   { name: "null for both value and pair", resource: mr({ value: null, _value: null }), constraint: BINARY },
-])("a primitive type that the plan does not list is refused with $name", ({ resource, constraint }) => {
+])("a primitive type that the check does not know is refused with $name", ({ resource, constraint }) => {
   expect(observeElement(resource, constraint)).toEqual({ kind: "INVALID_SHAPE", detail: "UNSUPPORTED_PRIMITIVE_TYPE" });
 });
 
-// A position is there when its value or its extension pair is valid, and the pair is
-// valid with a non-empty extension list or with an id. A value or a pair that is given and wrong
-// makes the shape invalid, whatever the other one is. One null with no partner is counted as
-// absent, as the plan does for a complex value. A value and a pair that are both null are
-// NULL_PAIR, as the plan says for one position.
+// A position is there when its value or its extension pair is valid, and the pair is valid with a
+// non-empty extension list or with an id. A value or a pair that is given and wrong makes the shape
+// invalid, whatever the other one is. One null with no partner is counted as absent, as for a
+// complex value. A value and a pair that are both null are NULL_PAIR, as for one position.
 test.each<{ name: string; resource: unknown; expected: Observation }>([
   { name: "no value and no pair", resource: mr({}), expected: { kind: "EXACT", count: 0 } },
   { name: "a null value", resource: mr({ authoredOn: null }), expected: { kind: "EXACT", count: 0 } },
@@ -297,8 +292,8 @@ test.each<{ name: string; resource: unknown; expected: Observation }>([
   expect(observeElement(resource, AUTH)).toEqual(expected);
 });
 
-// In an array of primitives the value and the pair of one position are at the same
-// index of the two arrays, and null fills the place of the one that is absent.
+// In an array of primitives the value and the pair of one position are at the same index of the two
+// arrays, and null fills the place of the one that is absent.
 test.each<{ name: string; resource: unknown; expected: Observation }>([
   { name: "two values", resource: mr({ instantiatesUri: [PROTOCOL_A, PROTOCOL_B] }), expected: { kind: "EXACT", count: 2 } },
   { name: "a null value with a pair in its place",
@@ -325,8 +320,8 @@ test.each<{ name: string; resource: unknown; expected: Observation }>([
   expect(observeElement(resource, URIS)).toEqual(expected);
 });
 
-// The same JSON rule applies to primitive elements: without this test the JSON form of a primitive could be
-// taken from max, and no test would fail.
+// The representation holds for a primitive element too: without this test the JSON form of a
+// primitive could be taken from max, and no test would fail.
 test("an array of primitives that is limited to 0..1 is still read as an array", () => {
   expect(observeElement(mr({ instantiatesUri: [PROTOCOL_A, PROTOCOL_B] }), { ...URIS, max: 1 })).toEqual({ kind: "EXACT", count: 2 });
 });

@@ -34,7 +34,6 @@ function changeOn(changes: Change[], type: Change["type"], elementId: string): C
   return found[0];
 }
 
-// The mapping names the first class MAPPED_SUPPORTED.
 const MAPPING_ROWS: { name: string; mappings: Mapping[]; expected: ChangeClass }[] = [
   { name: "an applicable mapping", mappings: [[REQ, "APPLICABLE"]], expected: "MAPPED_SUPPORTED" },
   { name: "an unresolved mapping", mappings: [[REQ, "UNRESOLVED"]], expected: "MAPPED_UNRESOLVED" },
@@ -45,9 +44,8 @@ test.each(MAPPING_ROWS)("the cardinality change of requester with $name is $expe
   expect(classOf(changeOn(CHANGES, "CARDINALITY_CHANGED", REQ), mappings)).toBe(expected);
 });
 
-// The event of us-core-21 is on the root element, where the profile defines the
-// invariant, and it is classified through the element that the registry says the invariant
-// applies to.
+// The event of us-core-21 is on the root element, where the profile defines the invariant, and it
+// is classified through the element that the registry says the invariant applies to.
 const US_CORE_21_ADDED = changeOn(CHANGES, "INVARIANT_ADDED", ROOT);
 
 test("the us-core-21 event is on the root element and the registry supports it", () => {
@@ -62,8 +60,8 @@ test("a mapping of the root element does not map the us-core-21 event", () => {
   expect(classOf(US_CORE_21_ADDED, [[ROOT, "APPLICABLE"]])).toBe("SUPPORTED_UNMAPPED");
 });
 
-// A condition change is supported like a cardinality change, when the element
-// resolves to a constraint in the target. intent is no claim of the registry.
+// A condition change is supported like a cardinality change, when the element resolves to a
+// constraint in the target. intent is no claim of the registry.
 test("the condition change of requester is supported, and that of intent is not evaluated", () => {
   const mappings: Mapping[] = [[REQ, "APPLICABLE"], [INTENT, "APPLICABLE"]];
   expect(classOf(changeOn(CHANGES, "CONDITION_CHANGED", REQ), mappings)).toBe("MAPPED_SUPPORTED");
@@ -87,9 +85,9 @@ function countByClass(changes: Change[], mappings: Mapping[]): Record<ChangeClas
   return counts;
 }
 
-// Every event of the diff is in exactly one class, so the classes add up to
-// the 26 events from 3.1.1 to 6.1.0. Three of them bear on the requester claim: its cardinality
-// change, its condition change and the us-core-21 event.
+// Every event of the diff is in exactly one class, so the classes add up to the 26 events from
+// 3.1.1 to 6.1.0. Three of them bear on the requester claim: its cardinality change, its condition
+// change and the us-core-21 event.
 test.each<{ name: string; mappings: Mapping[]; expected: Record<ChangeClass, number> }>([
   { name: "an applicable mapping of requester", mappings: [[REQ, "APPLICABLE"]],
     expected: { MAPPED_SUPPORTED: 3, MAPPED_UNRESOLVED: 0, SUPPORTED_UNMAPPED: 0, NOT_EVALUATED: 23 } },
@@ -101,8 +99,8 @@ test.each<{ name: string; mappings: Mapping[]; expected: Record<ChangeClass, num
   expect(countByClass(CHANGES, mappings)).toStrictEqual(expected);
 });
 
-// The registry recognizes us-core-21 in this target, but requester is sliced there, so the
-// engine does not evaluate the claim that the invariant belongs to.
+// The registry recognizes us-core-21 in this target, but requester is sliced there, so the engine
+// does not evaluate the claim that the invariant belongs to.
 test("an added invariant whose element is unsupported in the target is not evaluated", () => {
   const pair: Pair = { source: s311, target: normalizeSnapshot(withElementFields(raw610, REQ, { slicing: { rules: "open" } })) };
   const changes = diffSnapshots(pair.source, pair.target);
@@ -113,9 +111,9 @@ test("an added invariant whose element is unsupported in the target is not evalu
   expect(classOf(changeOn(changes, "CARDINALITY_CHANGED", REQ), [[REQ, "APPLICABLE"]], pair)).toBe("NOT_EVALUATED");
 });
 
-// An invariant event is supported only when the constraint of the target carries that
-// invariant. From 6.1.0 back to 3.1.1, us-core-21 is removed, and requester is a claim without a
-// condition in the target.
+// An invariant event is supported only when the constraint of the target carries that invariant.
+// From 6.1.0 back to 3.1.1, us-core-21 is removed, and requester is a claim without a condition in
+// the target.
 test("a removed invariant that the target constraint does not carry is not evaluated", () => {
   const pair: Pair = { source: s610, target: s311 };
   const changes = diffSnapshots(pair.source, pair.target);
@@ -126,8 +124,8 @@ test("a removed invariant that the target constraint does not carry is not evalu
   expect(classOf(changeOn(changes, "CARDINALITY_CHANGED", REQ), [[REQ, "APPLICABLE"]], pair)).toBe("MAPPED_SUPPORTED");
 });
 
-// A changed invariant is supported like an added one. Here the source has
-// us-core-21 with another expression, so the registry recognizes it in the target only.
+// A changed invariant is supported like an added one. Here the source has us-core-21 with another
+// expression, so the registry recognizes it in the target only.
 test("a changed invariant that the target has as the registry knows it is supported", () => {
   const withAnotherExpression = withChangedConstraint(raw610, "us-core-21", (constraint) => ({ ...constraint, expression: "requester.exists()" }));
   const pair: Pair = { source: normalizeSnapshot(withAnotherExpression), target: s610 };
@@ -137,8 +135,8 @@ test("a changed invariant that the target has as the registry knows it is suppor
   expect(classOf(changed, [[REQ, "APPLICABLE"]], pair)).toBe("MAPPED_SUPPORTED");
 });
 
-// An added or removed element is never supported, also when it is a claim that
-// resolves in the target. Here the source has no requester.
+// An added or removed element is never supported, also when it is a claim that resolves in the
+// target. Here the source has no requester.
 test("an added element is not evaluated, although it is a mapped claim", () => {
   const pair: Pair = { source: normalizeSnapshot(withoutElement(raw311, REQ)), target: s610 };
   const added = changeOn(diffSnapshots(pair.source, pair.target), "ELEMENT_ADDED", REQ);
@@ -146,9 +144,9 @@ test("an added element is not evaluated, although it is a mapped claim", () => {
   expect(classOf(added, [[REQ, "APPLICABLE"]], pair)).toBe("NOT_EVALUATED");
 });
 
-// An invariant event is supported only when the event says so. diffSnapshots gives no
-// such event for this pair, because 6.1.0 has us-core-21 as the registry knows it, so the event is
-// written out here.
+// An invariant event is supported only when the event says so. diffSnapshots gives no such event
+// for this pair, because 6.1.0 has us-core-21 as the registry knows it, so the event is written out
+// here.
 test("an invariant event that is marked as not supported is not evaluated", () => {
   const notSupported: Change = { type: "INVARIANT_ADDED", key: "us-core-21", elementId: ROOT, supported: false };
   expect(classOf(notSupported, [[REQ, "APPLICABLE"]])).toBe("NOT_EVALUATED");

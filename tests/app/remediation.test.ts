@@ -26,18 +26,18 @@ const PROJECT_ID = "10000";
 const MISSING_HASH = hashJson(CASE_T.artifactMissing);
 const FIXED_HASH = hashJson(CASE_T.artifactFixed);
 
-// The times of a test. A create begins at START, and the plan's tests go on 61 seconds later.
+// The times of a test. A create begins at START, and the tests go on 61 seconds later.
 const START = "2026-12-12T03:00:00.000Z";
 const JUST_BEFORE_A_MINUTE_LATER = "2026-12-12T03:00:59.999Z";
 const A_MINUTE_LATER = "2026-12-12T03:01:00.000Z";
 const SIXTY_ONE_SECONDS_LATER = "2026-12-12T03:01:01.000Z";
 
-// Messages for createRemediation and recovery.
+// The texts of createRemediation.
 const ALREADY_BEING_CREATED = "A work item is already being created for this finding.";
 const CHANGED_MEANWHILE = "The finding changed while the work item was being prepared. Reload and try again.";
 const NEEDS_NO_ACTION = "Only findings that need action can get a work item.";
 const OTHER_RULES = "Re-import this assessment to use the current rules.";
-// For the log only; the resolver answers CONFLICT with the concurrency message.
+// For the log only; the resolver answers CONFLICT with its own text.
 const NO_WORK_ITEM_TO_CHECK = "This finding has no work item to check again.";
 const stillWaiting = (retryNotBefore: string): string => `ContextGuard is still waiting for Jira search to catch up. Check again after ${retryNotBefore}.`;
 const notConfirmed = (retryNotBefore: string): string => `We could not confirm whether a work item was created. Check again after ${retryNotBefore}.`;
@@ -99,7 +99,7 @@ async function sampleIn(repo: Repository, versions = CURRENT_VERSIONS): Promise<
       keys += 1;
       return String(keys).padStart(12, "0");
     },
-    // This case is tested through the resolver, which logs what is noted here.
+    // The note of an unsaved outcome is tested through the resolver, which logs what is noted here.
     noteUnsavedOutcome: (failure) => {
       throw new Error(`no test of this file leaves an outcome unsaved: ${String(failure)}`);
     },
@@ -121,8 +121,8 @@ async function sampleIn(repo: Repository, versions = CURRENT_VERSIONS): Promise<
   };
 }
 
-// The finding of case-t after a check of its current revision, which has no
-// dosage instruction: CONFLICT. wrapped stands between createRemediation and the repository.
+// The finding of case-t after a check of its current revision, which has no dosage instruction:
+// CONFLICT. wrapped stands between createRemediation and the repository.
 async function conflictOfCaseT(open: OpenRepository, wrapped: (repo: Repository) => Repository = (repo) => repo): Promise<Scene> {
   const scene = await sampleIn(wrapped(await open()));
   const checked = await runCheck(scene.deps, scene.findingId, ACTOR);
@@ -167,10 +167,10 @@ function forgetCalls(jira: FakeJira): void {
   jira.calls.length = 0;
 }
 
-// What a check of the fixed revision leaves when it stops before it writes the finding (R03): the
+// What a check of the fixed revision leaves when it stops before it writes the finding: the
 // artifact, the run, the evidence and the assessment are stored, and the record of the finding is
-// as it was. The live verdict is then VERIFIED, for the fixed revision.
-// Another revision of case-t that still has no dosage instruction, so the conflict stays.
+// as it was. The live verdict is then VERIFIED, for the fixed revision. Another revision of case-t
+// that still has no dosage instruction, so the conflict stays.
 const SECOND_DRAFT = medicationRequest({ intent: "order", note: [{ text: "Synthetic: second draft" }] });
 
 async function checkThatStopsBeforeTheFinding({ deps, findingId }: Scene, repo: Repository, revision: unknown): Promise<void> {
@@ -178,7 +178,7 @@ async function checkThatStopsBeforeTheFinding({ deps, findingId }: Scene, repo: 
   expect(await rejectionOf(runCheck(stopping, findingId, ACTOR, revision))).toEqual(new Error("synthetic crash"));
 }
 
-// IMP-08: every test runs with the repository in memory and with the one over KVS.
+// Every test runs with the repository in memory and with the one over KVS.
 const REPOSITORIES: { name: string; open: OpenRepository }[] = [
   { name: "MemoryRepository", open: () => Promise.resolve(new MemoryRepository()) },
   { name: "KvsRepository", open: () => openKvsRepository(fakeKv(), PROJECT_ID, seqGen()) },
@@ -200,7 +200,7 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
       // The binding that the issue property holds.
       binding: { findingId, correlationKey: "000000000001", artifactHash: MISSING_HASH },
     });
-    // createdAt. In the canonical form.
+    // The field createdAt, in the canonical form.
     expect(await remediationOf(scene)).toEqual({
       state: "CREATED",
       correlationKey: "000000000001",
@@ -211,8 +211,8 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
     });
   });
 
-  // A check closes a work item when it ran after the work item was created, so the time of
-  // the work item is the one at which Jira had answered, not the one at which the create began.
+  // A check closes a work item when it ran after the work item was created, so the time of the work
+  // item is the one at which Jira had answered, not the one at which the create began.
   test("a work item is created at the time at which Jira had answered", async () => {
     const scene = await conflictOfCaseT(open);
     const { jira, deps, findingId, setNow } = scene;
@@ -241,7 +241,6 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
     expect(jira.created).toHaveLength(1);
   });
 
-  // AT11.
   test("ambiguous create, issue exists", async () => {
     const scene = await conflictOfCaseT(open);
     const { jira, deps, findingId, setNow } = scene;
@@ -323,7 +322,7 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
     expect(jira.created).toHaveLength(0);
   });
 
-  // The plan's "t < retryNotBefore": at the time itself the search runs.
+  // The rule is "t < retryNotBefore": at the time itself the search runs.
   test("at retryNotBefore itself the label is searched for", async () => {
     const scene = await conflictOfCaseT(open);
     const { jira, deps, findingId, setNow } = scene;
@@ -391,9 +390,9 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
     expect(await remediationOf(scene)).toMatchObject({ state: "CREATED", correlationKey: "000000000002" });
   });
 
-  // A refusal says that the try that got it made no issue. It says nothing about an
-  // earlier try with the same key, so the work item stays one whose outcome is not known, with its
-  // key, and the issue of the earlier try is found by it.
+  // A refusal says that the try that got it made no issue. It says nothing about an earlier try
+  // with the same key, so the work item stays one whose outcome is not known, with its key, and the
+  // issue of the earlier try is found by it.
   test.each<{ name: string; firstTry: (scene: Scene) => Promise<string> }>([
     {
       name: "a create that Jira answered with 504 after it made the issue",
@@ -411,8 +410,8 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
         return "0123456789ab";
       },
     },
-    // The issue of the first try is bound to the revision
-    // that the artifact had then, so that revision stays with the key.
+    // The issue of the first try is bound to the revision that the artifact had then, so that
+    // revision stays with the key.
     {
       name: "a create that Jira answered with 504 after it made the issue, for a revision that the artifact has left since",
       firstTry: async ({ jira, deps, findingId }) => {
@@ -465,8 +464,8 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
     expect(await remediationOf(scene)).toMatchObject({ state: "UNCERTAIN", correlationKey: "000000000001" });
   });
 
-  // The set is DEFINITE_REJECTION_STATUSES ({400}) unless the
-  // caller gives one. A failure that is no JiraError says nothing about what Jira did.
+  // The set is DEFINITE_REJECTION_STATUSES ({400}) unless the caller gives one. A failure that is
+  // no JiraError says nothing about what Jira did.
   test.each<{ name: string; rejectionStatuses: ReadonlySet<number> | undefined; failure: Error; state: string | undefined }>([
     { name: "status 400 and the set of the adapter", rejectionStatuses: undefined, failure: new JiraError(400, "synthetic refusal"), state: undefined },
     { name: "status 400 and a set without it", rejectionStatuses: new Set([422]), failure: new JiraError(400, "synthetic refusal"), state: "UNCERTAIN" },
@@ -487,8 +486,8 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
     }
   });
 
-  // A pickIssueTypeId that fails does so after PENDING_CREATE was written, and is
-  // treated like any other failure of the create.
+  // A pickIssueTypeId that fails does so after PENDING_CREATE was written, and is treated like any
+  // other failure of the create.
   test.each<{ status: number; state: string | undefined }>([
     { status: 400, state: undefined },
     { status: 503, state: "UNCERTAIN" },
@@ -546,8 +545,8 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
     expect(jira.created).toHaveLength(1);
   });
 
-  // The search is for the binding of the stored work item, so an issue that has the label
-  // and the binding of another artifact revision is not the issue of this create.
+  // The search is for the binding of the stored work item, so an issue that has the label and the
+  // binding of another artifact revision is not the issue of this create.
   test("stale pending is not linked to an issue with its label and another artifact revision", async () => {
     const scene = await conflictOfCaseT(open);
     const { jira, deps, findingId } = scene;
@@ -562,13 +561,12 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
     expect(jira.calls).toEqual(["findIssuesByLabel 10000 cg-0123456789ab"]);
   });
 
-  // Decided 12 Dec : the call does not say that a
-  // work item was created while the stored state says that the create is under way,
-  // and it does not give the failure of the write as the outcome either. The outcome is open
-  // until the label links the issue, from the time at which the create began and the timeout.
-  // Who creates an issue cannot always see it (issue security), so
-  // the text names the label and never the key.
-  // The time moves while Jira creates the issue, so that the two times cannot be mistaken.
+  // The call does not say that a work item was created while the stored state says that the create
+  // is under way, and it does not give the failure of the write as the outcome either. The outcome
+  // is open until the label links the issue, from the time at which the create began and the
+  // timeout. There is no exception here: who creates an issue cannot always see it (issue
+  // security), so the text names the label and never the key. The time moves while Jira creates the
+  // issue, so that the two times cannot be mistaken.
   test("CREATED persistence failure is recovered by label", async () => {
     let failed = false;
     const scene = await conflictOfCaseT(open, (repo) => ({
@@ -638,7 +636,6 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
     expect(await remediationOf(scene)).toEqual(stored);
   });
 
-  // AT12.
   test("Done does not resolve the finding", async () => {
     const { jira, deps, findingId } = await conflictOfCaseT(open);
     const issue = await createRemediation(deps, PROJECT_ID, findingId, ACTOR);
@@ -650,8 +647,8 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
     expect(state?.finding.remediation?.state).toBe("CREATED");
   });
 
-  // The finding is read again after PENDING_CREATE is written and
-  // before Jira is asked for anything.
+  // The finding is read again after PENDING_CREATE is written and before Jira is asked for
+  // anything.
   test.each<{ name: string; change: (scene: Scene, repo: Repository) => Promise<void> }>([
     {
       name: "the artifact has another revision, which still conflicts",
@@ -698,9 +695,9 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
     expect(after?.revision).toBe((before?.revision ?? 0) + 2);
   });
 
-  // A try with the key of an earlier one never takes the work
-  // item away, whatever ends it. The earlier try may have made an issue, so when the guard cancels the
-  // second try the outcome is open again, with the key and the revision of the first.
+  // A try with the key of an earlier one never takes the work item away, whatever ends it. The
+  // earlier try may have made an issue, so when the second try is cancelled the outcome is open
+  // again, with the key and the revision of the first.
   test.each<{ name: string; earlier: Remediation }>([
     {
       name: "a work item whose outcome is not known",
@@ -746,8 +743,8 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
     expect(jira.created.map((issue) => issue.key)).toEqual(["MHI-1"]);
   });
 
-  // A change while Jira creates the issue ends in CREATED for the
-  // revision that the work item was prepared for.
+  // A change while Jira creates the issue ends in CREATED for the revision that the work item was
+  // prepared for.
   test("a change of the artifact while Jira creates the issue leaves a work item for the earlier revision", async () => {
     const scene = await conflictOfCaseT(open);
     const { repo, jira, deps, findingId } = scene;
@@ -765,9 +762,9 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
     expect((await getFindingState(deps, findingId))?.state.live.artifactHash).toBe(FIXED_HASH);
   });
 
-  // A check by the CI gate writes a new revision of the finding, with its
-  // verdict and history, and keeps the remediation that it found. The outcome of the try is then
-  // written onto that revision, while it still holds this try, and the check stays as it is.
+  // A check by the CI gate writes a new revision of the finding, with its verdict and history, and
+  // keeps the remediation that it found. The outcome of the try is then written onto that revision,
+  // while it still holds this try, and the check stays as it is.
   test("a check by the CI pipeline between PENDING_CREATE and the create takes the try away on the revision of the check, and keeps its verdict and history", async () => {
     let afterPending: () => Promise<void> = () => Promise.resolve();
     const scene = await conflictOfCaseT(open, (repo) => ({
@@ -847,9 +844,9 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
     expect(after?.history.at(-1)).toMatchObject({ actor: CI.accountId, verdict: "VERIFIED", trigger: "CHECK" });
   });
 
-  // a create writes the finding twice, as PENDING_CREATE and as CREATED. A finding
-  // that has one revision left is refused before Jira is asked, because the issue would exist
-  // and no revision would be left to name it.
+  // A create writes the finding twice, as PENDING_CREATE and as CREATED. A finding that has one
+  // revision left is refused before Jira is asked, because the issue would exist and no revision
+  // would be left to name it.
   test.each<{ revision: number; outcome: string }>([
     { revision: 298, outcome: "CREATED" },
     { revision: 299, outcome: "refused" },
@@ -875,9 +872,8 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
     }
   });
 
-  // "Check again" asks with recoverOnly. Such a call never creates an issue, whatever
-  // else it says: a finding that has no work item is refused, as one that changed under the caller
-  // is.
+  // "Check again" asks with recoverOnly. Such a call never creates an issue, whatever else it says:
+  // a finding that has no work item is refused, as one that changed under the caller is.
   test.each([{ recoverOnly: true }, { recoverOnly: true, confirmCreateAnyway: true }])(
     "a call that only recovers refuses a finding without a work item, and asks Jira for nothing ($confirmCreateAnyway)",
     async (opts) => {
@@ -958,7 +954,6 @@ describe.each(REPOSITORIES)("with $name", ({ open }) => {
     expect(jira.created).toHaveLength(2);
   });
 
-
   test("an assessment that was made under other rules gets no work item", async () => {
     const scene = await sampleIn(await open(), { ...CURRENT_VERSIONS, registry: "0.9.0" });
     const { jira, deps, findingId } = scene;
@@ -983,8 +978,8 @@ function bytesOf(value: unknown): number {
   return new TextEncoder().encode(JSON.stringify(value)).length;
 }
 
-// The record that a create would store if Jira named the issue with the longest id
-// and key that the adapter takes, 19 digits and a project key of 10 characters with 19 digits.
+// The record that a create would store if Jira named the issue with the longest id and key that the
+// adapter takes, 19 digits and a project key of 10 characters with 19 digits.
 function createdWithTheLongestIssue(finding: Finding): Finding {
   const longest: Remediation = {
     state: "CREATED",
@@ -997,9 +992,9 @@ function createdWithTheLongestIssue(finding: Finding): Finding {
   return { ...finding, remediation: longest, revision: finding.revision + 2 };
 }
 
-// A history entry that names 18 evidence records, which the earlier limits let one artifact
-// have. The repository holds a finding to its schema and to the size of a value, not to the limits
-// of an import.
+// A history entry that names 18 evidence records, which earlier limits let one artifact have. The
+// repository holds a finding to its schema and to the size of a value, not to the limits of an
+// import.
 function largeEntryOf(finding: Finding, index: number): HistoryEntry {
   const minute = String(Math.floor(index / 60)).padStart(2, "0");
   const second = String(index % 60).padStart(2, "0");
@@ -1035,10 +1030,9 @@ async function caseTGrownTo({ repo, findingId }: Scene, bytes: number, sizeOf: (
   return grown;
 }
 
-// What the create writes last is the largest record of the three, and
-// its size is known but for the id and the key of the issue. So the record is measured with the
-// longest of both before the first write and before Jira is asked: an issue that the finding can
-// never name is not created.
+// What the create writes last is the largest record of the three, and its size is known but for the
+// id and the key of the issue. So the record is measured with the longest of both before the first
+// write and before Jira is asked: an issue that the finding can never name is not created.
 test.each<{ name: string; bytes: number; sizeOf: (finding: Finding) => number; outcome: "CREATED" | "refused" }>([
   // PENDING_CREATE fits, and CREATED does not with any id.
   { name: "a finding of 229,791 bytes", bytes: 229_791, sizeOf: bytesOf, outcome: "refused" },
@@ -1088,9 +1082,8 @@ function tickingClock(): () => string {
   };
 }
 
-// F49, with the work item that createRemediation makes.
-// tests/app/revalidate.test.ts has the same run with a CREATED remediation that the test wrote
-// through the repository.
+// F49, with the work item that createRemediation makes. tests/app/revalidate.test.ts has the same
+// run with a CREATED remediation that the test wrote through the repository.
 describe.each(REPOSITORIES)("with $name", ({ open }) => {
   test("F49: fixed, missing, createRemediation, fixed again: the third run uses the evidence of the first, is a run of its own, and closes the work item", async () => {
     const scene = await sampleIn(await open());

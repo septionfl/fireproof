@@ -6,13 +6,13 @@ import { EXPLANATIONS, VERDICT_LABELS } from "../../src/engine/explain";
 import { GROUP_LABELS } from "../../src/engine/group";
 import { ASSURANCE_AGENT } from "../../src/frontend/labels";
 
-// The manifest is read as text. The prompt of the agent is a literal block,
-// so a label or an explanation that is in it is in the file character for character.
+// The manifest is read as text. The prompt of the agent is a literal block, so a label or an
+// explanation that is in it is in the file character for character.
 const manifest = readFileSync(new URL("../../manifest.yml", import.meta.url), "utf8");
 const lines = manifest.split("\n");
 
-// The glossary is the three tables of the engine, copied word for
-// word. A code and its text are on one line, so a text under the wrong code is found too.
+// The glossary is the three tables of the engine, copied word for word. A code and its text are on
+// one line, so a text under the wrong code is found too.
 test.each([
   { table: "verdict", entries: Object.entries(VERDICT_LABELS) },
   { table: "group", entries: Object.entries(GROUP_LABELS) },
@@ -21,7 +21,7 @@ test.each([
   expect(entries.filter(([code, text]) => !lines.some((line) => line.includes(code) && line.includes(text)))).toEqual([]);
 });
 
-test("the prompt has the sentences of the plan, and the name that was decided for the agent", () => {
+test("the prompt has its fixed sentences, and the name of the agent", () => {
   // Decided 14 Dec: the first sentence has the name of the agent, which Forge holds to 30 characters.
   expect(manifest).toContain("You are ContextGuard Assurance Agent. You explain ContextGuard results; you never decide them.");
   expect(manifest).not.toContain("Assurance Assistant");
@@ -36,9 +36,9 @@ test("the prompt has the sentences of the plan, and the name that was decided fo
   expect(manifest).toContain('SIMULATED: "simulated evidence from the demo data"');
 });
 
-// The agent passes a project key that the user named, calls the action without one otherwise,
-// and asks only when the action says that it knows no project. Decided 14 Dec: a key that stands
-// beside another question is not asked for a second time.
+// The agent passes a project key that the user named, calls the action without one otherwise, and
+// asks only when the action says that it knows no project. Decided 14 Dec: a key that stands beside
+// another question is not asked for a second time.
 test("the prompt says when the agent asks for the Jira project key, and that a key anywhere in a message is not asked for again", () => {
   expect(manifest).toContain("If the user names a Jira project key anywhere in a message, also next to another question, pass it as projectKey and do not ask for it again.");
   expect(manifest).toContain("If the action answers that no Jira project is known, ask the user for the Jira project key");
@@ -60,14 +60,14 @@ test("the prompt gives versions to a finding of the published specification only
 });
 
 // Decided 14 Dec: a custom specification is named with the note that the page of the app gives
-// it (AUD-12), and it has no version in the answer of the action either.
+// it, and it has no version in the answer of the action either.
 test("the prompt names a custom specification with the note that its source is not verified, and gives it no version", () => {
   expect(manifest).toContain('For a finding whose specLabel is CUSTOM, say "a custom specification (source not verified)" and give no version.');
 });
 
-// Decided 14 Dec, after a try in Rovo Chat: for a project that was not found the agent did not
-// suggest opening ContextGuard. The one answer that is followed by a question, not by the
-// suggestion, is the one asking for a project key.
+// After a try in Rovo Chat: for a project that was not found the agent did not suggest opening
+// ContextGuard. The one answer that is followed by a question, not by the suggestion, is the one
+// for a call that names no project.
 test("the prompt ends every error with the suggestion to open ContextGuard, except the one that asks for a project", () => {
   expect(manifest).toContain("If the action returns an error or no assessment, say so and suggest opening ContextGuard in the Jira project.");
   expect(manifest).toContain(
@@ -75,16 +75,16 @@ test("the prompt ends every error with the suggestion to open ContextGuard, exce
   );
 });
 
-// The prompt holds the answer of the agent to what the action gives, in the sentences
-// that the UI quotes, word for word.
+// The prompt holds the answer of the agent to what the action gives, in fixed sentences, word for
+// word.
 test("the prompt holds an answer to the latest result of the action and the glossary", () => {
   expect(lines).toContain(
     "        Answer only from the latest action result and the glossary below. If the requested information is absent, say that ContextGuard does not provide it. Do not fill gaps using general knowledge, earlier project results, or assumptions.",
   );
 });
 
-// A work item can be Done and not be counted, for one that was made for an earlier
-// revision of its artifact. The finding says which it is.
+// A work item can be Done and not be counted, for one that was made for an earlier revision of its
+// artifact. The finding says which it is.
 test("the prompt calls a work item Done in Jira but not verified only for a finding that the action marks", () => {
   expect(manifest).toContain('Call a work item "Done in Jira but not verified" only when doneInJiraNotVerified is true for its finding.');
 });

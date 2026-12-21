@@ -78,14 +78,14 @@ function shortHash(hash: string): string {
 
 type Props = {
   findingId: string;
-  // The write that is under way, which App keeps while this screen comes and goes. It
-  // is the one write of the app.
+  // The write that is under way, which App keeps while this screen comes and goes. It is the one
+  // write of the app.
   operations: Writes;
 };
 
-// The screen is mounted anew for another finding, so it starts as loading each time. Every
-// call of the screen is sent by its guard, which is here and so stays while a reading that failed
-// has its message in the place of the finding.
+// The screen is mounted anew for another finding, so it starts as loading each time. Every call of
+// the screen is sent by its guard, which is here and so stays while a reading that failed has its
+// message in the place of the finding.
 export function FindingDetail({ findingId, operations }: Props) {
   const guard = useFindingGuard(findingId, operations);
   const { view } = guard.drawn;
@@ -105,8 +105,7 @@ export function FindingDetail({ findingId, operations }: Props) {
 
 type PageProps = { view: FindingView; guard: FindingGuard };
 
-// UI spec §3.5: the panel of the decision, and then the sections,
-// which have no button of an action.
+// The panel of the decision, and then the sections, which have no button of an action.
 function PageOfFinding({ view, guard }: PageProps) {
   const { row, live, spec } = view;
 
@@ -118,7 +117,7 @@ function PageOfFinding({ view, guard }: PageProps) {
         {row.elementId} on artifact revision {shortHash(live.artifactHash)}
       </Text>
       <Heading size="small">Rule</Heading>
-      {/* UI spec §4.1: the line says what the cardinality means. The engine words the rule. */}
+      {/* The line says what the cardinality means. The engine words the rule. */}
       <Stack space="space.050">
         <Text>
           {specPrefix(spec.label)} {spec.sourceVersion}: {ruleText(live.sourceConstraint, describeConstraint(live.sourceConstraint))}
@@ -151,27 +150,26 @@ function PageOfFinding({ view, guard }: PageProps) {
   );
 }
 
-// UI spec §3.1: the border of the panel is the one of a card of the summary ("radius.large",
-// where the spec has a radius that @forge/react 12.6.1 does not offer). Its width keeps the lines
-// of the explanation short.
+// The border of the panel is the one of a card of the summary ("radius.large", since @forge/react
+// 12.6.1 has no radius "border.radius.200"). Its width keeps the lines of the explanation short.
 const PANEL = xcss({ borderColor: "color.border", borderWidth: "border.width", borderStyle: "solid", borderRadius: "radius.large", padding: "space.200", maxWidth: "760px" });
 
-// UI spec §3.2: the one button of the page that is primary is the action of the next step.
+// The one button of the page that is primary is the action of the next step.
 function appearanceOf(action: FindingAction, recommended: FindingAction | undefined): "primary" | "default" {
   return action === recommended ? "primary" : "default";
 }
 
-// UI spec §3: the panel of the decision is the first thing of a finding: the verdict, the claim,
-// the explanation, the next step, and every button that acts on the finding. A button is there and
-// waits under the conditions that it had in its section; the panel changes where it
-// stands and which one is primary.
+// The panel of the decision is the first thing of a finding: the verdict, the claim, the
+// explanation, the next step, and every button that acts on the finding. A button is there and
+// waits under the conditions that it had in its section; the panel changes where it stands and
+// which one is primary.
 function Decision({ view, guard }: PageProps) {
   const { row, live, recovery } = view;
   const { drawn } = guard;
   const finding = { verdict: row.verdict, workItem: row.workItem, hasRecovery: recovery !== undefined, offersCreate: offersCreate(view), offersCheck: offersCheck(view) };
   const recommended = recommendedAction(finding);
   // What the resolver refused of "Create work item". With an open outcome the answer is the one of
-  // the recovery, which says it in the section of the work item (UI spec §3.4).
+  // the recovery, which says it in the section of the work item.
   const createFailure = recovery === undefined ? drawn.workItemFailure : undefined;
 
   return (
@@ -238,7 +236,7 @@ function Decision({ view, guard }: PageProps) {
                 </Button>
               )}
             </ButtonGroup>
-            {/* UI spec §3.1: why the buttons wait, in the place of the spinner of each button. */}
+            {/* Why the buttons wait, in the place of the spinner of each button. */}
             {!isIdle(drawn) && (
               <>
                 <Spinner />
@@ -271,15 +269,14 @@ function evidenceRowOf(record: EvidenceRecord, targetHash: string) {
       { key: "revision", content: shortHash(record.artifactHash) },
       { key: "rule", content: record.specHash === targetHash ? "target" : "source" },
       { key: "evaluator", content: `${record.evaluator.name} ${record.evaluator.version}` },
-      // UI spec §4.2: every time that the screen shows is the one of the reader.
+      // Every time that the screen shows is the one of the reader.
       { key: "recorded", content: formatTime(record.createdAt) },
     ],
   };
 }
 
 // The history is newest first, and an entry is added only at its end, so the time and the place
-// from the end name an entry. The CI gate is no user, so its entries name it
-// in words.
+// from the end name an entry. The CI gate is no user, so its entries name it in words.
 function historyRowOf(entry: HistoryEntry, index: number, history: readonly HistoryEntry[]) {
   const label = VERDICT_LABELS[entry.verdict];
   return {
@@ -295,11 +292,10 @@ function historyRowOf(entry: HistoryEntry, index: number, history: readonly Hist
 }
 
 // The modal of "Update artifact and revalidate", whose field starts with the artifact as it is
-// stored. What the modal sends is the text of its own field. The page reads the finding
-// again after a check that was refused, while the modal is open. So the modal is drawn for its
-// session and not for the view: it stays, with what was refused, when the view of that reading no
-// longer offers a revalidation, and its Revalidate then waits (as The earlier guard has it for the
-// confirmation of "Create anyway").
+// stored. What the modal sends is the text of its own field. The finding is read again after a
+// check that was refused, while the modal is open. So the modal is drawn for its session and not
+// for the view: it stays, with what was refused, when the view of that reading no longer offers a
+// revalidation, and its Revalidate then waits (as for the confirmation of "Create anyway").
 function RevalidationModal({ view, guard }: PageProps) {
   const { drawn } = guard;
   const modal = drawn.session?.kind === "REVALIDATION" ? drawn.session : undefined;
@@ -331,8 +327,8 @@ function RevalidationModal({ view, guard }: PageProps) {
                 name="artifactRevision"
                 isMonospaced
                 minimumRows={10}
-                // The text that the modal began with, also when the finding is read
-                // again while it is open.
+                // I1: the text that the modal began with, also when the finding is read again while
+                // it is open.
                 defaultValue={modal.startText}
                 onChange={(event) => {
                   const value: unknown = event.target.value;
@@ -377,10 +373,9 @@ function RevalidationModal({ view, guard }: PageProps) {
   );
 }
 
-// The two texts are for a work item that is known, of a finding whose evidence is valid
-// again. closedByCheckAfterWorkItem is there for such a work item and for no other.
-// What the check resolves is the finding. ContextGuard changes no status in Jira, and
-// the text says so.
+// The two texts are for a work item that is known, of a finding whose evidence is valid again.
+// closedByCheckAfterWorkItem is there for such a work item and for no other. What the check
+// resolves is the finding. ContextGuard changes no status in Jira, and the text says so.
 function resolutionText(view: FindingView): string | undefined {
   if (view.closedByCheckAfterWorkItem === undefined || verdictGroup(view.row.verdict) !== "STILL_VALID") {
     return undefined;
@@ -391,14 +386,14 @@ function resolutionText(view: FindingView): string | undefined {
 }
 
 // More than one issue with the label is an error. The resolver answers CONFLICT for it as for an
-// open outcome, so it is known by its text, which is the plan's.
+// open outcome, so it is known by its text.
 function isMultipleMatch(recovery: Recovery, failure: string | undefined): boolean {
   return failure === `More than one work item has label ${recovery.label}. Delete the duplicates in Jira, then choose Check again.`;
 }
 
-// The work item of the finding, and the recovery of one whose outcome is open. UI spec §3.6: the
-// section is always there, and says so when the finding has no work item. "Create work item" and
-// what the resolver refused of it are in the panel (§3.1).
+// The work item of the finding, and the recovery of one whose outcome is open. The section is
+// always there, and says so when the finding has no work item. "Create work item" and what the
+// resolver refused of it are in the panel.
 function WorkItem({ view, guard }: PageProps) {
   const { row, recovery } = view;
   const { workItem } = row;
@@ -439,7 +434,7 @@ function WorkItem({ view, guard }: PageProps) {
             )}
           </>
         )}
-        {/* The plan gives the text of a work item whose status Jira does not give. The other states
+        {/* A work item whose status Jira does not give has a text of its own. The other states
         come with a recovery; without one they have their texts of the table. */}
         {recovery === undefined && typeof workItem === "string" && workItem !== "NONE" && (
           <Text>{workItem === "UNAVAILABLE" ? "Work item unavailable" : workItemText(workItem)}</Text>
@@ -463,8 +458,8 @@ type OpenOutcomeProps = {
   guard: FindingGuard;
 };
 
-// The recovery of a work item whose outcome is open, for PENDING_CREATE and for UNCERTAIN.
-// Until retryNotBefore its buttons wait, and the time is shown as the local one.
+// The recovery of a work item whose outcome is open, for PENDING_CREATE and for UNCERTAIN. Until
+// retryNotBefore its buttons wait, and the time is shown as the local one.
 function OpenOutcome({ view, recovery, lastAnswer, guard }: OpenOutcomeProps) {
   const [now, setNow] = useState(() => new Date().toISOString());
   const { drawn } = guard;
@@ -487,8 +482,8 @@ function OpenOutcome({ view, recovery, lastAnswer, guard }: OpenOutcomeProps) {
     };
   }, [canAct, hasTimeCome]);
 
-  // The message has "Creating…" before the text of the plan; here it is said of a create that is under
-  // way, and not of one whose outcome is uncertain.
+  // "Creating…" is said here of a create that is under way, and not of one whose outcome is
+  // uncertain.
   const waitingText = `${recovery.state === "PENDING_CREATE" ? "Creating… " : ""}You can check again after ${new Date(recovery.retryNotBefore).toLocaleTimeString()}`;
 
   return (
@@ -503,7 +498,7 @@ function OpenOutcome({ view, recovery, lastAnswer, guard }: OpenOutcomeProps) {
       {canAct && (
         <Inline space="space.100" alignBlock="center">
           <ButtonGroup>
-            {/* UI spec §3.4: with an open outcome this is the action that the panel names. */}
+            {/* With an open outcome this is the action that the panel names. */}
             <Button
               appearance="primary"
               isDisabled={!isIdle(drawn) || !offersCheckAgain(view, now)}
@@ -552,7 +547,7 @@ function OpenOutcome({ view, recovery, lastAnswer, guard }: OpenOutcomeProps) {
                 Cancel
               </Button>
               {/* The create that is confirmed is sent from here and from nowhere else.
-                  The question closes with it. The guard confirms for
+                  The question closes with it. I3: the guard confirms for
                   the question that is open, and for a view that still offers the create. */}
               <Button
                 appearance="primary"

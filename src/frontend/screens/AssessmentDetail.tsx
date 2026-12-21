@@ -34,8 +34,8 @@ const FINDINGS_HEAD = {
   ],
 };
 
-// UI spec §2.1: the border of a card of the summary.
-// @forge/react 12.6.1 has no radius "border.radius.200", so the radius is "radius.large".
+// The border of a card of the summary. Version 12.6.1 of @forge/react has no radius
+// "border.radius.200", so the radius is "radius.large".
 const CARD = xcss({ borderColor: "color.border", borderWidth: "border.width", borderStyle: "solid", borderRadius: "radius.large", padding: "space.150" });
 
 type Props = { assessmentId: string; onInspect: (findingId: string) => void };
@@ -71,7 +71,7 @@ export function AssessmentDetail({ assessmentId, onInspect }: Props) {
 
 function PageOfAssessment({ page, onInspect }: { page: AssessmentPage; onInspect: (findingId: string) => void }) {
   const [filter, setFilter] = useState<Filter>("ALL");
-  // UI spec §2.3: the rows that the filter leaves, with what needs the reader first.
+  // The rows that the filter leaves, with what needs the reader first.
   const shown = displayOrder(page.findings.filter((finding) => filter === "ALL" || verdictGroup(finding.verdict) === filter));
 
   return (
@@ -83,7 +83,7 @@ function PageOfAssessment({ page, onInspect }: { page: AssessmentPage; onInspect
           <Lozenge>{SPEC_LOZENGES[spec.label]}</Lozenge>
         </Inline>
       ))}
-      {/* UI spec §2.1: the number stands before its label, so that a card is read as
+      {/* The number stands before its label, so that a card is read as
       "3 Evidence still valid". */}
       <Inline space="space.150" shouldWrap>
         {SUMMARY_GROUPS.map((group) => (
@@ -118,8 +118,8 @@ function PageOfAssessment({ page, onInspect }: { page: AssessmentPage; onInspect
   );
 }
 
-// The number, or the text that Jira gave no status. UI spec §2.2: a number above zero is a warning,
-// and zero is a quiet line.
+// The number, or the text that Jira gave no status. A number above zero is a warning, and zero is a
+// quiet line.
 function DoneNotVerified({ count }: { count: AssessmentPage["jiraDoneNotVerified"] }) {
   if (count === "UNAVAILABLE") {
     return <Text>{JIRA_STATUS_UNAVAILABLE}</Text>;
@@ -134,8 +134,8 @@ function DoneNotVerified({ count }: { count: AssessmentPage["jiraDoneNotVerified
   );
 }
 
-// UI spec §2.4: the path breaks after a dot in this cell alone, so that a long claim does not widen
-// the table. A claim that has a name shows it, with the path below it.
+// The path breaks after a dot in this cell alone, so that a long claim does not widen the table. A
+// claim that has a name shows it, with the path below it.
 function claimCell(elementId: string) {
   const name = claimName(elementId);
   const path = breakableClaim(elementId);
@@ -178,7 +178,7 @@ function rowOf(finding: FindingRow, onInspect: (findingId: string) => void) {
   };
 }
 
-// The plan has "<label>: <n> change events" with a list that folds. UI Kit has no component that
+// The line is "<label>: <n> change events", over a list that folds. UI Kit has no component that
 // folds, so the line is a button that shows and hides the list.
 function ChangeEvents({ label, events }: { label: string; events: AssessmentPage["changeGroups"][ChangeClass] }) {
   const [isOpen, setIsOpen] = useState(false);

@@ -17,8 +17,8 @@ import { seqGen } from "../helpers/generation-ids";
 import { jsonKv } from "../helpers/json-kv";
 import { kvWithSetHook, observedKv } from "../helpers/observed-kv";
 
-// Every key starts with v1:p:{projectId}:g{generation}:, and the generation is kept
-// outside that prefix. A project whose generation key was never written is in "initial".
+// Every key starts with v1:p:{projectId}:g{generation}:, and the generation is kept outside that
+// prefix. A project whose generation key was never written is in "initial".
 const GENERATION_KEY = "v1:p:10000:generation";
 const INITIAL = "v1:p:10000:ginitial:";
 const FIRST_RESET = "v1:p:10000:g00000000000000000000000000000001:";
@@ -43,7 +43,7 @@ async function expectLimitError(attempt: Promise<unknown>, message: string): Pro
   expect(rejection).toHaveProperty("message", message);
 }
 
-test("every record is stored under the key that the plan gives it", async () => {
+test("every record is stored under the key of its kind", async () => {
   const kv = fakeKv();
   const repo = await openRequest(kv);
   await repo.putSpec(specSnapshot("spec-1"));
@@ -70,7 +70,7 @@ test("every record is stored under the key that the plan gives it", async () => 
   expect(await kv.get(`${INITIAL}checkruns:f_1:head`)).toBe(1);
 });
 
-// Plan refinement 40: each revision has a key of its own and is never written over.
+// Each revision has a key of its own and is never written over.
 test("a new revision is written beside the earlier one, and the head points at it", async () => {
   const kv = fakeKv();
   const repo = await openRequest(kv);
@@ -84,7 +84,7 @@ test("a new revision is written beside the earlier one, and the head points at i
   expect(await kv.get(`${INITIAL}log:findings:a_1:2`)).toBeUndefined();
 });
 
-test("R01: a writer that is behind cannot put the state back", async () => {
+test("a writer that is behind cannot put the state back", async () => {
   const kv = fakeKv();
   const writer = await openRequest(kv);
   const first = await writer.putFinding(finding("f_1"), null);
@@ -101,7 +101,7 @@ test("R01: a writer that is behind cannot put the state back", async () => {
   expect((await (await openRequest(kv)).getFinding("f_1"))?.revision).toBe(3);
 });
 
-test("R02: a revision 1 without a head, as a crash leaves it, is found and can be updated", async () => {
+test("a revision 1 without a head, as a crash leaves it, is found and can be updated", async () => {
   const kv = fakeKv();
   await kv.set(`${INITIAL}finding:f_1:r:1`, { ...finding("f_1"), revision: 1 });
 
@@ -111,7 +111,7 @@ test("R02: a revision 1 without a head, as a crash leaves it, is found and can b
   expect((await (await openRequest(kv)).getFinding("f_1"))?.revision).toBe(2);
 });
 
-// V12-13: there is no read repair.
+// There is no read repair.
 test("reading writes nothing", async () => {
   const store = fakeKv();
   const writer = await openRequest(store);
@@ -155,7 +155,7 @@ test("a log entry without a record, as a crash leaves it, is not listed, and the
   expect(await (await openRequest(kv)).listFindings("a_1")).toHaveLength(1);
 });
 
-test("R04: a request that was open before a reset writes into the old generation, which no later request sees", async () => {
+test("a request that was open before a reset writes into the old generation, which no later request sees", async () => {
   const kv = fakeKv();
   const importing = await openRequest(kv);
   const resetting = await openRequest(kv);
@@ -173,7 +173,7 @@ test("R04: a request that was open before a reset writes into the old generation
   expect((await importing.getAssessment("a_1"))?.revision).toBe(1);
 });
 
-test("D-08: a reset writes the new generation id, later requests work under it, and the old records are not deleted", async () => {
+test("a reset writes the new generation id, later requests work under it, and the old records are not deleted", async () => {
   const kv = fakeKv();
   const repo = await openRequest(kv);
   await repo.putSpec(specSnapshot("spec-1"));
@@ -191,7 +191,7 @@ test("D-08: a reset writes the new generation id, later requests work under it, 
   expect(await later.getSpec("spec-1")).toBeUndefined();
 });
 
-test("R06: two first requests at the same time both work in the generation initial and write no generation key", async () => {
+test("two first requests at the same time both work in the generation initial and write no generation key", async () => {
   const observed = observedKv(fakeKv());
   const [first, second] = await Promise.all([openRequest(observed.kv), openRequest(observed.kv)]);
   await Promise.all([first.putAssessment(assessment("a_1"), null), second.putAssessment(assessment("a_2"), null)]);
@@ -265,7 +265,7 @@ test("a value of 230,001 bytes is too large to store", async () => {
   expect(await kv.get(`${INITIAL}artifact:artifact-1`)).toBeUndefined();
 });
 
-// Plan, Global Constraints: sizes are counted in UTF-8 bytes. Each "é" is one character and two bytes.
+// Sizes are counted in UTF-8 bytes. Each "é" is one character and two bytes.
 test("the size of a value is counted in bytes, not in characters", async () => {
   const repo = await openRequest(fakeKv());
   const resource = "é".repeat(115_000);
@@ -281,7 +281,7 @@ test("a finding that is too large is refused before its log entry is written", a
   expect(await kv.get(`${INITIAL}log:findings:a_1:1`)).toBeUndefined();
 });
 
-test("R07: an import that crashes after its log entry, five times, leaves the id in the log once, and the next import succeeds", async () => {
+test("an import that crashes after its log entry, five times, leaves the id in the log once, and the next import succeeds", async () => {
   const store = fakeKv();
   let crashesLeft = 5;
   const crashing = kvWithSetHook(store, (key) => {
@@ -307,9 +307,9 @@ test("R07: an import that crashes after its log entry, five times, leaves the id
   expect(await (await openRequest(store)).listAssessments()).toHaveLength(1);
 });
 
-// One id may be in two slots of a log. A writer that finds its id in the slot it
-// reached for takes no other slot, so the two slots are written here, as an earlier version or a
-// crash could have left them.
+// One id may be in two slots of a log. A writer that finds its id in the slot it reached for takes
+// no other slot, so the two slots are written here, as an earlier version or a crash could have
+// left them.
 test("R07b: an id that is in two slots of a log is listed once and counted once", async () => {
   const kv = fakeKv();
   await kv.set(`${INITIAL}log:assessments:1`, "a_1");
@@ -326,8 +326,8 @@ test("R07b: an id that is in two slots of a log is listed once and counted once"
   await expectLimitError(repo.putAssessment(assessment("a_11"), null), LIMIT_REACHED);
 });
 
-// The limit counts the ids that have a record. An id that a failed import left in the log
-// has none, so it is one more record like any other id.
+// The limit counts the ids that have a record. An id that a failed import left in the log has none,
+// so it is one more record like any other id.
 test("an id that a failed import left in the log gets no record once the list is full", async () => {
   const kv = fakeKv();
   await kv.set(`${INITIAL}log:assessments:1`, "a_crashed");
@@ -370,8 +370,8 @@ test("the evidence log of one artifact takes 20 slots and no more", async () => 
   expect((await repo.listEvidence("a_1", "order-d")).map((record) => record.id)).toEqual(["e_1"]);
 });
 
-// appendToLog: when the slot is taken, the next one is tried, at most five times.
-// That is the first try and five more.
+// When the slot is taken, the next one is tried, at most five times. That is the first try and five
+// more.
 function kvWhereRivalsTakeLogSlots(store: KvLike, rivals: number): KvLike {
   let rivalsLeft = rivals;
   return kvWithSetHook(store, async (key) => {
@@ -420,8 +420,8 @@ test("two requests that put evidence for one artifact at the same time lose no e
   expect((await (await openRequest(kv)).listEvidence("a_1", "order-d")).map((record) => record.id).sort()).toEqual(["e_1", "e_2"]);
 });
 
-// IMP-07: evidence is addressed by its content, so a check that runs twice at the same time puts
-// one id from two requests.
+// Evidence is addressed by its content, so a check that runs twice at the same time puts one id
+// from two requests.
 test("two requests that put the same evidence at the same time both get the record that was written first", async () => {
   const kv = fakeKv();
   const [first, second] = await Promise.all([openRequest(kv), openRequest(kv)]);
@@ -435,7 +435,7 @@ test("two requests that put the same evidence at the same time both get the reco
   expect(await (await openRequest(kv)).listEvidence("a_1", "order-d")).toEqual([stored]);
 });
 
-test("D-11: within one request a record is read from KVS once, and the next request reads it again", async () => {
+test("within one request a record is read from KVS once, and the next request reads it again", async () => {
   const store = fakeKv();
   await (await openRequest(store)).putSpec(specSnapshot("spec-1"));
   const observed = observedKv(store);
@@ -450,7 +450,7 @@ test("D-11: within one request a record is read from KVS once, and the next requ
   expect(readsOfTheSpec()).toBe(2);
 });
 
-test("D-11: a request does not read back what it has written", async () => {
+test("a request does not read back what it has written", async () => {
   const observed = observedKv(fakeKv());
   const request = await openRequest(observed.kv);
   await request.putArtifact(artifactRevision("artifact-1"));
@@ -476,8 +476,8 @@ test("a record that was absent earlier in the request is found once another requ
 const EVIDENCE_LOG = `${INITIAL}log:evidence:a_1:order-d`;
 const TEN_IDS = Array.from({ length: 10 }, (_, index) => `e_${String(index + 1)}`);
 
-// An artifact keeps 10 evidence records, and its log has 20 slots. Ten writers that
-// crashed took the first ten slots, so this log is as long as a log of evidence gets.
+// An artifact keeps 10 evidence records, and its log has 20 slots. Ten writers that crashed took
+// the first ten slots, so this log is as long as a log of evidence gets.
 async function storeWithAFullEvidenceLog(): Promise<KvLike> {
   const store = fakeKv();
   for (let slot = 1; slot <= 10; slot += 1) {
@@ -494,9 +494,9 @@ function isEvidenceLogSlot(key: string): boolean {
   return key.startsWith(`${EVIDENCE_LOG}:`) && key !== `${EVIDENCE_LOG}:head`;
 }
 
-// The slots of a log are read ten at a time. The head says how long the log is, so a log
-// of 20 entries costs 21 slot reads: one more shows that the log ends there.
-test("D-11: a log of 20 entries is read in groups of ten, with one slot read past its head", async () => {
+// The slots of a log are read ten at a time. The head says how long the log is, so a log of 20
+// entries costs 21 slot reads: one more shows that the log ends there.
+test("a log of 20 entries is read in groups of ten, with one slot read past its head", async () => {
   const observed = observedKv(await storeWithAFullEvidenceLog(), isEvidenceLogSlot);
   const request = await openRequest(observed.kv);
   expect((await request.listEvidence("a_1", "order-d")).map((record) => record.id)).toEqual(TEN_IDS);
@@ -716,8 +716,8 @@ test("two requests that create one assessment at the same time log its id in one
   expect((await (await openRequest(kv)).listAssessments()).map((stored) => stored.id)).toEqual(["a_1"]);
 });
 
-// What a put stores is the JSON form of the record, and a record whose JSON form
-// could not be read back is refused before anything is written.
+// What a put stores is the JSON form of the record, and a record whose JSON form could not be read
+// back is refused before anything is written.
 const EVIDENCE_WITH_A_FIELD_TOO_MANY = { ...evidenceRecord("e_1"), trusted: true };
 
 const NOT_STORABLE: { name: string; put: (repo: Repository) => Promise<unknown> }[] = [
@@ -830,8 +830,8 @@ test.each<{ name: string; key: string; value: unknown; read: (repo: Repository) 
   await expect(read(await openRequest(kv))).rejects.toBeInstanceOf(StoredValueError);
 });
 
-// A generation is "initial" or the 32 hexadecimal digits that a reset writes, in lower case
-// as randomBytes(16).toString("hex") gives them.
+// A generation is "initial" or the 32 hexadecimal digits that a reset writes, in lower case as
+// randomBytes(16).toString("hex") gives them.
 test.each(["g1", "Initial", "0000000000000000000000000000001", "000000000000000000000000000000001", "0000000000000000000000000000000g", "0000000000000000000000000000000A"])(
   "a generation key that holds %j is refused when the repository is opened",
   async (generation) => {
@@ -841,8 +841,8 @@ test.each(["g1", "Initial", "0000000000000000000000000000001", "0000000000000000
   },
 );
 
-// For the one value that a reset writes: a generation id that no later request
-// could read would lock the project out of its data, and out of the next reset as well.
+// For the one value that a reset writes: a generation id that no later request could read would
+// lock the project out of its data, and out of the next reset as well.
 test("a reset does not write a generation id that could not be read back", async () => {
   const kv = fakeKv();
   const repo = await openKvsRepository(kv, "10000", () => "0000abcd");
@@ -927,9 +927,9 @@ test("the end of a log whose head is right costs one slot read", async () => {
   expect(observed.gets.filter(isCheckRunSlot)).toEqual([`${CHECK_RUN_LOG}:4`]);
 });
 
-// A reset writes the new generation id and does not read the old one, so it does not
-// depend on what the generation key holds. openKvsRepository cannot do that: it reads the key
-// first. After its write, the reset reads the key once.
+// A reset writes the new generation id and does not read the old one, so it does not depend on what
+// the generation key holds. openKvsRepository cannot do that: it reads the key first. After its
+// write, the reset reads the key once.
 test("resetKvsRepository reads nothing before its write, so it works when the generation key cannot be read", async () => {
   const store = fakeKv();
   await (await openRequest(store)).putSpec(specSnapshot("spec-1"));
@@ -964,16 +964,15 @@ test("resetKvsRepository leaves another project as it was", async () => {
   expect(await (await openRequest(kv, "20000")).getSpec("spec-1")).toEqual(specSnapshot("spec-1"));
 });
 
-// As for a reset through the repository.
 test("resetKvsRepository does not write a generation id that could not be read back", async () => {
   const kv = fakeKv();
   await expect(resetKvsRepository(kv, "10000", () => "0000abcd")).rejects.toBeInstanceOf(UnstorableValueError);
   expect(await kv.get(GENERATION_KEY)).toBeUndefined();
 });
 
-// For the errors that only the KVS repository gives. The key of a value that cannot
-// be read is the whole KVS key, because that is where the value has to be looked at. The other
-// keys are the names of the contract.
+// For the errors that only the KVS repository gives. The key of a value that cannot be read is the
+// whole KVS key, because that is where the value has to be looked at. The other keys are the names
+// of the contract.
 async function storeWithLogSlotsTaken(slots: number): Promise<KvLike> {
   const kv = fakeKv();
   for (let slot = 1; slot <= slots; slot += 1) {
@@ -1087,8 +1086,8 @@ test.each(KVS_ERRORS_WITH_THEIR_KEY)("the error for $name has the key $key", asy
   expect(rejection).toBeInstanceOf(RepositoryError);
 });
 
-// An error of KVS itself says nothing about the key it was for. The repository wraps
-// it in an error of its own that has the key, and keeps the first error as the cause.
+// An error of KVS itself says nothing about the key it was for. The repository wraps it in an error
+// of its own that has the key, and keeps the first error as the cause.
 const OUTAGE = new Error("synthetic outage");
 
 function kvThatFails(inner: KvLike, call: "get" | "set", failingKey: string): KvLike {
@@ -1135,9 +1134,8 @@ test.each<{ name: string; call: "get" | "set"; key: string; attempt: (kv: KvLike
   expect(rejection).toBeInstanceOf(RepositoryError);
 });
 
-// The storage model gives a log two slots for each record that it may list, and a write that failed
-// keeps its slot. Whether a create fits is therefore a question of the slots too, and it is asked
-// without a write.
+// A log has two slots for each record that it may list, and a write that failed keeps its slot.
+// Whether a create fits is therefore a question of the slots too, and it is asked without a write.
 async function storeWithEvidenceSlotsTaken(slots: number): Promise<KvLike> {
   const kv = fakeKv();
   for (let slot = 1; slot <= slots; slot += 1) {
@@ -1183,8 +1181,8 @@ function rejectionOf(attempt: Promise<unknown>): Promise<unknown> {
   );
 }
 
-// A write operation asks, after its last write, whether the generation that it works
-// in is still the one of the project. The answer is read from the generation key each time.
+// A write operation asks, after its last write, whether the generation that it works in is still
+// the one of the project. The answer is read from the generation key each time.
 test("a request is in the active generation until another request resets the project", async () => {
   const store = fakeKv();
   const observed = observedKv(store);
@@ -1218,7 +1216,7 @@ test("a reset in another project leaves a request in the active generation", asy
   await expect(first.assertGenerationIsActive()).resolves.toBeUndefined();
 });
 
-// The generation that it is bound to is the one that it wrote.
+// For the reset, the generation that it is bound to is the one that it wrote.
 test("resetKvsRepository is a ConcurrencyError when another reset replaced its generation before it ended", async () => {
   const store = fakeKv();
   const newGeneration = seqGen();

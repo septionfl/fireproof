@@ -15,7 +15,7 @@ const US_CORE = { spec: { label: "PUBLISHED" as const, sourceVersion: "3.1.1", t
 type Sample = { deps: AppDeps; stateOf: (artifactName: string) => FindingState };
 
 // The bundled sample as it is after its import: case-t needs a check (REVALIDATE), order-b is
-// RETAINED, plan-c VERIFIED and integration-f UNKNOWN (the table of the sample).
+// RETAINED, plan-c VERIFIED and integration-f UNKNOWN.
 async function importedSample(): Promise<Sample> {
   const deps = { repo: new MemoryRepository(), now: () => "2026-12-11T03:00:00.000Z" };
   const { assessmentId } = await importBundle(deps, buildSampleBundle(), ACTOR, "BUNDLED");
@@ -60,7 +60,6 @@ const ACCEPTANCE_CRITERIA = [
   ),
 ];
 
-// Copy work item.
 test("the work item of case-t in CONFLICT has the summary, the two labels and the binding of its finding", async () => {
   const state = await caseTInConflict();
 
@@ -73,7 +72,7 @@ test("the work item of case-t in CONFLICT has the summary, the two labels and th
   expect(JSON.stringify(issue.description)).toContain("Moving this work item to Done does not resolve it.");
 });
 
-test("the description of a work item is the plan's document, with the claim, the revision, the verdict and the evidence of the finding", async () => {
+test("the description of a work item is one document, with the claim, the revision, the verdict and the evidence of the finding", async () => {
   const state = withKnownValues(await caseTInConflict());
 
   expect(buildRemediationIssue(state, US_CORE, KEY).description).toEqual({
@@ -135,7 +134,7 @@ test.each<{ label: SpecLabel; text: string }>([
   { label: "PUBLISHED", text: "Created by ContextGuard from a migration assessment (US Core 3.1.1 → 6.1.0)." },
   { label: "SYNTHETIC", text: "Created by ContextGuard from a migration assessment (Synthetic specification 3.1.1 → 6.1.0)." },
   { label: "CUSTOM", text: "Created by ContextGuard from a migration assessment (Custom specification 3.1.1 → 6.1.0 (source not verified))." },
-])("the description names a $label specification as the plan has it", async ({ label, text }) => {
+])("the description names a $label specification with its label and its versions", async ({ label, text }) => {
   const state = await caseTInConflict();
   const issue = buildRemediationIssue(state, { spec: { label, sourceVersion: "3.1.1", targetVersion: "6.1.0" } }, KEY);
   expect(issue.description.content.at(0)).toEqual(paragraph(text));
@@ -148,8 +147,7 @@ test.each(["order-b", "plan-c", "integration-f"])("%s does not need action, so i
   expect(attempt).toThrow("Only findings that need action can get a work item.");
 });
 
-// The group is the one of the live verdict. What the history recorded last may be
-// behind it.
+// The group is the one of the live verdict. What the history recorded last may be behind it.
 test("a finding that is recorded as a conflict and is retained now gets no work item", async () => {
   const { stateOf } = await importedSample();
   const conflict = await caseTInConflict();

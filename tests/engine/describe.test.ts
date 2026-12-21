@@ -4,7 +4,6 @@ import { describeConstraint, describeProven } from "../../src/engine/explain";
 import type { Constraint, Proven } from "../../src/engine/types";
 import { D1, D2, R311, R610 } from "../helpers/sample-constraints";
 
-// Copy: every text below is the plan's.
 test.each<{ name: string; constraint: Constraint; text: string }>([
   { name: "requester in US Core 3.1.1", constraint: R311, text: "1..1" },
   { name: "dosageInstruction in the synthetic 1.0.0", constraint: D1, text: "0..*" },

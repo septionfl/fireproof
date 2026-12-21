@@ -52,8 +52,8 @@ function gateRequest(overrides: { method?: string; headers?: Record<string, stri
   };
 }
 
-// The gate passes only without a finding in NEEDS_ACTION (REVALIDATE, CONFLICT) or
-// NEEDS_CONTEXT (UNKNOWN), and names those in the order CONFLICT, REVALIDATE, UNKNOWN.
+// The gate passes only without a finding in NEEDS_ACTION (REVALIDATE, CONFLICT) or NEEDS_CONTEXT
+// (UNKNOWN), and names those in the order CONFLICT, REVALIDATE, UNKNOWN.
 test.each<{ verdicts: Verdict[]; output: string }>([
   { verdicts: [], output: "gate-pass" },
   { verdicts: ["RETAINED", "VERIFIED", "NOT_APPLICABLE"], output: "gate-pass" },
@@ -79,8 +79,8 @@ test("the sample fails the gate with a confirmed conflict, a revalidation and in
   expect(site.logged).toEqual([]);
 });
 
-// The storage of the gate refuses every write, and a project without a generation
-// key is read in the generation "initial" without one being drawn.
+// The storage of the gate refuses every write, and a project without a generation key is read in
+// the generation "initial" without one being drawn.
 test("a project that holds nothing answers not-found and writes nothing", async () => {
   const site = siteWithStore();
   await createToken(site.kv, "10000", TOKEN, NOW);
@@ -101,8 +101,8 @@ test("a method other than GET or POST is refused before anything is read", async
   expect(observed.gets).toEqual([]);
 });
 
-// The five cases of a token that is not accepted get one answer. A header that is
-// missing or has no token of the right form is refused without a read.
+// The five cases of a token that is not accepted get one answer. A header that is missing or has no
+// token of the right form is refused without a read.
 test("a missing, malformed, unknown, revoked or replaced token gets the same answer, and only a well-formed one is looked up", async () => {
   const site = siteWithStore();
   const assessmentId = await importedSample(site.kv);
@@ -149,8 +149,8 @@ test.each<{ name: string; queryParameters: Record<string, string[]> }>([
   expect(await site.ask(gateRequest({ queryParameters }))).toBe("input-invalid");
 });
 
-// The names of the parameters are those of the request as Forge gives it. A
-// record of zod leaves a key "__proto__" out, so the names are not read from one.
+// The names of the parameters are those of the request as Forge gives it. A record of zod leaves a
+// key "__proto__" out, so the names are not read from one.
 test.each(["__proto__", "constructor", "prototype"])("a query with a parameter named %s beside the assessment fails validation", async (name) => {
   const site = siteWithStore();
   await createToken(site.kv, "10000", TOKEN, NOW);
@@ -159,8 +159,8 @@ test.each(["__proto__", "constructor", "prototype"])("a query with a parameter n
   expect(await site.ask({ method: "GET", body: "", path: "/", headers: { authorization: [`Bearer ${TOKEN}`] }, queryParameters })).toBe("input-invalid");
 });
 
-// The project is the one of the token. An assessment of another project is answered
-// as one that does not exist, also when the query names that project, and nothing of it is read.
+// The project is the one of the token. An assessment of another project is answered as one that
+// does not exist, also when the query names that project, and nothing of it is read.
 test("an assessment of another project is not found, and no key of that project is read", async () => {
   const site = siteWithStore();
   const assessmentId = await importedSample(site.kv, "10000");
@@ -205,9 +205,9 @@ test.each([undefined, null, "GET", { method: 7 }, { method: "GET", headers: { au
   expect(site.logged.map((line) => line.error)).toEqual(["UnexpectedRequestError"]);
 });
 
-// An unreadable record is answered as any token that is not accepted, and its line
-// names the record that an admin replaces by a revocation in Settings, without the token or its
-// hash. The key of a token record holds the hash, so only the key of a project record is named.
+// An unreadable record is answered as any token that is not accepted, and its line names the record
+// that an admin replaces by a revocation in Settings, without the token or its hash. The key of a
+// token record holds the hash, so only the key of a project record is named.
 test("an unreadable token record answers unauthorized, and its line names the record without the token or its hash", async () => {
   const site = siteWithStore();
   const assessmentId = await importedSample(site.kv);

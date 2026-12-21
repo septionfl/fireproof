@@ -55,8 +55,7 @@ test("accepts a constraint with a conditional rule", () => {
   expect(ConstraintSchema.safeParse({ ...input.constraint, conditional: rule }).success).toBe(true);
 });
 
-// The plan's own test adds a key at the top level only; its type block asks for every object to
-// be strict.
+// A key at the top level alone does not show that every object is strict.
 test.each([
   { where: "the constraint", value: { ...input, constraint: { ...input.constraint, extra: 1 } } },
   { where: "the conditional rule", value: { ...input, constraint: { ...input.constraint, conditional: { ...rule, extra: 1 } } } },
@@ -78,20 +77,20 @@ test("keeps identical copies of one evidence entry", () => {
   expect(ReconcileInputSchema.parse({ ...input, evidence: [view, { ...view }] }).evidence).toStrictEqual([view, view]);
 });
 
-// constraintHash is what binds an evidence entry to its constraint, so it has no default.
+// The field constraintHash is what binds an evidence entry to its constraint, so it has no default.
 test("rejects an evidence view without constraintHash", () => {
   const viewWithoutConstraintHash = Object.fromEntries(Object.entries(view).filter(([key]) => key !== "constraintHash"));
   expect(ReconcileInputSchema.safeParse({ ...input, evidence: [viewWithoutConstraintHash] }).success).toBe(false);
 });
 
-test("VERSION_INCOMPATIBLE is a reason code (D-19)", () => {
+test("VERSION_INCOMPATIBLE is a reason code", () => {
   expect(REASON_CODES).toContain("VERSION_INCOMPATIBLE");
 });
 
-// The frontend imports engine modules, and a Node built-in cannot be bundled for
-// the browser. canonical.ts brings in node:crypto, so none of these modules may import it.
-// The rule also holds for a type import, which the scan below lists like any other, and
-// registry-data.ts is under it because the Settings screen reads the registry from that file.
+// The frontend imports engine modules, and a Node built-in cannot be bundled for the browser.
+// canonical.ts brings in node:crypto, so none of these modules may import it. The rule also holds
+// for a type import, which the scan below lists like any other, and registry-data.ts is under it
+// because the Settings screen reads the registry from that file.
 const MODULES_THE_FRONTEND_USES = ["types.ts", "canonical-json.ts", "registry-data.ts"];
 
 test.each(MODULES_THE_FRONTEND_USES)("%s imports no Node built-in and not canonical.ts", (fileName) => {

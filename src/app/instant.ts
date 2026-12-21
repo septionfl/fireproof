@@ -1,10 +1,10 @@
-// A stored time has one form, the one that Date.prototype.toISOString() writes: UTC, with
-// exactly three digits of milliseconds. A time that comes in from outside may be any valid ISO
-// instant that is no finer than a millisecond, with Z or with a zone such as +07:00.
-// This module builds no Date, so the purity rule of src/app holds to the letter, and what is
-// accepted does not depend on the date parser of the runtime.
-// The fraction and the zone are each one group that always takes part, so every group is a text:
-// the fraction is empty or a point with one to three digits, and the zone is Z or ±hh:mm.
+// A stored time has one form, the one that Date.prototype.toISOString() writes: UTC, with exactly
+// three digits of milliseconds. A time that comes in from outside may be any valid ISO instant that
+// is no finer than a millisecond, with Z or with a zone such as +07:00. This module builds no Date,
+// so the purity rule of src/app holds to the letter, and what is accepted does not depend on the
+// date parser of the runtime. The fraction and the zone are each one group that always takes part,
+// so every group is a text: the fraction is empty or a point with one to three digits, and the zone
+// is Z or ±hh:mm.
 const ISO_INSTANT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})((?:\.\d{1,3})?)(Z|[+-]\d{2}:\d{2})$/;
 
 const MINUTES_IN_A_DAY = 1440;
@@ -42,7 +42,6 @@ function digits(value: number, count: number): string {
 
 // The canonical form of an ISO instant, or undefined when the text is none: no such day or time,
 // no zone, finer than a millisecond, or a year outside 0001 to 9999 once it is in UTC.
-
 export function canonicalInstantOf(text: string): string | undefined {
   const match = ISO_INSTANT.exec(text);
   if (match === null) {
@@ -79,8 +78,8 @@ export function isCanonicalInstant(text: string): boolean {
 
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
-// The day on which a spec was accessed is no instant, so it has no canonical form of an
-// instant. It is a valid calendar date in the ISO form, YYYY-MM-DD.
+// The day on which a spec was accessed is no instant, so it has no canonical form of an instant. It
+// is a valid calendar date in the ISO form, YYYY-MM-DD.
 export function isCalendarDate(text: string): boolean {
   const match = ISO_DATE.exec(text);
   if (match === null) {

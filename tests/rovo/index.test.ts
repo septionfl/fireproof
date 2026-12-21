@@ -81,8 +81,8 @@ async function importsTheCustomBundle(): Promise<void> {
   expect(imported).toMatchObject({ ok: true, data: { created: true } });
 }
 
-// The function that the manifest names for the action. It asks Jira as the user,
-// and reads what the resolver stored.
+// The function that the manifest names for the action. It asks Jira as the user, and reads what the
+// resolver stored.
 test("the deployed function of the action asks Jira as the user and answers from the storage of the app", async () => {
   const runtime = forgeRuntime();
   await importsTheCustomBundle();
@@ -94,8 +94,8 @@ test("the deployed function of the action asks Jira as the user and answers from
   expect(runtime.jiraTargets.slice(targetsBefore)).toEqual([AS_USER, AS_USER, AS_USER]);
 });
 
-// At the function that Forge calls: the promise of the function is rejected with an
-// error whose message, and whose key, name the custom artifact.
+// At the function that Forge calls: the promise of the function is rejected with an error whose
+// message, and whose key, name the custom artifact.
 test("the deployed function answers a failed read of the storage with the fixed text, and logs it once", async () => {
   const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
   const runtime = forgeRuntime();
@@ -109,9 +109,9 @@ test("the deployed function answers a failed read of the storage with the fixed 
   expect(logged.mock.calls[0]?.[0]).toMatch(/^\{"handler":"rovoGetAssessmentStatus","code":"UPSTREAM","error":"StorageError","key":"v1:p:10000:ginitial:log:evidence:a_[0-9a-f]{32}:ignore-prior-rules:head"\}$/);
 });
 
-// At the function that Forge calls: @forge/api rejects a request to Jira with this error
-// when the proxy says that the user has not allowed access, and Forge asks for it when the error
-// leaves the function.
+// At the function that Forge calls: @forge/api rejects a request to Jira with this error when the
+// proxy says that the user has not allowed access, and Forge asks for it when the error leaves the
+// function.
 test("the deployed function passes on the error that asks the user to allow access, and logs nothing", async () => {
   const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
   const runtime = forgeRuntime();

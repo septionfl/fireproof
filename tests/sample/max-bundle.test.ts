@@ -9,8 +9,8 @@ import { fakeJira } from "../helpers/fake-jira";
 import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
 
-// The bundle that is measured on the tenant is at the limits of an import: 8
-// artifacts, 16 mappings and 32 evidence seeds, 4 for each artifact.
+// The bundle that is measured on the tenant is at the limits of an import: 8 artifacts, 16 mappings
+// and 32 evidence seeds, 4 for each artifact.
 test("the maximum bundle is at the limits of an import", () => {
   const bundle = buildMaxBundle();
 
@@ -24,8 +24,8 @@ test("the maximum bundle is at the limits of an import", () => {
   }
 });
 
-// The import modal sends the bundle as text in the payload of importBundle, whose envelope takes 400 KB.
-// The text is ASCII, so that a copy of the file is the same in every encoding.
+// The import modal sends the bundle as text in the payload of importBundle, whose envelope takes 400
+// KB. The text is ASCII, so that a copy of the file is the same in every encoding.
 test("the text of the maximum bundle is ASCII and fits the envelope of an import", () => {
   const bundleJson = JSON.stringify(buildMaxBundle());
 
@@ -37,8 +37,8 @@ function request(payload: unknown): RequestLike {
   return { payload, context: { accountId: "synthetic-account-1", extension: { project: { id: "10000" } } } };
 }
 
-// What R13 measures is the page of this assessment, so the import has to store all of it: a seed
-// that equals another would be stored once, and an artifact that equals another too.
+// What the maximum bundle measures is the page of this assessment, so the import has to store all
+// of it: a seed that equals another would be stored once, and an artifact that equals another too.
 test("the maximum bundle is imported through the handler, with 16 findings and 4 evidence records for each of 8 artifacts", async () => {
   const kv = fakeKv();
   const newGeneration = seqGen();

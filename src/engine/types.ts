@@ -47,10 +47,9 @@ export type InvariantDef = {
   elementIds: string[];
 };
 
-// A snapshot holds the content of a specification only. Where and when it was imported is
-// kept with the assessment, so one definition from two bundles is stored once.
-// Type, kind, derivation and fhirVersion let resolveConstraint refuse a definition that it
-// does not support.
+// A snapshot holds the content of a specification only. Where and when it was imported is kept with
+// the assessment, so one definition from two bundles is stored once. The fields type, kind,
+// derivation and fhirVersion let resolveConstraint refuse a definition that it does not support.
 export type SpecSnapshot = {
   hash: string;
   canonical: string;
@@ -70,7 +69,7 @@ export type Card = { min: number; max: MaxCard };
 // UNSUPPORTED_FIELD_CHANGED stands for a change in the rest of the element definition, which
 // otherHash covers. A condition that changes is an event of its own, because the cardinality can
 // stay the same when it does.
-// diffSnapshots produces these, but the types are here and not in diff.ts, because the
+// The function diffSnapshots produces these, but the types are here and not in diff.ts, because the
 // frontend describes changes and diff.ts reaches node:crypto through the registry lookups.
 export type Change =
   | { type: "CARDINALITY_CHANGED"; elementId: string; from: Card; to: Card; direction: "TIGHTENED" | "RELAXED" | "MIXED" }
@@ -79,17 +78,17 @@ export type Change =
   | { type: "CONDITION_CHANGED"; elementId: string; from: string[]; to: string[] }
   | { type: "UNSUPPORTED_FIELD_CHANGED"; elementId: string };
 
-// The first class says that the engine supports the change. Whether the evidence still holds
-// is read from the verdict, so the class is not called evaluated.
-// classifyChange gives these, but the type is here and not in classify.ts, because the
-// frontend labels the classes and classify.ts reaches node:crypto through resolveConstraint.
+// The first class says that the engine supports the change. Whether the evidence still holds is
+// read from the verdict, so the class is not called evaluated. The function classifyChange gives
+// these, but the type is here and not in classify.ts, because the frontend labels the classes and
+// classify.ts reaches node:crypto through resolveConstraint.
 export type ChangeClass = "MAPPED_SUPPORTED" | "MAPPED_UNRESOLVED" | "SUPPORTED_UNMAPPED" | "NOT_EVALUATED";
 
 export type ConditionalRule = { invariantKey: string; field: "intent"; values: string[]; validValues: string[] };
 
-// Representation is the JSON form of the element, one value or an array. The base FHIR
-// element sets it, not max in the profile: an element that repeats in the base resource is an
-// array even where a profile limits it to 0..1.
+// The representation is the JSON form of the element, one value or an array. The base FHIR element
+// sets it, not max in the profile: an element that repeats in the base resource is an array even
+// where a profile limits it to 0..1.
 export type ElementConstraint = {
   kind: "ELEMENT";
   profileCanonical: string;
@@ -147,12 +146,11 @@ export type ReconcileResult = {
   basis: EvidenceOrigin | null;
 };
 
-// Zod 4 form of the plan's z.number().int().nonnegative().safe(); z.int() accepts safe
-// integers only.
+// The Zod 4 form of z.number().int().nonnegative().safe(); z.int() accepts safe integers only.
 const CountSchema = z.int().nonnegative();
 const MaxCardSchema = z.union([CountSchema, z.literal("*")]);
 
-// Plan refinement 17: min and max are checked against each other, not only one by one.
+// The fields min and max are checked against each other, not only one by one.
 function rejectInvertedRange(range: { min: number; max: MaxCard }, ctx: z.core.$RefinementCtx): void {
   if (range.max !== "*" && range.min > range.max) {
     ctx.addIssue("min must not be greater than max");
@@ -213,8 +211,8 @@ const ApplicabilitySchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("EXCLUDED"), scopeRecordTrusted: z.boolean() }),
 ]);
 
-// An id that comes back with different content is corrupt data, so the parse fails. Equal
-// copies stay in; dedupeEvidence() drops them after the parse.
+// An id that comes back with different content is corrupt data, so the parse fails. Equal copies
+// stay in; dedupeEvidence() drops them after the parse.
 function rejectReusedEvidenceId(input: ReconcileInput, ctx: z.core.$RefinementCtx): void {
   const firstCanonicalTextById = new Map<string, string>();
   for (const view of input.evidence) {

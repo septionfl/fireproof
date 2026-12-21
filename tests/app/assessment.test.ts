@@ -79,9 +79,8 @@ function liveVerdictsOf(states: FindingState[]): { artifact: string; verdict: st
   return states.map(({ finding, live }) => ({ artifact: finding.artifactName, verdict: live.verdict, reasonCode: live.reasonCode, basis: live.basis }));
 }
 
-// sample bundle. Where the table names no basis, it follows from the plan's
-// reconcile algorithm: null for a verdict of steps 2 and 5, and a server check for
-// VERIFIED and CONFLICT.
+// Where the table names no basis, it follows from reconcile: null for a verdict that is reached
+// before any evidence is chosen, and a server check for VERIFIED and CONFLICT.
 const SAMPLE_VERDICTS = [
   { artifact: "plan-a", verdict: "RETAINED", reasonCode: "EVIDENCE_ENTAILS_TARGET", basis: "SERVER_CHECK" },
   { artifact: "order-b", verdict: "RETAINED", reasonCode: "EVIDENCE_ENTAILS_TARGET", basis: "SERVER_CHECK" },
@@ -97,7 +96,7 @@ async function importedSample(repo: Repository): Promise<string> {
   return assessmentId;
 }
 
-test("the sample bundle is the plan's: its name, seven artifacts, two spec pairs, eight seeds and seven mappings", () => {
+test("the sample bundle has its name, seven artifacts, two spec pairs, eight seeds and seven mappings", () => {
   const bundle = buildSampleBundle();
   expect(bundle.name).toBe("Meridian sample migration");
   expect(bundle.artifacts.map((artifact) => [artifact.name, artifact.revisions.length])).toEqual([
@@ -130,7 +129,7 @@ test("the sample bundle is the plan's: its name, seven artifacts, two spec pairs
       result: "PASS",
       evaluator: { name: "partner-test-harness", version: "2.3" },
       executionRef: "sample:partner-run-0042",
-      // A UTC timestamp, where the plan has the date only.
+      // A UTC timestamp, not the date only.
       executedAt: "2025-11-03T00:00:00Z",
       approved: true,
     },
@@ -146,9 +145,9 @@ test("the sample bundle is the plan's: its name, seven artifacts, two spec pairs
   ]);
 });
 
-// Every sample artifact is synthetic and has these fields, and the requester where
-// the table says that it is there.
-test("the sample artifacts are the plan's synthetic medication requests", () => {
+// Every sample artifact is synthetic and has these fields, and the requester where the table says
+// that it is there.
+test("the sample artifacts are synthetic medication requests", () => {
   const revisionsOf = (name: string): unknown[] => buildSampleBundle().artifacts.find((artifact) => artifact.name === name)?.revisions ?? [];
   expect(revisionsOf("plan-a")).toEqual([medicationRequest({ intent: "plan", requester: PRACTITIONER })]);
   expect(revisionsOf("order-b")).toEqual([medicationRequest({ intent: "order", requester: PRACTITIONER })]);
@@ -166,7 +165,7 @@ test("sample bundle produces the expected verdicts", async () => {
   const repo = new MemoryRepository();
   const imported = await importBundle(depsOver(repo), buildSampleBundle(), ACTOR, "BUNDLED");
   expect(imported.created).toBe(true);
-  // 128 bits behind a prefix (V12-07).
+  // These ids come from a client: 128 bits behind a prefix.
   expect(imported.assessmentId).toMatch(/^a_[0-9a-f]{32}$/);
 
   const view = await viewOf(repo, imported.assessmentId);
@@ -179,7 +178,6 @@ test("sample bundle produces the expected verdicts", async () => {
     { profileCanonical: SYNTHETIC, sourceVersion: "1.0.0", targetVersion: "2.0.0", label: "SYNTHETIC" },
   ]);
 });
-
 
 test("the import records each finding with one history entry, and the assessment with its versions and provenance", async () => {
   const repo = new MemoryRepository();
@@ -235,8 +233,8 @@ test("the evidence of a CHECK seed is a server check by the known evaluator, bou
   expect(evidence.every((record) => record.createdAt === NOW && record.createdBy === "synthetic-account-1")).toBe(true);
 });
 
-// The observation of an attested run is the whole range that the source rule
-// allows, and from the sample it is simulated evidence.
+// The observation of an attested run is the whole range that the source rule allows, and from the
+// sample it is simulated evidence.
 test("the evidence of the sample's IMPORT seed is simulated and says what the source rule allows", async () => {
   const repo = new MemoryRepository();
   const assessmentId = await importedSample(repo);
@@ -267,7 +265,6 @@ test("importing an identical bundle is idempotent", async () => {
   expect(findingsBefore.map((finding) => finding.history.length)).toEqual([1, 1, 1, 1, 1, 1, 1]);
 });
 
-// R05 (V12-07).
 test("same bundle as CUSTOM and BUNDLED stays separate", async () => {
   const repo = new MemoryRepository();
   const bundled = await importBundle(depsOver(repo), buildSampleBundle(), ACTOR, "BUNDLED");
@@ -289,7 +286,7 @@ test("same bundle as CUSTOM and BUNDLED stays separate", async () => {
   ]);
 });
 
-// AT07: the fixture is a bundle as a user would upload it, so it carries the two definitions.
+// The fixture is a bundle as a user would upload it, so it carries the two definitions.
 test("the synthetic tightening bundle carries the bundled synthetic definitions", () => {
   expect(tighteningBundle.specPairs).toEqual([
     {
@@ -338,8 +335,7 @@ function xOnly(changed: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
-
-// Check both timestamps and the evidence limit per artifact. Each bundle differs from a valid one in the one thing that its name says.
+// Each bundle differs from a valid one in the one thing that its name says.
 const INVALID_BUNDLES: { name: string; bundle: unknown; message?: RegExp }[] = [
   { name: "a mapping to an artifact that is not in the bundle", bundle: tighteningWith({ mappings: [mapping("w", SYNTHETIC, DOSAGE)] }) },
   { name: "a mapping to a profile that is not in the bundle", bundle: tighteningWith({ mappings: [mapping("x", US_CORE, DOSAGE)] }) },
@@ -397,8 +393,8 @@ const INVALID_BUNDLES: { name: string; bundle: unknown; message?: RegExp }[] = [
     }),
     message: /^Revision must be a MedicationRequest resource\.$/,
   },
-  // The artifact of a mapping is a resource of the type that the claim is about. An
-  // artifact is one resource through all its revisions, so every revision has that type.
+  // The artifact of a mapping is a resource of the type that the claim is about. An artifact is one
+  // resource through all its revisions, so every revision has that type.
   {
     name: "a mapping of a Patient artifact to a claim about a MedicationRequest",
     bundle: xOnly({ artifacts: [{ name: "x", revisions: [{ resourceType: "Patient" }] }], evidence: [] }),
@@ -415,8 +411,8 @@ const INVALID_BUNDLES: { name: string; bundle: unknown; message?: RegExp }[] = [
   },
   { name: "a bundle that is nested 30 levels deep", bundle: xOnly({ artifacts: [{ name: "x", revisions: [deeplyNested(30)] }] }), message: /nested too deeply/ },
   { name: "a StructureDefinition without a snapshot", bundle: tighteningWith({ specPairs: [{ ...syntheticPair(), target: { structureDefinition: { ...syntheticV2, snapshot: undefined }, sourceUrl: "synthetic" } }] }), message: /has no snapshot/ },
-  // An artifact takes 10 seeds, as many as the evidence records that the repository keeps
-  // for it, so the eleventh seed is the one that is refused.
+  // An artifact takes 10 seeds, as many as the evidence records that the repository keeps for it,
+  // so the eleventh seed is the one that is refused.
   {
     name: "more evidence for one artifact than the repository keeps",
     bundle: tighteningWith({
@@ -424,14 +420,14 @@ const INVALID_BUNDLES: { name: string; bundle: unknown; message?: RegExp }[] = [
     }),
     message: /^The bundle is not valid at evidence\.10\.$/,
   },
-  // The id of evidence does not say who approved it, so a run that a bundle gives
-  // once as approved and once as not would be one record with two contents.
+  // The id of evidence does not say who approved it, so a run that a bundle gives once as approved
+  // and once as not would be one record with two contents.
   {
     name: "one attested run that is given once as approved and once as not approved",
     bundle: tighteningWith({ evidence: [importSeed("y", SYNTHETIC, DOSAGE), importSeed("y", SYNTHETIC, DOSAGE, { approved: false })] }),
     message: /^The bundle is not valid at evidence.1.$/,
   },
-  // accessedAt is a valid calendar date, YYYY-MM-DD, and no instant.
+  // The field accessedAt is a valid calendar date, YYYY-MM-DD, and no instant.
   {
     name: "a spec that was accessed at an instant, not on a date",
     bundle: tighteningWith({ specPairs: [{ ...syntheticPair(), source: { ...syntheticPair().source, accessedAt: "2026-12-09T00:00:00.000Z" } }] }),
@@ -462,9 +458,9 @@ test.each(INVALID_BUNDLES)("a bundle with $name is rejected before any write", a
   expect(observed.writes).toEqual([]);
 });
 
-// A bundle takes 8 artifacts, 16 mappings and 32 evidence seeds. A bundle of the three rows
-// below is over one of these and within the other two, and none of its artifacts has more than
-// the 10 seeds that one artifact takes.
+// A bundle takes 8 artifacts, 16 mappings and 32 evidence seeds. A bundle of the three rows below
+// is over one of these and within the other two, and none of its artifacts has more than the 10
+// seeds that one artifact takes.
 const NINE_NAMES = Array.from({ length: 9 }, (_, index) => `sized-${String(index + 1)}`);
 const EIGHT_NAMES = NINE_NAMES.slice(0, 8);
 
@@ -480,8 +476,8 @@ function attestedRuns(artifactName: string, count: number): Record<string, unkno
   return Array.from({ length: count }, (_, index) => importSeed(artifactName, SYNTHETIC, DOSAGE, { executionRef: `sample:${artifactName}:run-${String(index)}` }));
 }
 
-// The error of a bundle that fails its schema names the path of the first
-// field that is wrong, and nothing that the bundle holds.
+// The error of a bundle that fails its schema names the path of the first field that is wrong, and
+// nothing that the bundle holds.
 test.each([
   { name: "nine artifacts", bundle: sizedBundle(NINE_NAMES, dosageMappings(NINE_NAMES), []), path: "artifacts" },
   {
@@ -535,9 +531,9 @@ test("unapproved custom import is untrusted", async () => {
   ]);
 });
 
-// Evidence that is not trusted is left out before the rest is weighed, so a trusted
-// check beside it counts as it does alone. Answer 5 of docs/JUDGE_QA.md says "Insufficient context"
-// only where none of the evidence is trusted.
+// Evidence that is not trusted is left out before the rest is weighed, so a trusted check beside it
+// counts as it does alone. Answer 5 of docs/JUDGE_QA.md says "Insufficient context" only where none
+// of the evidence is trusted.
 test("a trusted check beside an unapproved custom import retains the evidence", async () => {
   const repo = new MemoryRepository();
   const bundle = tighteningWith({
@@ -553,7 +549,7 @@ test("a trusted check beside an unapproved custom import retains the evidence", 
   ]);
 });
 
-// V12-04: a value that the evaluator cannot read is stored as evidence and counts for nothing.
+// A value that the evaluator cannot read is stored as evidence and counts for nothing.
 test("artifact with an invalid shape is not counted", async () => {
   const repo = new MemoryRepository();
   const bundle = requesterBundle("order-b", medicationRequest({ intent: "order", requester: false }), checkSeed("order-b", "TARGET", US_CORE, REQUESTER));
@@ -571,7 +567,7 @@ test("commit-last recovers a failed import", async () => {
 
   await expect(importBundle(depsOver(failing.repo), buildSampleBundle(), ACTOR, "BUNDLED")).rejects.toThrow("synthetic crash");
   expect(await repo.listAssessments()).toEqual([]);
-  // The assessment is the last write (plan refinement 29), so everything else was written.
+  // The assessment is the last write, so everything else was written.
   expect(failing.writes.at(-1)).toBe("putAssessment");
   expect(failing.writes.filter((write) => write === "putFinding")).toHaveLength(7);
 
@@ -582,9 +578,9 @@ test("commit-last recovers a failed import", async () => {
   expect(liveVerdictsOf((await viewOf(repo, second.assessmentId)).findings)).toEqual(SAMPLE_VERDICTS);
 });
 
-// The write of the assessment fails five times after its
-// id is in the log, and the sixth import commits.
-test("R07: an import whose commit fails five times over KVS succeeds at the sixth try, and the assessment is listed once", async () => {
+// For the whole import over KVS: the write of the assessment fails five times after its id is in
+// the log, and the sixth import commits.
+test("an import whose commit fails five times over KVS succeeds at the sixth try, and the assessment is listed once", async () => {
   const store = fakeKv();
   let crashesLeft = 5;
   const crashing = kvWithSetHook(store, (key) => {
@@ -682,7 +678,6 @@ test("view is read-only and flags stale history", async () => {
     actor: "synthetic-account-1",
     versions: CURRENT_VERSIONS,
     from: "REVALIDATE",
-
     trigger: "REASSESS",
   });
 });
@@ -714,7 +709,7 @@ test("a reassessment of one artifact reads and writes the findings of that artif
   expect(observed.writes).toEqual(["putFinding"]);
   expect(states[0]?.finding.remediation).toEqual(remediation);
   expect(states[0]?.finding.recorded.verdict).toBe("VERIFIED");
-  // plan-a was not asked for, so its stored verdict is still the one of the import.
+  // The artifact plan-a was not asked for, so its stored verdict is still the one of the import.
   expect(stateOf(await viewOf(repo, assessmentId), "plan-a")).toMatchObject({ stale: true, finding: { revision: 1 } });
 });
 
@@ -771,8 +766,8 @@ test("a supported change whose only mapping is unresolved is on a claim that nee
   expect(view.changeGroups.MAPPED_UNRESOLVED.map((entry) => entry.change.type)).toEqual(["INVARIANT_ADDED", "CARDINALITY_CHANGED", "CONDITION_CHANGED"]);
 });
 
-// The identity of an assessment includes the versions of the rules that decide what a
-// definition means, so a re-import under new rules is a new assessment.
+// The identity of an assessment includes the versions of the rules that decide what a definition
+// means, so a re-import under new rules is a new assessment.
 test("the same bundle under registry 0.9.0 and under the current rules gives two assessments, and only the new one is evaluated", async () => {
   const repo = new MemoryRepository();
   const earlierRules = { ...CURRENT_VERSIONS, registry: "0.9.0" };
@@ -800,10 +795,10 @@ test("the id of an assessment depends on the origin and on the normalization and
   expect(assessmentIdFor({ ...bundle, name: "Meridian sample migration 2" }, "BUNDLED", CURRENT_VERSIONS)).not.toBe(id);
 });
 
-// An assessment whose registry version is 0.9.0 was made under other rules
-// than the ones that run now, so none of its findings is evaluated: each is UNKNOWN /
-// VERSION_INCOMPATIBLE with the basis null, before reconcile, and so with no evidence chosen.
-// UNKNOWN is in the group "Needs context", and the message is the version warning.
+// An assessment whose registry version is 0.9.0 was made under other rules than the ones that run
+// now, so none of its findings is evaluated: each is UNKNOWN / VERSION_INCOMPATIBLE with the basis
+// null, before reconcile, and so with no evidence chosen. UNKNOWN is in the group "Needs context",
+// and the text is the one of VERSION_INCOMPATIBLE.
 test("F48: every finding of an assessment whose registry version is 0.9.0 is UNKNOWN / VERSION_INCOMPATIBLE", async () => {
   const repo = new MemoryRepository();
   const { assessmentId } = await importBundle({ ...depsOver(repo), versions: { ...CURRENT_VERSIONS, registry: "0.9.0" } }, buildSampleBundle(), ACTOR, "BUNDLED");
@@ -825,9 +820,9 @@ test("F48: every finding of an assessment whose registry version is 0.9.0 is UNK
   expect(view.summary).toEqual({ STILL_VALID: 0, NEEDS_ACTION: 0, NEEDS_CONTEXT: 7, EXCLUDED: 0 });
 });
 
-// A definition is stored once, under the hash of its content, and each import keeps
-// where its own copy came from.
-test("R12: one StructureDefinition in two bundles with two source URLs is stored once, and each assessment shows its own URL", async () => {
+// A definition is stored once, under the hash of its content, and each import keeps where its own
+// copy came from.
+test("one StructureDefinition in two bundles with two source URLs is stored once, and each assessment shows its own URL", async () => {
   const observed = observedRepo(new MemoryRepository());
   const mirrored = tighteningWith({
     name: "Synthetic tightening (mirror)",
@@ -854,9 +849,9 @@ test("R12: one StructureDefinition in two bundles with two source URLs is stored
   expect(await observed.repo.getSpec(sourceHash)).toEqual(normalizeSnapshot(syntheticV1));
 });
 
-// The limit is a guard against a regression, counted through the fake KVS. It is no claim
-// about speed.
-test("D-11: the view of the sample assessment costs at most 150 reads of KVS, and no write", async () => {
+// The limit is a guard against a regression, counted through the fake KVS. It is no claim about
+// speed.
+test("the view of the sample assessment costs at most 150 reads of KVS, and no write", async () => {
   const store = fakeKv();
   const assessmentId = await importedSample(await openKvsRepository(store, "10000", seqGen()));
 
@@ -881,9 +876,9 @@ function openRequest(kv: KvLike): Promise<Repository> {
   return openKvsRepository(kv, "10000", seqGen());
 }
 
-// The caller keeps the object that it gave, and the import waits for the repository
-// before it writes. What is stored must be what was hashed and checked, whatever the caller does to
-// its object in the meantime.
+// The caller keeps the object that it gave, and the import waits for the repository before it
+// writes. What is stored must be what was hashed and checked, whatever the caller does to its
+// object in the meantime.
 test("an input that changes while the import waits for the repository does not change what is stored", async () => {
   const inner = new MemoryRepository();
   const revision = medicationRequest({ intent: "order", dosageInstruction: [{ text: "Synthetic: once daily" }] });
@@ -905,8 +900,8 @@ test("an input that changes while the import waits for the repository does not c
   expect(evidence?.proven).toEqual({ kind: "EXACT", count: 1, intent: "order" });
 });
 
-// A limit that can be known before the first write is checked before it, so an import
-// that cannot finish leaves nothing behind.
+// A limit that can be known before the first write is checked before it, so an import that cannot
+// finish leaves nothing behind.
 function largeBundle(source: unknown, target: unknown): Record<string, unknown> {
   return {
     name: "Synthetic large definitions",
@@ -952,8 +947,8 @@ test("the eleventh import is refused before its first write", async () => {
   expect(await (await openRequest(store)).listAssessments()).toHaveLength(10);
 });
 
-// For the evidence of one artifact: what is stored already counts with what the
-// import would add. The 10 records stand for what an import by another version of the app left.
+// For the evidence of one artifact: what is stored already counts with what the import would add.
+// The 10 records stand for what an import by another version of the app left.
 test("an import that would leave an artifact with more evidence than the repository keeps is refused before its first write", async () => {
   const store = fakeKv();
   const assessmentId = assessmentIdFor(AssessmentBundleSchema.parse(attestedBundle(1)), "CUSTOM", CURRENT_VERSIONS);
@@ -977,8 +972,8 @@ test("a run that a bundle gives twice in the same way is one evidence record", a
   expect(await repo.listEvidence(assessmentId, "y")).toHaveLength(1);
 });
 
-// The id of evidence says which run it is and not who brought it in, so a second
-// admin who repeats an import meets the records of the first.
+// The id of evidence says which run it is and not who brought it in, so a second admin who repeats
+// an import meets the records of the first.
 const SECOND_ACTOR: Actor = { accountId: "synthetic-account-2" };
 
 function attestedBundle(seedCount: number): Record<string, unknown> {
@@ -1109,8 +1104,8 @@ test("the id of evidence does not depend on who approved it", () => {
   expect(evidenceIdFor({ ...attested, provenance: { origin: "SIMULATED", executionRef: run.executionRef, executedAt: run.executedAt } })).not.toBe(id);
 });
 
-// The time of a run is an instant, and the bundle may write it with a zone or with fewer
-// digits. What is stored, and what the ids are made of, is the canonical form of that instant.
+// The time of a run is an instant, and the bundle may write it with a zone or with fewer digits.
+// What is stored, and what the ids are made of, is the canonical form of that instant.
 test("the time of an attested run is stored in its canonical form, also when the bundle gives it with a zone", async () => {
   const repo = new MemoryRepository();
   const bundle = { ...attestedBundle(1), evidence: [importSeed("y", SYNTHETIC, DOSAGE, { executedAt: "2025-11-03T07:00:00+07:00" })] };
@@ -1133,8 +1128,8 @@ test("a bundle that writes the same instant in another way is the same assessmen
   expect(another.assessmentId).not.toBe(first.assessmentId);
 });
 
-// the clock is not input, but a time that the repository would refuse is known before
-// the first write as well.
+// The clock is not input, but a time that the repository would refuse is known before the first
+// write as well.
 test("an import whose clock is finer than a millisecond is refused before anything is written", async () => {
   const observed = observedRepo(new MemoryRepository());
   const rejection = await rejectionOf(importBundle({ repo: observed.repo, now: () => "2026-12-10T03:00:00.000001Z" }, buildSampleBundle(), ACTOR, "BUNDLED"));
@@ -1142,8 +1137,8 @@ test("an import whose clock is finer than a millisecond is refused before anythi
   expect(observed.writes).toEqual([]);
 });
 
-// the assessment log has 20 slots for ten assessments, and an import that fails
-// at its last write keeps its slot. Twenty such imports leave no assessment and no slot.
+// The assessment log has 20 slots for ten assessments, and an import that fails at its last write
+// keeps its slot. Twenty such imports leave no assessment and no slot.
 test("an import is refused before its first write when every slot of the assessment log is taken by imports that failed", async () => {
   const store = fakeKv();
   const failingAtTheCommit = kvWithSetHook(store, (key) =>
@@ -1164,10 +1159,10 @@ test("an import is refused before its first write when every slot of the assessm
   expect(observed.sets).toHaveLength(0);
 });
 
-// Request B stores the evidence of the same bundle between the moment request A saw
-// that it was not stored and A's own write of it, and then fails before it writes a finding. A's
-// write meets a key that exists. The record there is the same evidence, so A goes on with it, and
-// the approver stays the one of the record: B.
+// Request B stores the evidence of the same bundle between the moment request A saw that it was not
+// stored and A's own write of it, and then fails before it writes a finding. A's write meets a key
+// that exists. The record there is the same evidence, so A goes on with it, and the approver stays
+// the one of the record: B.
 test("an import whose evidence another request stores first, while the import is writing it, goes on with that record and its approver", async () => {
   const store = fakeKv();
   const failingAtTheFindings = kvWithSetHook(store, (key) =>
@@ -1226,8 +1221,8 @@ test("an import that is held before putEvidence goes on with the record that ano
   expect(liveVerdictsOf(view.findings)).toEqual([{ artifact: "y", verdict: "REVALIDATE", reasonCode: "EVIDENCE_INSUFFICIENT", basis: "ADMIN_ATTESTED" }]);
 });
 
-// This test changes what the first call gave, so it is the last one of the file: if
-// the sample were not a new copy, the change would reach the JSON modules that every call shares.
+// This test changes what the first call gave, so it is the last one of the file: if the sample were
+// not a new copy, the change would reach the JSON modules that every call shares.
 test("the sample bundle is a new copy at every call", async () => {
   const first = buildSampleBundle();
   for (const artifact of first.artifacts) {

@@ -6,8 +6,9 @@ import { expect, test } from "vitest";
 
 const SOURCE_ROOT = fileURLToPath(new URL("../../src", import.meta.url));
 
-// The import check looks for `from "@forge/`. An import for its side effects, import() and
-// require() name a package without `from`, so every quoted text that starts with @forge/ counts.
+// A search for `from "@forge/` would miss some imports. An import for its side effects, import()
+// and require() name a package without `from`, so every quoted text that starts with @forge/
+// counts.
 const FORGE_PACKAGE_IN_QUOTES = /["'`]@forge\//;
 
 function sourceFilesIn(folder: string): string[] {
@@ -34,7 +35,7 @@ test("a comment that names the packages without quotes is not taken for an impor
   expect(FORGE_PACKAGE_IN_QUOTES.test("// No @forge/* import here: pure modules depend on this contract.")).toBe(false);
 });
 
-// Src/engine and src/app never import @forge/*. The first assertion shows that
+// The engine and the app layer never import @forge/*. The first assertion shows that
 // the folder was read, so a moved or empty folder cannot pass unnoticed.
 test.each([
   { folder: "engine", knownFile: "reconcile.ts" },

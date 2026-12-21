@@ -89,8 +89,8 @@ function sampleRevisionsOf(artifactName: string): unknown[] {
   return buildSampleBundle().artifacts.find((artifact) => artifact.name === artifactName)?.revisions ?? [];
 }
 
-// AT13. case-t has no dosage instruction, and the target rule of Case T asks for at least one. The
-// basis of both verdicts is the check itself. Trigger says what made each entry.
+// The artifact case-t has no dosage instruction, and the target rule of Case T asks for at least
+// one. The basis of both verdicts is the check itself. The field trigger says what made each entry.
 test("case-t: failing check, then fixed revision passes, history preserved", async () => {
   const { repo, deps, assessmentId, findingOf } = await importedSample();
 
@@ -113,8 +113,8 @@ test("case-t: failing check, then fixed revision passes, history preserved", asy
   expect(await repo.listEvidence(assessmentId, "case-t")).toHaveLength(3);
 });
 
-// The evidence of a check is a server check by the known evaluator, bound to
-// the target spec and to the constraint that it ran against.
+// The evidence of a check is a server check by the known evaluator, bound to the target spec and to
+// the constraint that it ran against.
 test("a check stores its observation as evidence of a server check against the target", async () => {
   const { repo, deps, assessmentId, findingOf } = await importedSample();
   const state = await runCheck(deps, findingOf("case-t"), ACTOR);
@@ -137,8 +137,8 @@ test("a check stores its observation as evidence of a server check against the t
   expect(state.live.evidenceIds).toEqual([checked?.id]);
 });
 
-// Every execution of a check is recorded with what was checked, against what, by which
-// version of the evaluator, and how the observation relates to the target rule.
+// Every execution of a check is recorded with what was checked, against what, by which version of
+// the evaluator, and how the observation relates to the target rule.
 test("a check appends a check run that says what was checked and what came of it", async () => {
   const { repo, deps, assessmentId, findingOf } = await importedSample();
   await runCheck(deps, findingOf("case-t"), ACTOR);
@@ -175,7 +175,7 @@ test("a check appends a check run that says what was checked and what came of it
   expect(await repo.listCheckRuns(findingOf("plan-a"))).toEqual([]);
 });
 
-// plan-a of the sample, with its properties in another order.
+// The artifact plan-a of the sample, with its properties in another order.
 const PLAN_A_REFORMATTED = {
   requester: { reference: "Practitioner/synthetic-1" },
   subject: { reference: "Patient/synthetic-1" },
@@ -215,8 +215,8 @@ function deeplyNested(levels: number): unknown {
   return value;
 }
 
-// A revision is a resource of the type that the claim is about, of at most
-// 100,000 bytes, that passes the complexity check. The plan gives one text for all of these.
+// A revision is a resource of the type that the claim is about, of at most 100,000 bytes, that
+// passes the complexity check. One text stands for all of these.
 test.each([
   { name: "a resource of another type", revision: { resourceType: "Patient" } },
   { name: "a value that is no object", revision: "MedicationRequest" },
@@ -253,8 +253,8 @@ test("unknown finding", async () => {
   expect(await getFindingState(deps, "f_00000000000000000000000000000000")).toBeUndefined();
 });
 
-// IMP-07: the evidence is addressed by what it says, so the same check gives the same
-// record, and its verdict gives no new history entry. The execution itself is recorded each time.
+// The evidence is addressed by what it says, so the same check gives the same record, and its
+// verdict gives no new history entry. The execution itself is recorded each time.
 test("repeated identical check is a no-op", async () => {
   const { repo, deps, assessmentId, findingOf } = await importedSample();
   const first = await runCheck(deps, findingOf("case-t"), ACTOR);
@@ -307,8 +307,8 @@ test("getFindingState performs no writes", async () => {
   expect([found?.source.version, found?.target.version, found?.target.hash]).toEqual(["3.1.1", "6.1.0", S610_HASH]);
 });
 
-// R03 (V12-06): the verdict that is shown comes from the committed assessment and the stored
-// evidence, so a crash before the history is written leaves a view that is right and marked stale.
+// The verdict that is shown comes from the committed assessment and the stored evidence, so a crash
+// before the history is written leaves a view that is right and marked stale.
 test("crash after the assessment update keeps the view consistent", async () => {
   const { repo, deps, assessmentId, findingOf } = await importedSample();
   const crashing = observedRepo(repo, failingOnce("putFinding"));
@@ -330,7 +330,7 @@ test("crash after the assessment update keeps the view consistent", async () => 
   ]);
 });
 
-// V12-04: a value that the evaluator cannot read is stored as evidence too, and counts for nothing.
+// A value that the evaluator cannot read is stored as evidence too, and counts for nothing.
 test("a check of a revision whose value has no shape that can be evaluated is stored, and its run says INVALID_SHAPE", async () => {
   const { repo, deps, assessmentId, findingOf } = await importedSample();
   const state = await runCheck(deps, findingOf("order-b"), ACTOR, medicationRequest({ intent: "order", requester: false }));
@@ -350,9 +350,9 @@ function twoClaims(): Record<string, unknown> {
   };
 }
 
-// A new revision is the revision of every claim about the artifact. The
-// claim that was not checked has evidence for the earlier revision only, so it has to be checked
-// again, and its history says that a check made the entry.
+// A new revision is the revision of every claim about the artifact. The claim that was not checked
+// has evidence for the earlier revision only, so it has to be checked again, and its history says
+// that a check made the entry.
 test("a new revision moves every mapping of the artifact, and the claim that was not checked needs a check again", async () => {
   const { repo, deps, assessmentId } = await importedBundle(twoClaims(), "CUSTOM");
   const claims = (await repo.getAssessment(assessmentId))?.mappings ?? [];
@@ -389,9 +389,8 @@ function unsupportedClaim(): Record<string, unknown> {
   };
 }
 
-// A check runs when the target rule is one that the engine evaluates. Without
-// a new revision there is nothing that such a check could do, so it is refused with this text, and
-// nothing is written.
+// A check runs when the target rule is one that the engine evaluates. Without a new revision there
+// is nothing that such a check could do, so it is refused with this text, and nothing is written.
 test("a check without a new revision on a claim whose rule is not supported is refused, and writes nothing", async () => {
   const { repo, deps, assessmentId, findingOf } = await importedBundle(unsupportedClaim(), "CUSTOM");
   const observed = observedRepo(repo);
@@ -420,8 +419,8 @@ test("a check on an assessment of other rules is refused, and writes nothing", a
   expect(observed.writes).toEqual([]);
 });
 
-// The check works on a copy of its own, so what is stored is what was hashed and
-// checked, whatever the caller does to its object while the check waits for the repository.
+// The check works on a copy of its own, so what is stored is what was hashed and checked, whatever
+// the caller does to its object while the check waits for the repository.
 test("a revision that changes while the check waits for the repository does not change what is stored", async () => {
   const { repo, deps, assessmentId, findingOf } = await importedSample();
   const revision = medicationRequest({ intent: "order", dosageInstruction: [{ text: "Synthetic: once daily" }] });
@@ -446,9 +445,8 @@ test("a revision that changes while the check waits for the repository does not 
 
 type LimitSetup = { repo: MemoryRepository; assessmentId: string; findingId: string };
 
-// Every limit that the reads of a check show is checked before its first write. Each
-// row brings one record or list to its limit, and names the revision that is checked and the key
-// of the error.
+// Every limit that the reads of a check show is checked before its first write. Each row brings one
+// record or list to its limit, and names the revision that is checked and the key of the error.
 const LIMITS_BEFORE_THE_FIRST_WRITE: {
   name: string;
   fill: (setup: LimitSetup) => Promise<void>;
@@ -599,20 +597,21 @@ test.each<{ name: string; state: FindingState; runs: CheckRun[]; closed: boolean
   expect(closedByCheckAfterWorkItem(state, runs)).toBe(closed);
 });
 
-// F49. The values come from these sources:
-// - fixed gives VERIFIED and missing gives CONFLICT; the third run has the evidence id of
+// F49, and where its values come from:
+// - The revision fixed gives VERIFIED and the revision missing gives CONFLICT; the third run has
+// the evidence id of
 //   the first and adds no evidence; there are three check runs; closedByCheckAfterWorkItem is true.
-// - sample table: case-t is CASE_T.artifactMissing with one simulated attestation,
+// - The artifact case-t is CASE_T.artifactMissing with one simulated attestation,
 //   mapped as APPLICABLE to CASE_T.elementId, so it starts at REVALIDATE / EVIDENCE_INSUFFICIENT.
-// - steps 8 and 9, with a server check against the target that entails the
+// - A server check against the target that entails the
 //   rule is VERIFIED / CURRENT_CHECK_PASSED, one that is disjoint is CONFLICT /
 //   CURRENT_CHECK_FAILED, both on the basis SERVER_CHECK and resting on that check alone.
 // - The synthetic target (1..*): the fixed revision has one dosage instruction
 //   (ENTAILS) and the missing one has none (DISJOINT).
-// - runAssessment: the remediation stays as it is. VERIFIED is
+// - A run leaves the remediation as it is. VERIFIED is
 //   in "Evidence still valid".
-// createRemediation is. Here the work item is a CREATED remediation that is
-// written through the repository, with createdAt between the second and the third run.
+// Here the work item is a CREATED remediation that is written through the repository, with
+// createdAt between the second and the third run.
 test("F49: fixed, missing, work item, fixed again: the third run uses the evidence of the first, is a run of its own, and closes the work item", async () => {
   const { repo, deps, assessmentId, findingOf } = await importedSample();
   const caseT = findingOf("case-t");
@@ -686,10 +685,10 @@ function failingAt(store: KvLike, key: RegExp): KvLike {
   return kvWithSetHook(store, (written) => (key.test(written) ? Promise.reject(new Error("synthetic crash")) : Promise.resolve()));
 }
 
-// Request A repeats a check, so it has nothing to write but its run. Before that write,
-// request B checks the fixed revision and finishes: the mapping points at another revision, the
-// verdict is another one and the finding has another revision. What A answers is what is stored
-// when A ends, and a third request reads the same.
+// Request A repeats a check, so it has nothing to write but its run. Before that write, request B
+// checks the fixed revision and finishes: the mapping points at another revision, the verdict is
+// another one and the finding has another revision. What A answers is what is stored when A ends,
+// and a third request reads the same.
 test("the answer of a check is the state that is stored when the check ends, also when another request changed the finding meanwhile", async () => {
   const { store, now, findingOf } = await importedSampleOverKvs();
   const caseT = findingOf("case-t");
@@ -748,9 +747,9 @@ test("a check that is held before putArtifact answers with the state that anothe
   ]);
 });
 
-// The run is written before its evidence. A check that stops between the two leaves a
-// run without evidence, and that cannot make a finding VERIFIED. order-e needs a check on its
-// current revision, and that check would pass.
+// The run is written before its evidence. A check that stops between the two leaves a run without
+// evidence, and that cannot make a finding VERIFIED. order-e needs a check on its current revision,
+// and that check would pass.
 test.each([
   { name: "the write of the evidence fails after the run is stored", failing: /:evidence:e_[0-9a-f]{32}$/, runs: 1 },
   { name: "the write of the run fails", failing: /:checkruns:f_[0-9a-f]{32}:1$/, runs: 0 },
@@ -770,9 +769,9 @@ test.each([
   expect(reassessed?.finding.recorded.verdict).toBe("REVALIDATE");
 });
 
-// the evidence log of an artifact has 20 slots for 10 records. The import
-// took one, and each check whose evidence could not be written keeps one more: after 19 of them the
-// log has one record and no slot.
+// The evidence log of an artifact has 20 slots for 10 records. The import took one, and each check
+// whose evidence could not be written keeps one more: after 19 of them the log has one record and
+// no slot.
 test("a check is refused before its first write when every slot of the evidence log is taken by checks that failed", async () => {
   const { store, now, assessmentId, findingOf } = await importedSampleOverKvs();
   const caseT = findingOf("case-t");
@@ -794,8 +793,8 @@ test("a check is refused before its first write when every slot of the evidence 
   expect(observed.sets).toHaveLength(0);
 });
 
-// One instant, written in 10 ways: with and without a fraction of a second, in UTC and in
-// four other zones. An artifact takes 10 seeds.
+// One instant, written in 10 ways: with and without a fraction of a second, in UTC and in four
+// other zones. An artifact takes 10 seeds.
 const ONE_INSTANT_IN_10_SPELLINGS = [
   ...["", ".0", ".00", ".000"].map((fraction) => `2025-11-03T00:00:00${fraction}Z`),
   "2025-11-03T00:00:00+00:00",
@@ -836,10 +835,10 @@ test("10 seeds that give one run with its time in 10 spellings are one evidence 
   expect(await repo.listEvidence(assessmentId, "y")).toHaveLength(2);
 });
 
-// A time that is finer than a millisecond is no stored time, so a check whose
-// clock gives one is refused before anything is stored. With that, the two times that
-// closedByCheckAfterWorkItem compares are always in the canonical form, where a later instant is a
-// greater text and the same instant is the same text.
+// A time that is finer than a millisecond is no stored time, so a check whose clock gives one is
+// refused before anything is stored. With that, the two times that closedByCheckAfterWorkItem
+// compares are always in the canonical form, where a later instant is a greater text and the same
+// instant is the same text.
 test("a check whose clock is finer than a millisecond is refused before anything is stored", async () => {
   const { repo, findingOf } = await importedSample();
   const observed = observedRepo(repo);

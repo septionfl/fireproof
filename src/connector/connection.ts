@@ -65,8 +65,8 @@ type Tombstone = z.infer<typeof TombstoneSchema>;
 const CLOCKS_APART_MS = 30 * 1000;
 
 // A tombstone counts against a CREATED, and its connection, unless its DELETED began 30 seconds or
-// more before that CREATED, by their two clocks. With the clock assumption above, this keeps the
-// invariants below:
+// more before that CREATED, by their two clocks. With the clock assumption above, this keeps these
+// invariants:
 // I1  A CREATED that began before a DELETED, by real time, is gone once the tombstone is written:
 //     it reads the tombstone and fails, or the tombstone is at a place after those it read.
 // I2  A CREATED that began 30 seconds or more after every earlier DELETED stays live, also when
@@ -146,10 +146,10 @@ async function holdsTheTombstone({ reads, checkTheTime }: TombstoneStorage, conn
 }
 
 // The tombstone goes to the first empty place as a key that must be new. Of two DELETED that write
-// one place, storage takes one and refuses the other, which moves on
-//  (spike results: one winner in each of six races). A failed write may have been stored with its
-// answer lost, so the same place is tried again; when storage then refuses it as filled and the
-// place holds this id, the write is done. Every other refusal moves on to the next empty place.
+// one place, storage takes one and refuses the other, which moves on (a test on a tenant had one
+// winner in each of six races). A failed write may have been stored with its answer lost, so the
+// same place is tried again; when storage then refuses it as filled and the place holds this id,
+// the write is done. Every other refusal moves on to the next empty place.
 export async function writeTombstone(storage: TombstoneStorage, connectionId: string, tombstone: Tombstone): Promise<void> {
   let place = await firstEmptyPlace(storage, connectionId, 0);
   let failedAtThisPlace = false;

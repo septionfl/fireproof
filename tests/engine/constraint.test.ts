@@ -20,11 +20,11 @@ const DOSAGE = "MedicationRequest.dosageInstruction";
 const COND = { invariantKey: "us-core-21", field: "intent",
   values: ["order", "original-order", "reflex-order", "filler-order", "instance-order"],
   validValues: ["proposal", "plan", "order", "original-order", "reflex-order", "filler-order", "instance-order", "option"] };
-// The expression of us-core-21 in the bundled 6.1.0 profile, as the command, Step 3
-// prints it. It has no space between 'reflex-order' and or.
+// The expression of us-core-21 in the bundled 6.1.0 profile, as the file holds it. It has no space
+// between 'reflex-order' and or.
 const US_CORE_21_EXPRESSION =
   "(intent='order' or intent='original-order' or intent='reflex-order'or intent='filler-order' or intent='instance-order') implies requester.exists()";
-// An error invariant that is not registered and names requester.
+// F47: an error invariant that is not registered and names requester.
 const NAMES_REQUESTER = { key: "cg-x", severity: "error", human: "h", expression: "requester.exists() or status = 'draft'" };
 
 const s311 = normalizeSnapshot(raw311);
@@ -59,8 +59,8 @@ function withCanonical(definition: RawDefinition, url: string): SpecSnapshot {
   return normalizeSnapshot({ ...definition, url });
 }
 
-// These two tests call resolveConstraint on the real profiles. The schema adds
-// representation, which the registry sets and resolveConstraint copies.
+// These two tests call resolveConstraint on the real profiles. The registry sets the
+// representation, and resolveConstraint copies it.
 test("3.1.1 requester is unconditional 1..1", () => {
   expect(resolveConstraint(s311, REQ)).toStrictEqual({ kind: "ELEMENT", profileCanonical: US_CORE_MR, elementId: REQ,
     min: 1, max: 1, representation: "SINGLE", valueKind: "complex", allowedTypes: ["Reference"] });
@@ -77,8 +77,8 @@ test("synthetic dosageInstruction resolves in both versions", () => {
   expect(resolveConstraint(v2, DOSAGE)).toMatchObject({ kind: "ELEMENT", min: 1, max: "*" });
 });
 
-// The JSON form follows the base element, so a profile that limits dosageInstruction to 0..1
-// still gets an array.
+// The JSON form follows the base element, so a profile that limits dosageInstruction to 0..1 still
+// gets an array.
 test("dosageInstruction limited to 0..1 keeps representation ARRAY", () => {
   expect(resolveConstraint(withCardinality(syntheticV1, DOSAGE, 0, "1"), DOSAGE)).toMatchObject({ kind: "ELEMENT",
     min: 0, max: 1, representation: "ARRAY" });
@@ -101,7 +101,6 @@ test.each([
   // A condition key that the claim does not list.
   { name: "requester with a condition that the registry does not list", detail: "UNRECOGNIZED_INVARIANT:ele-1",
     spec: withCondition(raw610, REQ, ["us-core-21", "ele-1"]) },
-
   { name: "requester sliced", detail: "SLICED_ELEMENT",
     spec: normalizeSnapshot(withElementFields(raw610, REQ, { slicing: { rules: "open" } })) },
 ])("$name → UNSUPPORTED $detail", ({ spec, detail }) => {
@@ -119,8 +118,8 @@ test.each([
   expect(resolveConstraint(s610, elementId)).toMatchObject({ kind: "UNSUPPORTED", detail });
 });
 
-// A definition is supported only as a constraint on an R4 resource whose type is the first
-// segment of the element id. 4.3.0 is R4B, which a check for "4." would let through.
+// A definition is supported only as a constraint on an R4 resource whose type is the first segment
+// of the element id. 4.3.0 is R4B, which a check for "4." would let through.
 test.each([
   { name: "kind is not resource", fields: { kind: "logical" } },
   { name: "derivation is not constraint", fields: { derivation: "specialization" } },

@@ -7,8 +7,8 @@ import { expect, onTestFinished, test } from "vitest";
 import { writeMaxBundle } from "../../scripts/make-max-bundle";
 import { buildMaxBundle } from "../helpers/max-bundle";
 
-// The script makes the file that is imported on the tenant. It writes the file itself,
-// because a redirect in Windows PowerShell 5.1 would store the text as UTF-16.
+// The script makes the file that is imported on the tenant. It writes the file itself, because a
+// redirect in Windows PowerShell 5.1 would store the text as UTF-16.
 test("the script writes the maximum bundle as JSON text in ASCII bytes", () => {
   const folder = mkdtempSync(join(tmpdir(), "max-bundle-"));
   onTestFinished(() => {

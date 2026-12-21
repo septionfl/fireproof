@@ -35,13 +35,13 @@ import {
   type Versions,
 } from "./types";
 
-// Versions is for a test that imports as an earlier version of the rules did. The resolver
-// leaves it out, and the versions of this code are used.
+// The field versions is for a test that imports as an earlier version of the rules did. The
+// resolver leaves it out, and the versions of this code are used.
 export type AppDeps = { repo: Repository; now: () => string; versions?: Versions };
 export type Actor = { accountId: string };
 
 // The message of an InputError reaches the user as INPUT_INVALID, so it holds nothing of the input
-// but the path of a field, a canonical that passed its pattern, or a text of the plan.
+// but the path of a field, a canonical that passed its pattern, or a fixed text of the app.
 export class InputError extends Error {
   constructor(message: string) {
     super(message);
@@ -98,9 +98,9 @@ const SpecSideSchema = z.strictObject({
   accessedAt: z.string().refine(isCalendarDate).optional(),
 });
 
-// The time of a run is a valid ISO instant, with Z or with a zone, that
-// is no finer than a millisecond. The parsed bundle has it in the canonical form, so the ids that
-// are made of the bundle and what is stored do not depend on how the instant was written.
+// The time of a run is a valid ISO instant, with Z or with a zone, that is no finer than a
+// millisecond. The parsed bundle has it in the canonical form, so the ids that are made of the
+// bundle and what is stored do not depend on how the instant was written.
 const ExecutedAtSchema = z
   .string()
   .refine((text) => canonicalInstantOf(text) !== undefined)
@@ -142,8 +142,8 @@ export const AssessmentBundleSchema: z.ZodType<AssessmentBundle> = z.strictObjec
         }),
       ]),
     )
-    // The seeds of a bundle have a limit of their own, because they are what an import costs;
-    // it is not the number of artifacts times the evidence that one artifact keeps.
+    // The seeds of a bundle have a limit of their own, because they are what an import costs; it is
+    // not the number of artifacts times the evidence that one artifact keeps.
     .max(LIMITS.maxSeedsPerBundle),
   mappings: z
     .array(
@@ -176,10 +176,10 @@ function withInputErrors<T>(work: () => T): T {
   }
 }
 
-// The import and the check work on a copy of their own, so nothing that the caller
-// does to its object while they wait for the repository reaches what is hashed, checked or stored.
-// The copy is the JSON form of the input, which is the form that a repository stores:
-// the value that is hashed and checked is then the very value that is stored.
+// The import and the check work on a copy of their own, so nothing that the caller does to its
+// object while they wait for the repository reaches what is hashed, checked or stored. The copy is
+// the JSON form of the input, which is the form that a repository stores: the value that is hashed
+// and checked is then the very value that is stored.
 export function ownCopyOf(input: unknown): unknown {
   if (input === undefined) {
     return undefined;
@@ -222,7 +222,7 @@ function specPairsOf(bundle: AssessmentBundle, origin: "BUNDLED" | "CUSTOM"): Sp
     const source = withInputErrors(() => normalizeSnapshot(pair.source.structureDefinition));
     const target = withInputErrors(() => normalizeSnapshot(pair.target.structureDefinition));
     if (source.canonical !== target.canonical) {
-      // The plan's text without the two canonicals, which are values of the input.
+      // The text leaves out the two canonicals, which are values of the input.
       throw new InputError("Source and target profiles differ.");
     }
     return {
@@ -243,8 +243,7 @@ function specPairsOf(bundle: AssessmentBundle, origin: "BUNDLED" | "CUSTOM"): Sp
 }
 
 // A revision has at most this many bytes of JSON text. In the import, the check of the whole bundle
-// covers the depth, the size and the numbers of every revision, so hashJson takes each of
-// them.
+// covers the depth, the size and the numbers of every revision, so hashJson takes each of them.
 export const MAX_REVISION_BYTES = 100_000;
 
 type ArtifactRevisions = { all: ArtifactRevision[]; last: ArtifactRevision; resourceTypes: string[] };
@@ -291,8 +290,8 @@ function claimsOf(bundle: AssessmentBundle, pairs: SpecPair[], revisions: Map<st
     if (pair === undefined) {
       throw invalidAt("mappings", index, "profileCanonical");
     }
-    // A claim is about a resource of the type that its element id begins with. An
-    // artifact is one resource through all its revisions, so each of them has to be of that type.
+    // A claim is about a resource of the type that its element id begins with. An artifact is one
+    // resource through all its revisions, so each of them has to be of that type.
     const claimedType = mapping.elementId.split(".")[0];
     if (artifact.resourceTypes.some((resourceType) => resourceType !== claimedType)) {
       throw invalidAt("mappings", index, "elementId");
@@ -321,8 +320,8 @@ function runsOf(bundle: AssessmentBundle, pairs: SpecPair[], revisions: Map<stri
     if (revision === undefined) {
       throw invalidAt("evidence", seedIndex, "revision");
     }
-    // The repository keeps 10 evidence records for an artifact. A bundle with more would be
-    // refused in the middle of the writes, so it is refused here.
+    // The repository keeps 10 evidence records for an artifact. A bundle with more would be refused
+    // in the middle of the writes, so it is refused here.
     const seedCount = (seedsOfArtifact.get(seed.artifactName) ?? 0) + 1;
     if (seedCount > LIMITS.maxEvidencePerArtifact) {
       throw invalidAt("evidence", seedIndex);
@@ -379,9 +378,8 @@ function observationOf(run: Run, origin: "BUNDLED" | "CUSTOM", actor: Actor): Ob
   };
 }
 
-// The id of evidence leaves out who approved the run, so a run that a bundle gives
-// once as approved and once as not would be one record with two contents. The records are in
-// seed order.
+// The id of evidence leaves out who approved the run, so a run that a bundle gives once as approved
+// and once as not would be one record with two contents. The records are in seed order.
 function assertOneContentForEachId(evidence: EvidenceRecord[]): void {
   const contentOf = new Map<string, string>();
   evidence.forEach((record, seedIndex) => {
@@ -406,7 +404,7 @@ function initialFindingOf(assessmentId: string, mapping: AssessmentMapping, live
     profileCanonical: mapping.profileCanonical,
     elementId: mapping.elementId,
     recorded,
-    // Trigger says what made the entry.
+    // The field trigger says what made the entry.
     history: [{ ...recorded, at: stamp.at, actor: stamp.actor.accountId, versions: stamp.versions, trigger: "IMPORT" }],
     revision: 1,
   };
@@ -421,9 +419,9 @@ type ImportPlan = {
   assessment: Assessment;
 };
 
-// Whether a record can be stored, by its schema and by its size, is
-// known before anything is written. A record that would be refused in the middle of the writes
-// is refused here, under the key that the repository would name.
+// Whether a record can be stored, by its schema and by its size, is known before anything is
+// written. A record that would be refused in the middle of the writes is refused here, under the
+// key that the repository would name.
 function assertEveryRecordIsStorable(plan: ImportPlan): void {
   plan.specs.forEach((spec) => {
     assertStorable(KEYS.spec(spec.hash), spec, SpecSnapshotSchema);
@@ -588,9 +586,9 @@ async function putEvidenceInOrder(repo: Repository, records: EvidenceRecord[]): 
   }
 }
 
-// An assessment that is stored with a finding missing gets the finding back. The
-// finding is computed from what is stored now, and not from the seeds of this bundle, so it names
-// evidence that exists and its verdict is the one that the view shows.
+// An assessment that is stored with a finding missing gets the finding back. The finding is
+// computed from what is stored now, and not from the seeds of this bundle, so it names evidence
+// that exists and its verdict is the one that the view shows.
 async function putMissingFindings(repo: Repository, assessment: Assessment, stamp: ImportStamp): Promise<void> {
   const stored = await Promise.all(assessment.mappings.map((mapping) => repo.getFinding(mapping.findingId)));
   const missing = assessment.mappings.filter((_, index) => stored[index] === undefined);
@@ -605,18 +603,16 @@ async function putMissingFindings(repo: Repository, assessment: Assessment, stam
   await putFindingsInOrder(repo, findings);
 }
 
-// Phase B (plan refinement 29): the assessment is written last, and that write is the commit.
-// Everything before it can be written again, so an import that failed is repeated as it is. The
-// evidence of one artifact is in one list and keeps the order of its seeds, so it is written in
-// order, and the artifacts beside one another.
-// Evidence whose id is stored is left as it is, so the first approver of a run stays
-// on its record when a second admin repeats the import.
-// Everything is read before the first write, and the repository is
-// asked there whether the assessment and the evidence of each artifact fit, by the records that are
-// stored and by the slots that their logs have left. The repository checks again at each write,
-// which is what holds when two imports run at the same time.
-// The answer says that the assessment is stored, so the import asks at its end
-// whether the project was reset meanwhile, also when it had nothing left to write.
+// Phase B: the assessment is written last, and that write is the commit. Everything before it can
+// be written again, so an import that failed is repeated as it is. The evidence of one artifact is
+// in one list and keeps the order of its seeds, so it is written in order, and the artifacts beside
+// one another. Evidence whose id is stored is left as it is, so the first approver of a run stays
+// on its record when a second admin repeats the import. Everything is read before the first write,
+// and the repository is asked there whether the assessment and the evidence of each artifact fit,
+// by the records that are stored and by the slots that their logs have left. The repository checks
+// again at each write, which is what holds when two imports run at the same time. The answer says
+// that the assessment is stored, so the import asks at its end whether the project was reset
+// meanwhile, also when it had nothing left to write.
 export async function importBundle(deps: AppDeps, bundle: unknown, actor: Actor, origin: "BUNDLED" | "CUSTOM"): Promise<{ assessmentId: string; created: boolean }> {
   const { repo } = deps;
   const stamp = { actor, at: deps.now(), versions: deps.versions ?? CURRENT_VERSIONS };
@@ -706,8 +702,8 @@ function changeGroupsOf(assessment: Assessment, pairs: Map<string, StoredPair>):
   return groups;
 }
 
-// It reads only. The verdicts and the summary are the ones that are computed now (plan refinement
-// 28), and stale marks a finding whose stored verdict is behind.
+// It reads only. The verdicts and the summary are the ones that are computed now, and stale marks a
+// finding whose stored verdict is behind.
 export async function getAssessmentView(deps: AppDeps, assessmentId: string): Promise<AssessmentView | undefined> {
   const assessment = await deps.repo.getAssessment(assessmentId);
   if (assessment === undefined) {

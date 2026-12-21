@@ -21,8 +21,8 @@ function valueOf(json: string): unknown {
   return value;
 }
 
-// A RequestJira that notes (path, init) and gives the answers that the test
-// prepared, one for each request. The body of a request is noted as the value that its JSON holds.
+// A RequestJira that notes (path, init) and gives the answers that the test prepared, one for each
+// request. The body of a request is noted as the value that its JSON holds.
 function jiraAnswering(...answers: Answer[]): { request: RequestJira; calls: Call[] } {
   const calls: Call[] = [];
   return {
@@ -69,7 +69,7 @@ function jiraAnsweringWithCutOffBody(status: number): RequestJira {
 const BINDING: IssueBinding = { findingId: `f_${"1".repeat(32)}`, correlationKey: "0123456789ab", artifactHash: "a".repeat(64) };
 const LABEL = "cg-0123456789ab";
 
-// The statuses as the spike saw them (statusCategory.key).
+// The statuses as a test on a tenant saw them (statusCategory.key).
 const TO_DO = { name: "To Do", id: "10000", statusCategory: { id: 2, key: "new", colorName: "blue-gray", name: "To Do" } };
 const IN_PROGRESS = { name: "In Progress", id: "3", statusCategory: { id: 4, key: "indeterminate", colorName: "yellow", name: "In Progress" } };
 const DONE = { name: "Done", id: "10002", statusCategory: { id: 3, key: "done", colorName: "green", name: "Done" } };
@@ -149,7 +149,7 @@ test("pickIssueTypeId picks the first issue type that is no subtask when none is
   expect(await createJiraClient(jira.request).pickIssueTypeId("10000")).toBe("10006");
 });
 
-// Createmeta gives fifty issue types to a page, so a Task on the second page is found
+// The createmeta endpoint gives fifty issue types to a page, so a Task on the second page is found
 // before another type of the first page is taken.
 test("pickIssueTypeId reads the second page of issue types, and picks the Task that is on it", async () => {
   const jira = jiraAnswering(issueTypesPage(0, 51, fiftyIssueTypes(101)), issueTypesPage(50, 51, [{ id: "999", name: "Task", subtask: false }]));
@@ -182,9 +182,8 @@ test("pickIssueTypeId reads five pages of issue types", async () => {
   ]);
 });
 
-// Decision of 12 Dec: Task is given where it is found. "After every page" holds
-// for the type that is taken when no Task exists, so pages that were not read cannot fail a call
-// that found its Task.
+// Task is given where it is found. "After every page" holds for the type that is taken when no Task
+// exists, so pages that were not read cannot fail a call that found its Task.
 test("pickIssueTypeId gives the Task of the first page without reading on, also when types are left after five pages", async () => {
   const firstPage = [...fiftyIssueTypes(1000).slice(0, 49), { id: "10005", name: "Task", subtask: false }];
   const jira = jiraAnswering(issueTypesPage(0, 251, firstPage), ...[1, 2, 3, 4].map((page) => issueTypesPage(page * 50, 251, fiftyIssueTypes(1000 + page * 50))));
@@ -234,8 +233,8 @@ const NEW_ISSUE = {
   binding: BINDING,
 };
 
-// createIssue: the property that binds the issue to its finding is in the
-// same body (the spike: accepted at create).
+// The property that binds the issue to its finding is in the same body (the spike: accepted at
+// create).
 test("createIssue posts the fields and the contextguard property in one body, and gives the id and the key of the answer", async () => {
   const jira = jiraAnswering({ status: 201, body: { id: "10001", key: "MHI-2", self: "https://example.invalid/rest/api/3/issue/10001" } });
 
@@ -258,14 +257,14 @@ test("createIssue posts the fields and the contextguard property in one body, an
   ]);
 });
 
-// Plan: anything but 201 is a JiraError with the status of the answer.
+// Anything but 201 is a JiraError with the status of the answer.
 test.each([200, 400, 401, 403, 404, 409, 500, 504])("createIssue is a JiraError with status %i when Jira answers with it", async (status) => {
   const jira = jiraAnswering({ status, body: { id: "10001", key: "MHI-2" } });
   await expectJiraError(createJiraClient(jira.request).createIssue(NEW_ISSUE), status);
 });
 
-// The id of the answer goes into a path later, so an answer that does not name an
-// issue as Jira names one is refused where it arrives.
+// The id of the answer goes into a path later, so an answer that does not name an issue as Jira
+// names one is refused where it arrives.
 test.each([
   { name: "no id", body: { key: "MHI-2" } },
   { name: "an id that is not made of digits", body: { id: "invalid", key: "MHI-1" } },
@@ -280,10 +279,10 @@ test.each([
   await expectJiraError(createJiraClient(jira.request).createIssue(NEW_ISSUE), 201, "Jira answered with a created issue in a form that is not known.");
 });
 
-// A create asks, before its first write, whether the finding can hold the issue that
-// Jira will name. So the names of an issue have a longest form: an id of 19 digits, which is as
-// long as a 64-bit number gets, and a key of a project key of 10 characters (as getProjectIdByKey
-// takes it) and a number of 19 digits.
+// A create asks, before its first write, whether the finding can hold the issue that Jira will
+// name. So the names of an issue have a longest form: an id of 19 digits, which is as long as a
+// 64-bit number gets, and a key of a project key of 10 characters (as getProjectIdByKey takes it)
+// and a number of 19 digits.
 test("the longest issue that the client takes has an id of 19 digits and a key of 10 characters, a hyphen and 19 digits", async () => {
   expect(LONGEST_ISSUE_REF).toEqual({ id: "9".repeat(19), key: `${"Z".repeat(10)}-${"9".repeat(19)}` });
 
@@ -302,8 +301,8 @@ test("the only status of a definite rejection is 400", () => {
   expect([...DEFINITE_REJECTION_STATUSES]).toEqual([400]);
 });
 
-
-// findIssuesByLabel requests the property too, with fifty issues per page.
+// The tests of findIssuesByLabel. The search asks for the property too, and for fifty issues to a
+// page.
 const FIND_BODY = { jql: 'project = 10000 AND labels = "cg-0123456789ab"', fields: ["status"], properties: ["contextguard"], maxResults: 50 };
 
 test("findIssuesByLabel searches the project for the label, fifty issues to a page, with the status and the contextguard property", async () => {
@@ -313,8 +312,8 @@ test("findIssuesByLabel searches the project for the label, fifty issues to a pa
   expect(jira.calls).toEqual([{ path: "/rest/api/3/search/jql", method: "POST", body: FIND_BODY }]);
 });
 
-// Of 51 issues with the label, the first and the 51st carry the binding. One page
-// would show a single issue, and the create of a work item would link it as the only one.
+// Of 51 issues with the label, the first and the 51st carry the binding. One page would show a
+// single issue, and the create of a work item would link it as the only one.
 test("findIssuesByLabel reads the next page, and gives the issues of both pages that carry the binding", async () => {
   const firstPage = [labelled(1, BINDING), ...Array.from({ length: 49 }, (_, index) => labelled(index + 2))];
   const jira = jiraAnswering(searchPage("synthetic-token-2", firstPage), { status: 200, body: { issues: [labelled(51, BINDING)], nextPageToken: null, isLast: true } });
@@ -352,16 +351,15 @@ test("findIssuesByLabel is a JiraError when the answer is not the last page and 
   await expectJiraError(createJiraClient(jira.request).findIssuesByLabel("10000", LABEL, BINDING), 200, "Jira answered with issues in a form that is not known.");
 });
 
-// The three values decide. A property that holds them and a value more is the
+// The three values of the binding decide. A property that holds them and a value more is the
 // binding still; an empty result here would open "Create anyway" for an issue that exists.
 test("findIssuesByLabel takes an issue whose property holds the three values and a value more", async () => {
   const jira = jiraAnswering(searchAnswer(found("10001", "MHI-2", { status: TO_DO }, { ...BINDING, version: 1 })));
   expect(await createJiraClient(jira.request).findIssuesByLabel("10000", LABEL, BINDING)).toEqual([{ id: "10001", key: "MHI-2" }]);
 });
 
-// The search for a label reads the id, the key and the property of an issue. Its
-// status is asked for and not read, so a status that the app does not know does
-// not fail the search.
+// The search for a label reads the id, the key and the property of an issue. Its status is asked
+// for and not read, so a status that the app does not know does not fail the search.
 test("findIssuesByLabel takes an issue whose status category the app does not know", async () => {
   const jira = jiraAnswering(searchAnswer(found("10001", "MHI-2", { status: { name: "Odd", statusCategory: { key: "undefined" } } }, BINDING)));
   expect(await createJiraClient(jira.request).findIssuesByLabel("10000", LABEL, BINDING)).toEqual([{ id: "10001", key: "MHI-2" }]);
@@ -376,7 +374,7 @@ test.each<{ name: string; changed: Partial<IssueBinding> }>([
   expect(await createJiraClient(jira.request).findIssuesByLabel("10000", LABEL, BINDING)).toEqual([]);
 });
 
-// The spike (R11): two creates of the same content give two issues with the same label and the same
+// The spike: two creates of the same content give two issues with the same label and the same
 // property, and the search gives both.
 test("findIssuesByLabel gives both issues when two carry the label and the property", async () => {
   const jira = jiraAnswering(searchAnswer(found("10001", "MHI-2", { status: TO_DO }, BINDING), found("10000", "MHI-1", { status: IN_PROGRESS }, BINDING)));
@@ -386,8 +384,8 @@ test("findIssuesByLabel gives both issues when two carry the label and the prope
   ]);
 });
 
-// A label can be put on any issue in the Jira UI, so a candidate counts only when all three
-// values of its property are the ones that were asked for.
+// A label can be put on any issue in the Jira UI, so a candidate counts only when all three values
+// of its property are the ones that were asked for.
 test.each<{ name: string; contextguard: unknown }>([
   { name: "no contextguard property", contextguard: undefined },
   { name: "another finding", contextguard: { ...BINDING, findingId: `f_${"2".repeat(32)}` } },
@@ -416,8 +414,8 @@ test.each(["cg-0123456789AB", "cg-0123456789a", "cg-0123456789abc", "contextguar
 // The fields of an issue that both searches read, so that each row below fails for its one reason.
 const SEARCHED_FIELDS = { status: TO_DO, labels: ["contextguard", LABEL] };
 
-// 200 is the only status of a search that was done, and an issue of the answer
-// has an id of digits and a key as Jira forms one.
+// Only status 200 says that a search was done, and an issue of the answer has an id of digits and a
+// key as Jira forms one.
 test.each([
   { name: "status 202", answer: { ...searchAnswer(found("10001", "MHI-2", SEARCHED_FIELDS, BINDING)), status: 202 } },
   { name: "status 302", answer: { ...searchAnswer(found("10001", "MHI-2", SEARCHED_FIELDS, BINDING)), status: 302 } },
@@ -444,8 +442,8 @@ test("findIssuesByLabel and listRemediationIssues are a JiraError with status 20
   await expectJiraError(createJiraClient(jiraAnsweringWithCutOffBody(200)).listRemediationIssues("10000"), 200, BODY_NOT_READ);
 });
 
-// getIssueStatus. The spike: the name is fields.status.name and the category
-// fields.status.statusCategory.key.
+// The tests of getIssueStatus. A test on a tenant found the name in fields.status.name and the
+// category in fields.status.statusCategory.key.
 test.each([
   { status: TO_DO, expected: { statusName: "To Do", category: "new" } },
   { status: IN_PROGRESS, expected: { statusName: "In Progress", category: "indeterminate" } },
@@ -463,8 +461,8 @@ test.each([403, 404])("getIssueStatus is UNAVAILABLE when Jira answers with %i",
   expect(await createJiraClient(jira.request).getIssueStatus("10001")).toBe("UNAVAILABLE");
 });
 
-// A status is read from an answer with 200 only. The first two rows have the body
-// that gives "To Do" with 200.
+// A status is read from an answer with 200 only. The first two rows have the body that gives "To
+// Do" with 200.
 test.each([
   { name: "status 202", answer: { status: 202, body: { expand: "", id: "10001", key: "MHI-2", fields: { status: TO_DO } } } },
   { name: "status 302", answer: { status: 302, body: { expand: "", id: "10001", key: "MHI-2", fields: { status: TO_DO } } } },
@@ -490,8 +488,8 @@ test.each(["MHI-2", "10001/../10002", "10001?fields=description", "", "1e3", "1"
   expect(jira.calls).toEqual([]);
 });
 
-// listRemediationIssues: the issues of a label are a list, so that two
-// issues with one label do not hide each other, and each one comes with what its property says.
+// The issues of a label are a list, so that two issues with one label do not hide each other, and
+// each one comes with what its property says.
 test("listRemediationIssues gives the issues with the label contextguard by their cg label, with status and binding", async () => {
   const otherBinding: IssueBinding = { findingId: `f_${"3".repeat(32)}`, correlationKey: "ffffffffffff", artifactHash: "c".repeat(64) };
   const jira = jiraAnswering(
@@ -537,8 +535,8 @@ test("listRemediationIssues ignores every label that is not cg- and twelve hex d
   ]);
 });
 
-// The list is for the page of an assessment, and stays one page of a hundred. What
-// guards against a second work item is findIssuesByLabel.
+// The list is for the page of an assessment, and stays one page of a hundred. What guards against a
+// second work item is findIssuesByLabel.
 test("listRemediationIssues reads one page, also when Jira names a next one", async () => {
   const jira = jiraAnswering(searchPage("synthetic-token-2", [found("10001", "MHI-2", { labels: ["contextguard", LABEL], status: TO_DO }, BINDING)]));
 
@@ -548,8 +546,8 @@ test("listRemediationIssues reads one page, also when Jira names a next one", as
   expect(jira.calls).toHaveLength(1);
 });
 
-// The binding of a listed issue is the three values, and nothing else that
-// its property holds.
+// The binding of a listed issue is the three values of the binding, and nothing else that its
+// property holds.
 test("listRemediationIssues gives the three values of a property that holds a value more", async () => {
   const jira = jiraAnswering(searchAnswer(found("10001", "MHI-2", { labels: ["contextguard", LABEL], status: TO_DO }, { ...BINDING, version: 1 })));
   expect([...(await createJiraClient(jira.request).listRemediationIssues("10000"))]).toEqual([
@@ -557,8 +555,8 @@ test("listRemediationIssues gives the three values of a property that holds a va
   ]);
 });
 
-// A property that is missing, or that does not hold the three values, binds the issue to
-// nothing. The issue is still listed: whoever reads the list sees that the label is taken.
+// A property that is missing, or that does not hold the three values, binds the issue to nothing.
+// The issue is still listed: whoever reads the list sees that the label is taken.
 test.each<{ name: string; contextguard: unknown }>([
   { name: "no contextguard property", contextguard: undefined },
   { name: "a property without the artifact revision", contextguard: { findingId: BINDING.findingId, correlationKey: BINDING.correlationKey } },
@@ -570,9 +568,9 @@ test.each<{ name: string; contextguard: unknown }>([
   ]);
 });
 
-// A request whose promise is rejected was not answered, so the error has the status
-// 0, which no answer has. Its text is fixed, and what the transport threw is not kept: that can
-// name the path of the request, and with it an issue.
+// A request whose promise is rejected was not answered, so the error has the status 0, which no
+// answer has. Its text is fixed, and what the transport threw is not kept: that can name the path
+// of the request, and with it an issue.
 test.each<{ name: string; call: (jira: JiraClient) => Promise<unknown> }>([
   { name: "myPermissions", call: (jira) => jira.myPermissions("10000") },
   { name: "pickIssueTypeId", call: (jira) => jira.pickIssueTypeId("10000") },
@@ -592,9 +590,9 @@ test.each<{ name: string; call: (jira: JiraClient) => Promise<unknown> }>([
   expect(DEFINITE_REJECTION_STATUSES.has(0)).toBe(false);
 });
 
-// The one rejection that is not wrapped. Forge asks the user to allow access when this
-// error leaves the resolver, so the client passes on the error that the transport threw, itself.
-// It is the error of @forge/api 8.6.0, as requestJira makes it (out/api/fetch.js).
+// The one rejection that is not wrapped. Forge asks the user to allow access when this error leaves
+// the resolver, so the client passes on the error that the transport threw, itself. It is the error
+// of @forge/api 8.6.0, as requestJira makes it (out/api/fetch.js).
 test.each<{ name: string; call: (jira: JiraClient) => Promise<unknown> }>([
   { name: "myPermissions", call: (jira) => jira.myPermissions("10000") },
   { name: "pickIssueTypeId", call: (jira) => jira.pickIssueTypeId("10000") },
@@ -609,14 +607,14 @@ test.each<{ name: string; call: (jira: JiraClient) => Promise<unknown> }>([
   expect(await rejectionOf(call(createJiraClient(() => Promise.reject(needsAccess))))).toBe(needsAccess);
 });
 
-// The error is known by its name, as isForgePlatformError of @forge/api knows it. Another
-// error with the status 401 is a request that was not answered.
+// The error is known by its name, as isForgePlatformError of @forge/api knows it. Another error
+// with the status 401 is a request that was not answered.
 test("a rejection with the status 401 and another name is a JiraError with status 0", async () => {
   const other = Object.assign(new Error("synthetic"), { status: 401 });
   await expectJiraError(createJiraClient(() => Promise.reject(other)).getIssueStatus("10001"), 0, "Jira did not answer the request.");
 });
 
-// getProjectIdByKey.
+// The tests of getProjectIdByKey.
 test("getProjectIdByKey asks for the project of the key, and gives its id", async () => {
   const jira = jiraAnswering({ status: 200, body: { id: "10000", key: "MHI", name: "Synthetic space" } });
 

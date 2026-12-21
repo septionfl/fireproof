@@ -18,9 +18,9 @@ import { seqGen } from "../helpers/generation-ids";
 import { buildMaxBundle } from "../helpers/max-bundle";
 import { observedKv } from "../helpers/observed-kv";
 
-// Stage B of the CI gate: a pipeline sends one artifact of an assessment that a
-// project admin imported, ContextGuard checks it on the server as "Update artifact and revalidate"
-// does, and answers with the gate of the assessment after the checks.
+// Stage B of the CI gate: a pipeline sends one artifact of an assessment that a project admin
+// imported, ContextGuard checks it on the server as "Update artifact and revalidate" does, and
+// answers with the gate of the assessment after the checks.
 
 const TOKEN = `cg1_${"P".repeat(43)}`;
 const NOW = "2026-12-20T14:00:00.000Z";
@@ -108,8 +108,8 @@ async function repoOf(site: Site) {
   return openKvsRepository(site.kv, "10000", seqGen());
 }
 
-// What the pipeline records is recorded as the CI pipeline: the check
-// runs on the server, so the evidence is a server check of this evaluator.
+// What the pipeline records is recorded as the CI pipeline, and the check runs on the server, so
+// the evidence is a server check of this evaluator.
 test("a changed artifact is checked on the server as the CI pipeline, and the answer is the gate after the check", async () => {
   const site = await siteWith(DEMO);
   const releaseOrder = await site.findingOf("release-order");
@@ -140,10 +140,9 @@ async function changedMax01(site: Site): Promise<{ intent: string; dosage: strin
   return { intent, dosage, body: bodyOf(site.assessmentId, "max-01", { ...(stored?.resource ?? {}), dosageInstruction: [{ text: "Synthetic: changed in CI" }] }) };
 }
 
-// A new revision goes with the first finding of the artifact. When the rule of that
-// one is not evaluated, the revision still becomes the revision of the artifact (runCheck), which
-// leaves the other finding to revalidate, and that finding is then checked with its own selected
-// check.
+// A new revision goes with the first finding of the artifact. When the rule of that one is not
+// evaluated, the revision still becomes the revision of the artifact (runCheck), which leaves the
+// other finding to revalidate, and that finding is then checked with its own selected check.
 test("a changed artifact whose first claim is not evaluated moves to the revision, and its finding to revalidate is then checked as the CI pipeline", async () => {
   const site = await siteWith(maxBundleWithTheIntentFirst());
   const { intent, dosage, body } = await changedMax01(site);
@@ -155,9 +154,8 @@ test("a changed artifact whose first claim is not evaluated moves to the revisio
   expect((await repo.listCheckRuns(dosage)).map((run) => [run.actor, run.result])).toEqual([[CI, "ENTAILS"]]);
 });
 
-// Only a finding that needs revalidation is checked. With the dosage claim first,
-// its check is the one of the new revision, and the claim on the intent, which no check resolves,
-// gets none.
+// Only a finding that needs revalidation is checked. With the dosage claim first, its check is the
+// one of the new revision, and the claim on the intent, which no check resolves, gets none.
 test("a changed artifact whose first claim is evaluated gets that check only, as the CI pipeline", async () => {
   const site = await siteWith(buildMaxBundle());
   const { intent, dosage, body } = await changedMax01(site);
@@ -169,9 +167,9 @@ test("a changed artifact whose first claim is evaluated gets that check only, as
   expect(await repo.listCheckRuns(intent)).toEqual([]);
 });
 
-// As the README states it: a claim whose rule the engine does not evaluate gets no
-// check. After a new revision it is still "Insufficient context" with its explanation, at the new
-// revision, its history names the CI pipeline, and it blocks the gate as every UNKNOWN does.
+// As the README states it: a claim whose rule the engine does not evaluate gets no check. After a
+// new revision it is still "Insufficient context" with its explanation, at the new revision, its
+// history names the CI pipeline, and it blocks the gate as every UNKNOWN does.
 test("after a new revision, a claim whose rule is not evaluated stays insufficient context at that revision and blocks the gate", async () => {
   const site = await siteWith(buildMaxBundle());
   const { intent, body } = await changedMax01(site);
@@ -219,8 +217,8 @@ test("an unchanged artifact whose finding needs revalidation gets that check", a
   expect((await (await repoOf(site)).listCheckRuns(releaseOrder)).map((run) => [run.actor, run.result])).toEqual([[CI, "DISJOINT"]]);
 });
 
-// The whole request is validated before the first write. Strict schemas: a pipeline
-// sends the content of an artifact and nothing that would stand for a result.
+// The whole request is validated before the first write. Strict schemas: a pipeline sends the
+// content of an artifact and nothing that would stand for a result.
 test.each<{ name: string; body: (assessmentId: string) => string; request?: Record<string, unknown>; output: string }>([
   { name: "a body that is not JSON", body: () => "{", output: "input-invalid" },
   { name: "a verdict next to the artifacts", body: (id) => JSON.stringify({ assessmentId: id, artifacts: [{ name: "release-order", resource: FIXED }], verdict: "VERIFIED" }), output: "input-invalid" },
@@ -244,8 +242,8 @@ test.each<{ name: string; body: (assessmentId: string) => string; request?: Reco
   expect(observed.sets).toEqual([]);
 });
 
-// A POST has no query, and the names of the query are those of the request as Forge
-// gives it, before a record of zod leaves a key "__proto__" out.
+// A POST has no query, and the names of the query are those of the request as Forge gives it,
+// before a record of zod leaves a key "__proto__" out.
 test.each(["__proto__", "constructor", "prototype"])("a POST with a query parameter named %s answers input-invalid and writes nothing", async (name) => {
   const site = await siteWith(DEMO);
   const observed = observedKv(site.kv);
@@ -289,9 +287,8 @@ function kvWithAWriteAfter(inner: KvLike, isTrigger: (key: string) => boolean, b
   };
 }
 
-// The gate only ever judges the artifact that its call sent (G3). Here a check
-// from the page with another revision lands between the check of the pipeline and the reading of
-// the gate.
+// The gate only ever judges the artifact that its call sent. Here a check from the page with
+// another revision lands between the check of the pipeline and the reading of the gate.
 test("a POST answers saved-at-the-same-time when the artifact moved to another revision during the call", async () => {
   const site = await siteWith(DEMO);
   const releaseOrder = await site.findingOf("release-order");
@@ -345,13 +342,13 @@ function kvThatWritesBeforeARead(inner: KvLike, isKey: (key: string) => boolean,
   };
 }
 
-// Each check of a POST names the revision of the artifact that the call read or
-// sent, and is refused, before it runs and before its first write, when another writer has
-// replaced that revision. Here the page stores the fix of release-order at one of three moments.
-// The free revision slot of the finding of release-order is read by each read of the finding:
-// the claim of the first check of a new revision reads it first, and for an artifact that did not
-// change the view reads it before the claim of the check does. The check runs of the finding are
-// read by the check alone.
+// Each check of a POST names the revision of the artifact that the call read or sent, and is
+// refused, before it runs and before its first write, when another writer has replaced that
+// revision. Here the page stores the fix of release-order at one of three moments. The free
+// revision slot of the finding of release-order is read by each read of the finding: the claim of
+// the first check of a new revision reads it first, and for an artifact that did not change the
+// view reads it before the claim of the check does. The check runs of the finding are read by the
+// check alone.
 test.each<{ name: string; sent: unknown; key: (releaseOrder: string) => (key: string) => boolean; nth: number }>([
   {
     name: "between the first read of the assessment and the check of a new revision",
@@ -444,11 +441,11 @@ function kvThatWritesBetweenTheEvidenceReads(inner: KvLike, assessmentId: string
   };
 }
 
-// G3: the verdicts of an answer hold at one moment. In this order, stable-order has
-// evidence that it is retained, and release-order the fixed artifact without evidence. The call
-// reads the assessment; another writer replaces stable-order with an artifact in conflict and a
-// check of release-order passes; the call then reads the evidence of release-order. The
-// assessment never passed: it went from fail-r to fail-cr to fail-c.
+// The verdicts of an answer hold at one moment. In this order, stable-order has evidence that it is
+// retained, and release-order the fixed artifact without evidence. The call reads the assessment;
+// another writer replaces stable-order with an artifact in conflict and a check of release-order
+// passes; the call then reads the evidence of release-order. The assessment never passed: it went
+// from fail-r to fail-cr to fail-c.
 async function siteWhereTwoWritesComeBetweenTheReads(): Promise<{ site: Site; kv: KvLike }> {
   const site = await siteWith(demoWith({ releaseOrder: FIXED, seedsOf: ["stable-order"] }));
   const stableOrder = await site.findingOf("stable-order");
@@ -624,9 +621,9 @@ function demoWithAnAttestationThatACheckContradicts(): unknown {
   };
 }
 
-// G3: a record that its log lists but that is not written yet is a key that another
-// writer can still add, as a slot of a log is. Without it, stable-order is read before its check and
-// release-order after its check: a pass, or fail-cr, that the assessment never had.
+// A record that its log lists but that is not written yet is a key that another writer can still
+// add, as a slot of a log is. Without it, stable-order is read before its check and release-order
+// after its check: a pass, or fail-cr, that the assessment never had.
 const TWO_CHECKS_HELD = [
   { name: "an approved attestation that the check of stable-order contradicts", bundle: demoWithAnAttestationThatACheckContradicts, sent: FIXED, after: "gate-fail-u" },
   { name: "two findings to revalidate", bundle: () => demoWith({ seedsOf: ["release-order"] }), sent: RELEASE_ORDER, after: "gate-fail-c" },
@@ -652,9 +649,9 @@ test.each(TWO_CHECKS_HELD)("a POST of release-order during whose reads a record 
   expect(await askTheGate(site, site.kv)).toBe(after);
 });
 
-// A POST of the fix is held right before it writes the artifact. During a GET, at the
-// read that the hold picks, the project is reset and the POST goes on: it writes its revision into
-// the generation that the reset dropped, and answers saved-at-the-same-time.
+// A POST of the fix is held right before it writes the artifact. During a GET, at the read that the
+// hold picks, the project is reset and the POST goes on: it writes its revision into the generation
+// that the reset dropped, and answers saved-at-the-same-time.
 async function aGetDuringWhichAResetDropsAPost(site: Site, hold: { isKey: (key: string) => boolean; afterTheRead: boolean }): Promise<{ kv: KvLike; postAnswer: Promise<string> }> {
   let release: () => void = () => undefined;
   const released = new Promise<void>((resolve) => {
@@ -705,9 +702,9 @@ async function aGetDuringWhichAResetDropsAPost(site: Site, hold: { isKey: (key: 
   };
 }
 
-// A GET answers only for the generation that is active when it has read. The revision
-// that the POST wrote is in no generation that a project ever had active, so the GET that read it
-// answers saved-at-the-same-time, and a GET after it finds no assessment.
+// A GET answers only for the generation that is active when it has read. The revision that the POST
+// wrote is in no generation that a project ever had active, so the GET that read it answers
+// saved-at-the-same-time, and a GET after it finds no assessment.
 test.each<{ name: string; isKey: (assessmentId: string) => (key: string) => boolean; afterTheRead: boolean }>([
   { name: "after it read the generation", isKey: () => (key) => key === "v1:p:10000:generation", afterTheRead: true },
   { name: "before it read the assessment", isKey: (assessmentId) => (key) => key.includes(`:assessment:${assessmentId}:`), afterTheRead: false },
@@ -735,9 +732,9 @@ async function siteWithoutTheFindingOfReleaseOrder(): Promise<Site> {
   return site;
 }
 
-// An assessment that names a finding which is not stored is not judged without it.
-// Without the finding of release-order, which is to revalidate, only stable-order would be judged,
-// and the gate would pass. A new import of the same bundle writes the finding again.
+// An assessment that names a finding which is not stored is not judged without it. Without the
+// finding of release-order, which is to revalidate, only stable-order would be judged, and the gate
+// would pass. A new import of the same bundle writes the finding again.
 test("a GET of an assessment that names a finding which is not stored answers stored-data-unreadable, and a new import of the bundle gives it back", async () => {
   const site = await siteWithoutTheFindingOfReleaseOrder();
 
@@ -774,9 +771,9 @@ function kvThatCountsWrites(inner: KvLike): { kv: KvLike; writes: () => number }
   };
 }
 
-// A new revision is checked with the first finding of its artifact before the gate
-// reads the assessment as a whole. When the assessment names that finding and it is not stored,
-// the answer is the one of the gate for a mapping without its finding, and nothing is written.
+// A new revision is checked with the first finding of its artifact before the gate reads the
+// assessment as a whole. When the assessment names that finding and it is not stored, the answer is
+// the one of the gate for a mapping without its finding, and nothing is written.
 test("a POST of a new revision of release-order, whose finding is not stored, answers stored-data-unreadable and writes nothing", async () => {
   const site = await siteWithoutTheFindingOfReleaseOrder();
   const counted = kvThatCountsWrites(site.kv);
@@ -861,8 +858,8 @@ test("the tenth new revision of release-order answers limit-reached and writes n
   expect(observed.sets).toEqual([]);
 });
 
-// A failure is logged in one line, with its output, the name of its error and a key,
-// and nothing of what was sent. The artifact holds a text that would show if any of it were logged.
+// A failure is logged in one line, with its output, the name of its error and a key, and nothing of
+// what was sent. The artifact holds a text that would show if any of it were logged.
 const MARKER = "synthetic-marker-of-the-artifact";
 
 test.each<{ name: string; resource: unknown; extra?: Record<string, unknown>; failsTheWrites?: boolean; output: string }>([
@@ -879,8 +876,8 @@ test.each<{ name: string; resource: unknown; extra?: Record<string, unknown>; fa
   expect(JSON.stringify(site.logged)).not.toContain(MARKER);
 });
 
-// The web trigger is given storage, a clock and the log, and no port of Jira, so no
-// call of Jira compiles.
+// The web trigger is given storage, a clock and the log, and no port of Jira, so no call of Jira
+// compiles.
 test("the gate is given no port of Jira", () => {
   expectTypeOf<GateDeps>().toEqualTypeOf<{ kv: KvLike; now: () => string; log: (line: GateLogLine) => void }>();
 });

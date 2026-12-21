@@ -8,9 +8,8 @@ import { R311, R610 } from "../helpers/sample-constraints";
 type Outcome = "PASS" | "FAIL";
 type Row = { intent: string; requester: "present" | "absent"; r311: Outcome; r610: Outcome };
 
-// Reference cases from the source. The table comes from the official pages of US Core
-// 3.1.1 and 6.1.0, as the audit of the plan derived it (audit §6.2). It is not a benchmark that a
-// third party validated (V12 §17.3).
+// Reference cases from the source. The table comes from the official pages of US Core 3.1.1 and
+// 6.1.0. It is not a benchmark that a third party validated.
 const TRUTH_TABLE: Row[] = [
   { intent: "plan", requester: "present", r311: "PASS", r610: "PASS" },
   { intent: "plan", requester: "absent", r311: "FAIL", r610: "PASS" },
@@ -39,8 +38,8 @@ test.each(TRUTH_TABLE)("intent $intent, requester $requester: $r311 under 3.1.1 
   expect(relationOf(row, R610)).toBe(RELATION_OF[row.r610]);
 });
 
-// This is the relaxation that the video shows. It is asked of what the engine returns
-// for the rows, not of the table.
+// This is the relaxation that the video shows. It is asked of what the engine returns for the rows,
+// not of the table.
 test("no row that passes under 3.1.1 fails under 6.1.0", () => {
   const passes = TRUTH_TABLE.filter((row) => relationOf(row, R311) === "ENTAILS");
   expect(passes.map((row) => `${row.intent}, requester ${row.requester}`)).toEqual(["plan, requester present", "order, requester present"]);

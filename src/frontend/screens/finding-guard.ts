@@ -6,11 +6,11 @@ import { load, type Loaded } from "../api";
 import { isTooLargeToRevalidate, recoveryActions } from "../labels";
 import type { Write, Writes } from "../writes";
 
-// The one guard for the operations of the screen of a finding. When each part of the screen
-// kept the state of its own call, a callback that arrived late, or a part that was mounted anew,
-// could send the artifact of before or a call that no longer applied. Here that state is in one
-// place, which is there for as long as the screen is: also while a reading that failed has its
-// message in the place of the finding.
+// The one guard for the operations of the screen of a finding. When each part of the screen kept
+// the state of its own call, a callback that arrived late, or a part that was mounted anew, could
+// send the artifact of before or a call that no longer applied. Here that state is in one place,
+// which is there for as long as the screen is: also while a reading that failed has its message in
+// the place of the finding.
 //
 // What holds, whatever the order of clicks and answers:
 //   I1  a revalidation sends the text of the modal that is open, and that modal alone sends it;
@@ -19,19 +19,19 @@ import type { Write, Writes } from "../writes";
 //   I3  no call is sent by a callback whose condition the newest view no longer meets.
 // tests/frontend/finding-guard.property.test.ts holds the three for orders that are drawn.
 //
-// The three hold for one session of the app. The screen is mounted anew every time the user
-// comes back to a finding, and a write goes on when its screen is taken away. So the write that is
-// under way is kept by App, above the screens, and a callback of a screen that was taken away
-// begins nothing (stateForACallback).
+// The three hold for one session of the app. The screen is mounted anew every time the user comes
+// back to a finding, and a write goes on when its screen is taken away. So the write that is under
+// way is kept by App, above the screens, and a callback of a screen that was taken away begins
+// nothing (stateForACallback).
 //
-// What App keeps is the one write of the app (Writes, src/frontend/writes.ts): the screen of
-// a finding waits for the sample, an import and a reset as for a write of its own. And the finding
-// is read again after every answer to a write, whatever the answer says: a call that was refused,
-// or whose answer was lost on its way, may have written.
+// What App keeps is the one write of the app (Writes, src/frontend/writes.ts): the screen of a
+// finding waits for the sample, an import and a reset as for a write of its own. And the finding is
+// read again after every answer to a write, whatever the answer says: a call that was refused, or
+// whose answer was lost on its way, may have written.
 
 // The modal that is open: the one of a revalidation, with the text that its field began with, the
-// artifact of the view that it opened on and what the resolver refused of it, or the
-// question of "Create anyway".
+// artifact of the view that it opened on and what the resolver refused of it, or the question of
+// "Create anyway".
 export type Session = { kind: "REVALIDATION"; token: number; startText: string; startHash: string; failure: string | undefined } | { kind: "CREATE_ANYWAY"; token: number };
 
 export type GuardState = {
@@ -120,9 +120,8 @@ function timeOfNow(): string {
 export function useFindingGuard(findingId: string, operations: Writes): FindingGuard {
   // now is the state at this moment, which a callback asks; drawn is the state of the newest
   // document. The two are set together, so no document has another state than the one that a
-  // callback finds.
-  // A screen that is mounted while a write of the one before it is under way begins with
-  // that write, so it waits for it as the one before it did.
+  // callback finds. A screen that is mounted while a write of the one before it is under way begins
+  // with that write, so it waits for it as the one before it did.
   const [drawn, setDrawn] = useState<GuardState>(() => ({ ...AT_FIRST, operation: operations.underWay }));
   const now = useRef(drawn);
   // The number of the reading that began last. Only its answer is taken.
@@ -158,8 +157,8 @@ export function useFindingGuard(findingId: string, operations: Writes): FindingG
 
   useLayoutEffect(() => {
     isThere.current = true;
-    // The write of a screen that was taken away ends on this one. So does the write
-    // of another screen of the app.
+    // The write of a screen that was taken away ends on this one. So does the write of another
+    // screen of the app.
     operations.whenAnswered = settle;
     return () => {
       isThere.current = false;
@@ -171,8 +170,8 @@ export function useFindingGuard(findingId: string, operations: Writes): FindingG
     read();
   }, [read]);
 
-  // Every callback asks for the state here. One of a screen that was taken away gets none,
-  // so it begins nothing: no call, no modal, and no text of a field.
+  // Every callback asks for the state here. One of a screen that was taken away gets none, so it
+  // begins nothing: no call, no modal, and no text of a field.
   function stateForACallback(): GuardState | undefined {
     return isThere.current ? now.current : undefined;
   }
@@ -219,8 +218,8 @@ export function useFindingGuard(findingId: string, operations: Writes): FindingG
     });
   }
 
-  // The modal begins with the artifact of the view of now, and what it sends without
-  // a change is what its field shows.
+  // The modal begins with the artifact of the view of now, and what it sends without a change is
+  // what its field shows.
   function openRevalidation(turn: number): void {
     const view = viewFor(turn);
     if (view === undefined || !offersRevalidation(view)) {
@@ -252,8 +251,8 @@ export function useFindingGuard(findingId: string, operations: Writes): FindingG
       return;
     }
     begin("REVALIDATION", { session: { ...modal, failure: undefined }, checkFailure: undefined });
-    // The resolver refuses the revision when another writer has replaced the artifact
-    // that the modal opened on, and the finding is then read again as after every answer.
+    // The resolver refuses the revision when another writer has replaced the artifact that the modal
+    // opened on, and the finding is then read again as after every answer.
     load<unknown>("runCheck", { findingId, revisionJson, expectedArtifactHash: modal.startHash }, (settled) => {
       if (settled.status === "loaded") {
         // The modal closes, and then the check is over and the reading begins.
@@ -277,15 +276,13 @@ export function useFindingGuard(findingId: string, operations: Writes): FindingG
     begin("WORK_ITEM", { session: undefined, workItemFailure: undefined });
     load<unknown>("createRemediation", { findingId, ...mode }, (settled) => {
       const failure = settled.status === "failed" ? settled.message : undefined;
-      // The finding is read again after every answer. A call that was refused may have
-      // written too.
+      // The finding is read again after every answer. A call that was refused may have written too.
       if (isThere.current) {
         end({ workItemFailure: failure });
         return;
       }
       end({});
-      // The user has left the screen that sent the call, so App
-      // shows what was refused.
+      // The user has left the screen that sent the call, so App shows what was refused.
       if (failure !== undefined) {
         operations.failedUnseen(failure);
       }

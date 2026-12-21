@@ -71,7 +71,7 @@ const FAILED: ConnectorAnswer = { success: false, message: COULD_NOT_COMPLETE };
 // A typed literal instead of the SDK constant: this module loads without the Forge runtime, and the
 // type still refuses a value that the SDK does not have.
 const FULL_INGESTION: types.ForgeTaskType = "entity_ingestion_full";
-// The spec asks for 5 minutes. When a run comes is up to the platform.
+// A run is asked for every 5 minutes. When a run comes is up to the platform.
 const REQUESTED_INTERVAL: types.ScheduleInterval = { value: 5, timeUnit: "minutes" };
 
 // A lone surrogate is hashed as U+FFFD, so two ids that differ only there would share every key.
@@ -240,8 +240,8 @@ async function triedWhileTheLeaseIsHeld(deps: ConnectorDeps, triesEnd: number, t
   }
 }
 
-// Changes take the lease that runs take, so the changes and runs of one
-// connection never overlap.
+// Changes take the lease that runs take (lease.ts), so the changes and runs of one connection never
+// overlap.
 async function underTheLease(deps: ConnectorDeps, connectionId: string, startedAt: number, work: () => Promise<void>): Promise<void> {
   await triedWhileTheLeaseIsHeld(deps, startedAt + LEASE_TRIES_OF_A_CHANGE_END_MS, () => withLease(leaseOf(deps, "onConnectionChange"), connectionId, work));
 }

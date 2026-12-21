@@ -55,9 +55,8 @@ test("the findings of every project are read, each with its project, its verdict
   expect(findings).toHaveLength(14);
 });
 
-// A check that a person runs is recorded as a run of the finding. case-t is the
-// artifact of the sample whose check against the target fails, so its verdict of
-// now is the conflict.
+// A check that a person runs is recorded as a run of the finding. The artifact case-t is the one of
+// the sample whose check against the target fails, so its verdict of now is the conflict.
 test("a finding is read with its check runs and the verdict after them", async () => {
   const kv = fakePrefixKv();
   const repo = await projectWithTheSample(kv, "10000");
@@ -72,8 +71,8 @@ test("a finding is read with its check runs and the verdict after them", async (
   expect(findings.filter((given) => given.finding.artifactName !== "case-t").map((given) => given.checkRuns)).toEqual([[], [], [], [], [], []]);
 });
 
-// A reset writes a new generation and deletes nothing, so the keys of the old one are still
-// in the storage.
+// A reset writes a new generation and deletes nothing, so the keys of the old one are still in the
+// storage.
 test("what a project held before its reset is not read", async () => {
   const kv = fakePrefixKv();
   const repo = await projectWithTheSample(kv, "10000");
@@ -172,12 +171,12 @@ async function idOfCaseT(kv: PrefixKv): Promise<string> {
   return (await read(kv)).findings.find((given) => given.finding.artifactName === "case-t")?.finding.id ?? "";
 }
 
-// The id of a finding becomes part of the id of its document, and the schema of a
-// stored finding takes any text as the id. An import gives a finding the id f_ and 32 hex digits,
-// which is the form that the resolvers take (src/resolvers/handlers.ts). The view of
-// an assessment reads every finding that the assessment names under a key that holds its id, so an
-// assessment that names a finding by an id of another form is not read at all. Each of its seven
-// findings is counted. The storage of the test refuses a key as Forge storage does.
+// The id of a finding becomes part of the id of its document, and the schema of a stored finding
+// takes any text as the id. An import gives a finding the id f_ and 32 hex digits, which is the
+// form that the resolvers take (src/resolvers/handlers.ts). The view of an assessment reads every
+// finding that the assessment names under a key that holds its id, so an assessment that names a
+// finding by an id of another form is not read at all. Each of its seven findings is counted. The
+// storage of the test refuses a key as Forge storage does.
 test.each([
   { what: "a text of a person", otherId: "f_leak-synthetic.person@example.org" },
   { what: "31 hex digits", otherId: `f_${"0".repeat(31)}` },

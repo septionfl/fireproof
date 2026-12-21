@@ -55,9 +55,8 @@ export function repoWithWriteHook(inner: Repository, beforeWrite: (write: Reposi
   };
 }
 
-// Notes the calls that write ("repo pembungkus yang menghitung semua put*").
-// beforeWrite may throw, which stands for a write that fails: the call is noted, and nothing
-// reaches the repository.
+// Notes the calls that write. beforeWrite may throw, which stands for a write that fails: the call
+// is noted, and nothing reaches the repository.
 export function observedRepo(inner: Repository, beforeWrite: (write: RepositoryWrite) => void = () => undefined): ObservedRepo {
   const writes: RepositoryWrite[] = [];
   const repo = repoWithWriteHook(inner, (write) => {

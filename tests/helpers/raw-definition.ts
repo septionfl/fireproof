@@ -1,5 +1,5 @@
-// A test changes one thing in a raw StructureDefinition and normalizes it again, so
-// the changed definition reaches the engine the way an imported one does.
+// A test changes one thing in a raw StructureDefinition and normalizes it again, so the changed
+// definition reaches the engine the way an imported one does.
 export type RawElement = Record<string, unknown>;
 export type RawDefinition = Record<string, unknown> & { snapshot: { element: RawElement[] } };
 

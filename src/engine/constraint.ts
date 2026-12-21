@@ -11,8 +11,8 @@ import type {
   UnsupportedConstraint,
 } from "./types";
 
-// Only these two complex types get a shape validator, so a value of another complex type
-// could not be counted.
+// Only these two complex types get a shape validator, so a value of another complex type could not
+// be counted.
 const COMPLEX_TYPES_WITH_SHAPE_VALIDATOR: readonly string[] = ["Reference", "Dosage"];
 
 // A root-level element id has exactly one dot and no ":". The candidates for Case T are taken from
@@ -29,8 +29,8 @@ function sameMembers(left: readonly string[], right: readonly string[]): boolean
 
 type ConditionCheck = { recognized: true; conditions: SupportedInvariant[] } | { recognized: false; key: string };
 
-// Rule 5 of the plan: every condition key of the element must be listed by the claim, recognized in
-// this profile, and registered for this element.
+// Every condition key of the element must be listed by the claim, recognized in this profile, and
+// registered for this element.
 function recognizeConditions(spec: SpecSnapshot, element: ElementDef, claim: SupportedClaim): ConditionCheck {
   const conditions: SupportedInvariant[] = [];
   for (const key of new Set(element.condition)) {
@@ -44,16 +44,16 @@ function recognizeConditions(spec: SpecSnapshot, element: ElementDef, claim: Sup
   return { recognized: true, conditions };
 }
 
-// Rule 6 of the plan: a registered rule that the definition still has, but that the element no
-// longer points to, must not be ignored silently.
+// A registered rule that the definition still has, but that the element no longer points to, must
+// not be ignored silently.
 function unlinkedInvariantKey(spec: SpecSnapshot, element: ElementDef, claim: SupportedClaim): string | undefined {
   return claim.invariantKeys.find(
     (key) => spec.invariants.some((invariant) => invariant.key === key) && !element.condition.includes(key),
   );
 }
 
-// A claim is read only from a profile (derivation constraint) on an R4 resource whose type
-// starts the element id. The prefix "4.0." keeps R4B (4.3.0) and R5 out.
+// A claim is read only from a profile (derivation constraint) on an R4 resource whose type starts
+// the element id. The prefix "4.0." keeps R4B (4.3.0) and R5 out.
 function isSupportedSpec(spec: SpecSnapshot, elementId: string): boolean {
   return (
     spec.type === elementId.split(".")[0] &&
@@ -63,10 +63,10 @@ function isSupportedSpec(spec: SpecSnapshot, elementId: string): boolean {
   );
 }
 
-// An error invariant on any element that is not registered for this profile and names the
-// element may bind it with a rule that ContextGuard does not evaluate. The rule calls for the name as
-// a whole word (\brequester\b). Comparing the words of the expression gives the same answer
-// without a pattern built from an element id.
+// An error invariant on any element that is not registered for this profile and names the element
+// may bind it with a rule that ContextGuard does not evaluate. The name has to be a whole word
+// (\brequester\b). Comparing the words of the expression gives the same answer without a pattern
+// built from an element id.
 function unregisteredInvariantNaming(spec: SpecSnapshot, elementId: string): InvariantDef | undefined {
   const elementName = elementId.slice(elementId.lastIndexOf(".") + 1);
   return spec.invariants.find(
@@ -82,7 +82,7 @@ function copyOfRule(rule: SupportedInvariant["rule"]): ConditionalRule {
   return { ...rule, values: [...rule.values], validValues: [...rule.validValues] };
 }
 
-// The rules are applied in the plan's order, and the first one that fails gives the detail.
+// The rules are applied in this order, and the first one that fails gives the detail.
 export function resolveConstraint(spec: SpecSnapshot, elementId: string): Constraint {
   const unsupported = (detail: string): UnsupportedConstraint => ({
     kind: "UNSUPPORTED",
@@ -117,14 +117,13 @@ export function resolveConstraint(spec: SpecSnapshot, elementId: string): Constr
     return unsupported("MULTIPLE_CONDITIONS");
   }
   const condition = conditionCheck.conditions.at(0);
-  // Rule 8 of the plan.
   if (condition !== undefined && element.max === 0) {
     return unsupported("EMPTY_EFFECTIVE_CONSTRAINT");
   }
 
-  // The validation rules add the next three guards. They follow the plan's rules, which keeps the details
-  // that the plan's tests expect: a profile under another canonical is NOT_IN_REGISTRY, and the
-  // invariant guard would answer first for it.
+  // The next three guards come after the rules above, which keeps the details that the tests
+  // expect: a profile under another canonical is NOT_IN_REGISTRY, and the invariant guard would
+  // answer first for it.
   if (claim.valueKind === "complex" && !claim.allowedTypes.every((type) => COMPLEX_TYPES_WITH_SHAPE_VALIDATOR.includes(type))) {
     return unsupported("TYPE_NOT_SUPPORTED");
   }

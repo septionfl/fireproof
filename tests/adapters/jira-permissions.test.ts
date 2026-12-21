@@ -25,7 +25,6 @@ function permissionsBody(have: Record<string, boolean>): unknown {
   };
 }
 
-// myPermissions.
 test("myPermissions asks for the three permissions of one project, and gives the ones that the caller has", async () => {
   const jira = jiraAnswering(200, permissionsBody({ BROWSE_PROJECTS: true, ADMINISTER_PROJECTS: false, CREATE_ISSUES: true }));
 

@@ -11,18 +11,17 @@ export type FakeJira = {
   setStatus(issueId: string, category: IssueStatus["category"]): void;
   // The next call of this method is noted, does nothing, and fails with this error.
   failNext(method: keyof JiraClient, error: Error): void;
-  // AT11: the next createIssue stores its issue and then fails with this error.
+  // The next createIssue stores its issue and then fails with this error.
   failNextCreateAfterItStored(error: Error): void;
 };
 
-// The names of the statuses that the spike saw, by their
-// category.
+// The names of the statuses that a test on a tenant saw, by their category.
 const STATUS_NAMES: Record<IssueStatus["category"], string> = { new: "To Do", indeterminate: "In Progress", done: "Done" };
 
 const REMEDIATION_LABEL = /^cg-[0-9a-f]{12}$/;
 
-// What the client reads. A search for a label follows five pages of fifty
-// issues and fails when there are more, and the list is one page of a hundred.
+// What the client reads. A search for a label follows five pages of fifty issues and fails when
+// there are more, and the list is one page of a hundred.
 const FOUND_ISSUES_AT_MOST = 250;
 const LISTED_ISSUES_AT_MOST = 100;
 

@@ -21,7 +21,6 @@ const S610 = normalizeSnapshot(raw610);
 const SD1 = normalizeSnapshot(syntheticV1);
 const SD2 = normalizeSnapshot(syntheticV2);
 
-// Copy.
 const BASE_LIMITATIONS = [
   "Checks cardinality and selected invariants only.",
   "Does not establish full US Core or FHIR conformance.",
@@ -63,8 +62,8 @@ function evaluatePlanA(versions: Versions = CURRENT_VERSIONS, evidence: Evidence
   return evaluateFinding({ mapping: mappingOf("plan-a", PLAN_A, US_CORE, REQUESTER), source: S311, target: S610, evidence, versions });
 }
 
-// Plan-a keeps its evidence, on the basis of a server
-// check, and the verdict is recorded against the constraint of the target, R610.
+// The artifact plan-a keeps its evidence, on the basis of a server check, and the verdict is
+// recorded against the constraint of the target, R610.
 test("plan-a is retained on a server check, against the hash of the target constraint", () => {
   const live = evaluatePlanA();
   expect(recordedFieldsOf(live)).toEqual({
@@ -82,8 +81,8 @@ test("plan-a is retained on a server check, against the hash of the target const
   expect(live.targetConstraint).toEqual(R610);
 });
 
-// From US Core 3.1.1 to 6.1.0 the requester element also
-// changes in fields that the engine does not read (UNSUPPORTED_FIELD_CHANGED).
+// From US Core 3.1.1 to 6.1.0 the requester element also changes in fields that the engine does not
+// read (UNSUPPORTED_FIELD_CHANGED).
 test("a finding on an element with other definition changes says that they were not evaluated", () => {
   expect(evaluatePlanA().limitations).toEqual([...BASE_LIMITATIONS, "Other definition changes on this element were not evaluated."]);
 });
@@ -117,7 +116,7 @@ test("a finding on a rule that is not supported is UNKNOWN / UNSUPPORTED_RULE an
   expect(live.targetConstraint).toEqual({ kind: "UNSUPPORTED", profileCanonical: SYNTHETIC, elementId: "MedicationRequest.intent", detail: "NOT_IN_REGISTRY" });
 });
 
-test("a rule that is not supported on an element with other definition changes gets both limitations, in the order of the plan", () => {
+test("a rule that is not supported on an element with other definition changes gets both limitations, after the base limitations", () => {
   const changedTarget = normalizeSnapshot(withElementFields(syntheticV2, "MedicationRequest.intent", { mustSupport: true }));
   const revision = medicationRequest({ intent: "order" });
   const live = evaluateFinding({
@@ -134,8 +133,8 @@ test("a rule that is not supported on an element with other definition changes g
   ]);
 });
 
-// evaluateFinding step 2: only the evidence of the same profile and element counts.
-// The second record would contradict the first if it were read for the requester.
+// Only the evidence of the same profile and element counts. The second record would contradict the
+// first if it were read for the requester.
 test("evidence of another element of the same artifact is not read", () => {
   const otherElement: EvidenceRecord = { ...PLAN_A_CHECK, id: "e_other", elementId: DOSAGE, proven: { kind: "EXACT", count: 0, intent: "plan" } };
   const otherProfile: EvidenceRecord = { ...PLAN_A_CHECK, id: "e_other-profile", profileCanonical: SYNTHETIC, proven: { kind: "EXACT", count: 0 } };
@@ -154,8 +153,8 @@ test("a mapping whose applicability is unresolved is UNKNOWN / APPLICABILITY_UNR
   expect(recordedFieldsOf(live)).toMatchObject({ verdict: "UNKNOWN", reasonCode: "APPLICABILITY_UNRESOLVED", basis: null, evidenceIds: [] });
 });
 
-// An assessment that was made under other normalization or registry rules is not evaluated.
-// The verdict comes before reconcile, so it rests on no evidence.
+// An assessment that was made under other normalization or registry rules is not evaluated. The
+// verdict comes before reconcile, so it rests on no evidence.
 test.each([
   { name: "another registry version", versions: { ...CURRENT_VERSIONS, registry: "0.9.0" } },
   { name: "another normalization version", versions: { ...CURRENT_VERSIONS, normalization: "0.9.0" } },
@@ -173,8 +172,8 @@ test.each([
   expect(live.explanation).toBe("This assessment was created with an earlier version of ContextGuard's rules. Re-import it to evaluate.");
 });
 
-// Another engine version is only a reason to compute again, and another evaluator version
-// is for the trust rules, which read the evaluator of each evidence record.
+// Another engine version is only a reason to compute again, and another evaluator version is for
+// the trust rules, which read the evaluator of each evidence record.
 test.each([
   { name: "another engine version", versions: { ...CURRENT_VERSIONS, engine: "0.0.9" } },
   { name: "another evaluator version", versions: { ...CURRENT_VERSIONS, evaluator: "0.9.0" } },
@@ -182,8 +181,7 @@ test.each([
   expect(recordedFieldsOf(evaluatePlanA(versions))).toMatchObject({ verdict: "RETAINED", reasonCode: "EVIDENCE_ENTAILS_TARGET", basis: "SERVER_CHECK" });
 });
 
-// A server check by another evaluator version is not
-// trusted, so the evidence supports no verdict.
+// A server check by another evaluator version is not trusted, so the evidence supports no verdict.
 test("evidence of an evaluator version that is not the current one supports no verdict", () => {
   const oldCheck: EvidenceRecord = { ...PLAN_A_CHECK, evaluator: { name: KNOWN_EVALUATOR.name, version: "0.9.0" } };
   expect(recordedFieldsOf(evaluatePlanA(CURRENT_VERSIONS, [oldCheck]))).toMatchObject({ verdict: "UNKNOWN", reasonCode: "PROVENANCE_UNTRUSTED", basis: null });

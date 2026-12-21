@@ -10,19 +10,19 @@ function hasCount(view: EvidenceView): view is CountedEvidence {
   return view.proven.kind !== "INVALID_SHAPE";
 }
 
-// The ids of a result are unique and sorted. They are unique because the evidence is deduped
-// before any of it is selected.
+// The ids of a result are unique and sorted. They are unique because the evidence is deduped before
+// any of it is selected.
 function idsOf(views: EvidenceView[]): string[] {
   return views.map((view) => view.id).sort();
 }
 
-// A verdict that is reached before step 9 has no basis.
+// A verdict that does not come from the relation of the chosen evidence to the rule has no basis.
 function withoutBasis(verdict: Verdict, reasonCode: ReasonCode, views: EvidenceView[]): ReconcileResult {
   return { verdict, reasonCode, evidenceIds: idsOf(views), basis: null };
 }
 
-// The parse has refused an id that comes with two contents, so views with one id are copies
-// of each other, and the first one stands for all of them.
+// The parse has refused an id that comes with two contents, so views with one id are copies of each
+// other, and the first one stands for all of them.
 function dedupeEvidence(evidence: EvidenceView[]): EvidenceView[] {
   const firstById = new Map<string, EvidenceView>();
   for (const view of evidence) {
@@ -44,8 +44,8 @@ function sharedBounds(views: CountedEvidence[]): [number, number] {
   return [Math.max(...boundsOfViews.map(([lowest]) => lowest)), Math.min(...boundsOfViews.map(([, highest]) => highest))];
 }
 
-// Step 8 of the plan: what a set of views proves together. Step 7 has left at most one intent in
-// the set, so a view that records none takes it from a view that does.
+// What a set of views proves together. The checks before it leave at most one intent in the set, so
+// a view that records none takes it from a view that does.
 function combine(views: CountedEvidence[]): CountedProven {
   const [lowest, highest] = sharedBounds(views);
   return {
@@ -56,8 +56,8 @@ function combine(views: CountedEvidence[]): CountedProven {
   };
 }
 
-// Step 8: the server checks decide alone when they prove or refute the rule, so weaker evidence
-// that agrees with them does not lower their answer.
+// The server checks decide alone when they prove or refute the rule, so weaker evidence that agrees
+// with them does not lower their answer.
 function chooseDecidingEvidence(same: CountedEvidence[], constraint: ElementConstraint): CountedEvidence[] {
   const server = same.filter((view) => view.origin === "SERVER_CHECK");
   if (server.length === 0) {
@@ -74,15 +74,14 @@ function basisOf(chosen: EvidenceView[]): EvidenceOrigin {
   return chosen.some((view) => view.origin === "SIMULATED") ? "SIMULATED" : "ADMIN_ATTESTED";
 }
 
-// Steps 8 and 9 of the plan.
 function verdictOfCurrentEvidence(same: CountedEvidence[], constraint: ElementConstraint, targetSpecHash: string): ReconcileResult {
   const chosen = chooseDecidingEvidence(same, constraint);
   const basis = basisOf(chosen);
   const relation = relate(combine(chosen), constraint);
-  // A check is a run against the target only when it has the hash of the target spec and the
-  // hash of this constraint. Steps 4 and 5 have bound it to the artifact revision and to trusted,
-  // complete evidence. The run decides only when its own observation gives the relation, so a
-  // check that takes its intent or its count from another entry is no check result.
+  // A check is a run against the target only when it has the hash of the target spec and the hash
+  // of this constraint. The function reconcileEvidence has bound it to the artifact revision and to
+  // trusted, complete evidence. The run decides only when its own observation gives the relation,
+  // so a check that takes its intent or its count from another entry is no check result.
   const targetConstraintHash = constraintHash(constraint);
   const targetRunGivesRelationAlone = chosen.some(
     (view) =>
@@ -109,13 +108,14 @@ function verdictOfCurrentEvidence(same: CountedEvidence[], constraint: ElementCo
     case "UNDETERMINED_INTENT":
       return withBasis("UNKNOWN", "INTENT_UNRESOLVED");
     // relate gives this only for an observation of that kind, and combine makes an interval. The
-    // compiler asks for the case, and it gets the answer of step 6.
+    // compiler asks for the case, and it gets the answer that reconcileEvidence gives an invalid
+    // shape.
     case "INVALID_SHAPE":
       return withBasis("UNKNOWN", "INVALID_SHAPE");
   }
 }
 
-// Steps 4 to 7 of the plan. The order is binding.
+// The order of the checks is binding: when more than one fails, the first gives the verdict.
 function reconcileEvidence(
   evidence: EvidenceView[],
   constraint: ElementConstraint,
@@ -151,8 +151,8 @@ function reconcileEvidence(
   return verdictOfCurrentEvidence(counted, constraint, targetSpecHash);
 }
 
-// Steps 1 to 3 of the plan. The plan names no evidence ids for steps 2 and 3, where no evidence has
-// been selected yet, so those results have none.
+// The checks of applicability and of the rule come before any evidence is selected, so their
+// results name no evidence ids.
 export function reconcile(input: unknown): ReconcileResult {
   const parsed = ReconcileInputSchema.safeParse(input);
   if (!parsed.success) {

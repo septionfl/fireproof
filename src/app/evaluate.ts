@@ -8,8 +8,8 @@ import { ENGINE_VERSION, EVALUATOR_VERSION, NORMALIZATION_VERSION, REGISTRY_VERS
 import { toEvidenceView } from "./trust";
 import type { AssessmentMapping, EvidenceRecord, Finding, HistoryEntry, LiveVerdict, Recorded, Versions } from "./types";
 
-// Plan refinement 43: the versions of the rules that this code runs. They are stored with every
-// assessment and with every history entry.
+// The versions of the rules that this code runs. They are stored with every assessment and with
+// every history entry.
 export const CURRENT_VERSIONS: Versions = {
   engine: ENGINE_VERSION,
   evaluator: EVALUATOR_VERSION,
@@ -17,13 +17,12 @@ export const CURRENT_VERSIONS: Versions = {
   registry: REGISTRY_VERSION,
 };
 
-// Another engine version is only a reason to compute again, and another evaluator version is
-// for the trust rules, which read the evaluator of each evidence record.
+// Another engine version is only a reason to compute again, and another evaluator version is for
+// the trust rules, which read the evaluator of each evidence record.
 export function wasMadeUnderTheCurrentRules(versions: Versions): boolean {
   return versions.normalization === NORMALIZATION_VERSION && versions.registry === REGISTRY_VERSION;
 }
 
-// The texts are the plan's.
 function limitationsOf(elementId: string, source: SpecSnapshot, target: SpecSnapshot, targetConstraint: Constraint): string[] {
   const limitations = [...BASE_LIMITATIONS];
   if (targetConstraint.kind === "UNSUPPORTED") {
@@ -48,8 +47,8 @@ export function evaluateFinding(input: {
   const { mapping, source, target, evidence, versions } = input;
   const sourceConstraint = resolveConstraint(source, mapping.elementId);
   const targetConstraint = resolveConstraint(target, mapping.elementId);
-  // The verdict for an assessment of other rules comes before reconcile, so it rests on no
-  // evidence and has no basis.
+  // The verdict for an assessment of other rules comes before reconcile, so it rests on no evidence
+  // and has no basis.
   const result: ReconcileResult = wasMadeUnderTheCurrentRules(versions)
     ? reconcile({
         constraint: targetConstraint,
@@ -95,8 +94,8 @@ export function isStale(recorded: Recorded, live: LiveVerdict): boolean {
 }
 
 // The verdict that is computed now becomes the recorded one, and a history entry says what the
-// verdict was before. Everything else of the finding stays, the remediation with it. Trigger
-// says what made the entry.
+// verdict was before. Everything else of the finding stays, the remediation with it. The field
+// trigger says what made the entry.
 export function withVerdictRecorded(finding: Finding, live: LiveVerdict, entry: Pick<HistoryEntry, "at" | "actor" | "versions" | "trigger">): Finding {
   const recorded = recordedOf(live);
   return { ...finding, recorded, history: [...finding.history, { ...recorded, ...entry, from: finding.recorded.verdict }] };

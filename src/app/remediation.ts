@@ -11,7 +11,6 @@ import { FindingSchema, type FindingState, type Remediation, type SpecLabel } fr
 
 type SpecContext = { label: SpecLabel; sourceVersion: string; targetVersion: string };
 
-// Every text of a work item is the plan's.
 function specTextOf(spec: SpecContext): string {
   const versions = `${spec.sourceVersion} → ${spec.targetVersion}`;
   switch (spec.label) {
@@ -80,8 +79,8 @@ export const PENDING_TIMEOUT_MS = 60_000;
 export const RETRY_NOT_BEFORE_MS = 60_000;
 
 // rejectionStatuses: the statuses with which Jira is known to have created nothing.
-// noteUnsavedOutcome: Told the failure of a write that the caller does not get,
-// because the error that asks for access leaves in its place. The resolver logs it.
+// noteUnsavedOutcome: told the failure of a write that the caller does not get, because the error
+// that asks for access leaves in its place. The resolver logs it.
 export type RemediationDeps = AppDeps & {
   jira: JiraClient;
   newKey: () => string;
@@ -89,12 +88,11 @@ export type RemediationDeps = AppDeps & {
   noteUnsavedOutcome: (failure: unknown) => void;
 };
 
-// Every text below is the plan's, including the recovery text. A text that the user is shown names the
-// label of a work item and never an issue.
+// A text that the user is shown names the label of a work item and never an issue.
 const ALREADY_BEING_CREATED = "A work item is already being created for this finding.";
 const CHANGED_MEANWHILE = "The finding changed while the work item was being prepared. Reload and try again.";
 const OTHER_RULES = "Re-import this assessment to use the current rules.";
-// For the log only: the resolver shows a ConcurrencyError with the concurrency message.
+// For the log only: the resolver shows a ConcurrencyError with its own text.
 const NO_WORK_ITEM_TO_CHECK = "This finding has no work item to check again.";
 
 // The outcome of a create is not known, no issue of it was found, or its issue is not linked yet.
@@ -122,9 +120,9 @@ export class MultipleMatchesError extends Error {
   }
 }
 
-// What a try with the key of an earlier one leaves when it made no issue. The earlier
-// try may have made one, which is bound to the revision that the artifact had then, so the
-// key and that revision stay, and the outcome is open from now.
+// What a try with the key of an earlier one leaves when it made no issue. The earlier try may have
+// made one, which is bound to the revision that the artifact had then, so the key and that revision
+// stay, and the outcome is open from now.
 function openAgain(earlier: { correlationKey: string; forArtifactHash: string }, since: string): Extract<Remediation, { state: "UNCERTAIN" }> {
   return {
     state: "UNCERTAIN",
@@ -137,11 +135,11 @@ function openAgain(earlier: { correlationKey: string; forArtifactHash: string },
 
 type PendingCreate = Extract<Remediation, { state: "PENDING_CREATE" }>;
 
-// Another writer can store a new revision of the finding while a create
-// is under way, such as a check by the CI gate, which keeps the remediation that it found. The
-// outcome of the try is then written onto the latest revision while that revision still holds this
-// try, so the verdict and the history of the other writer stay. When the finding moves on again
-// meanwhile, the outcome is tried again, TRIES_OF_AN_OUTCOME times in all.
+// Another writer can store a new revision of the finding while a create is under way, such as a
+// check by the CI gate, which keeps the remediation that it found. The outcome of the try is then
+// written onto the latest revision while that revision still holds this try, so the verdict and the
+// history of the other writer stay. When the finding moves on again meanwhile, the outcome is tried
+// again, TRIES_OF_AN_OUTCOME times in all.
 const TRIES_OF_AN_OUTCOME = 3;
 
 function isThisTry(remediation: Remediation | undefined, theTry: PendingCreate): boolean {
@@ -174,13 +172,12 @@ async function wroteTheOutcome(repo: Repository, findingId: string, theTry: Pend
 
 // No create is promised to happen exactly once. A create whose outcome is open is looked for by its
 // label, and made again only when the caller says so.
-// The issue is given when CREATED is stored, and only then.
-// Every path whose last write was stored asks at its end whether the project was
-// reset meanwhile. So does the path that gives an issue and writes nothing.
-// "Check again" asks with recoverOnly, and such a call never asks Jira to create. It
-// gives the issue that is stored or that the search finds, and refuses a finding that has no work
-// item: the view that offered the check is out of date. actor is in the signature of the plan; no
-// record of a work item names who asked for it.
+// The issue is given when CREATED is stored, and only then. Every path whose last write was stored
+// asks at its end whether the project was reset meanwhile. So does the path that gives an issue and
+// writes nothing. "Check again" asks with recoverOnly, and such a call never asks Jira to create.
+// It gives the issue that is stored or that the search finds, and refuses a finding that has no
+// work item: the view that offered the check is out of date. The parameter actor stays in the
+// signature; no record of a work item names who asked for it.
 export async function createRemediation(
   deps: RemediationDeps,
   projectId: string,
@@ -204,8 +201,8 @@ export async function createRemediation(
   const key = KEYS.finding(findingId);
 
   if (stored?.state === "CREATED") {
-    // The work item was read from the generation that this call opened. After a reset
-    // the project has another one, in which the same finding may have no work item.
+    // The work item was read from the generation that this call opened. After a reset the project
+    // has another one, in which the same finding may have no work item.
     await repo.assertGenerationIsActive();
     return { id: stored.issueId, key: stored.issueKey };
   }
@@ -229,9 +226,8 @@ export async function createRemediation(
     }
     correlationKey = deps.newKey();
   } else {
-    // The create may have made an issue: the one whose property holds what that create wrote.
-    // A search that Jira could not answer in full fails, and nothing is
-    // linked or created.
+    // The create may have made an issue: the one whose property holds what that create wrote. A
+    // search that Jira could not answer in full fails, and nothing is linked or created.
     const label = remediationLabel(stored.correlationKey);
     const issues = await jira.findIssuesByLabel(projectId, label, { findingId, correlationKey: stored.correlationKey, artifactHash: stored.forArtifactHash });
     if (issues.length > 1) {
@@ -260,23 +256,23 @@ export async function createRemediation(
   // The live verdict is checked here, before anything is written or sent: buildRemediationIssue
   // refuses a finding that needs no action.
   const content = buildRemediationIssue(state, { spec: { label: pair.label, sourceVersion: source.version, targetVersion: target.version } }, correlationKey);
-  // a create writes the finding twice, so both revisions have to be free before the
-  // first is taken. Otherwise the issue would exist and the finding could never name it.
+  // A create writes the finding twice, so both revisions have to be free before the first is taken.
+  // Otherwise the issue would exist and the finding could never name it.
   assertBelowLimit(key, finding.revision + 1, LIMITS.maxRevisionsPerRecord);
   const forArtifactHash = state.live.artifactHash;
-  // Of the records that this create can write, CREATED is the largest,
-  // and all of it is known here but the id and the key of the issue. It is measured with the
-  // longest that the adapter takes, so that Jira makes no issue that the finding has no room to
-  // name. A time has one length in the canonical form.
+  // Of the records that this create can write, CREATED is the largest, and all of it is known here
+  // but the id and the key of the issue. It is measured with the longest that the adapter takes, so
+  // that Jira makes no issue that the finding has no room to name. A time has one length in the
+  // canonical form.
   const largest: Remediation = { state: "CREATED", correlationKey, issueId: LONGEST_ISSUE_REF.id, issueKey: LONGEST_ISSUE_REF.key, createdAt: now, forArtifactHash };
   assertStorable(key, { ...finding, remediation: largest, revision: finding.revision + 2 }, FindingSchema);
   const theTry: PendingCreate = { state: "PENDING_CREATE", correlationKey, startedAt: now, forArtifactHash };
   // Of two calls that got here together, the repository lets one write (ConcurrencyError).
   await repo.putFinding({ ...finding, remediation: theTry }, finding.revision);
 
-  // Jira and the repository share no transaction, so the finding is read again before Jira
-  // is asked for anything. A new revision takes the work item of a first try away; no revision
-  // is deleted. A try with the key of an earlier one leaves that key.
+  // Jira and the repository share no transaction, so the finding is read again before Jira is asked
+  // for anything. A new revision takes the work item of a first try away; no revision is deleted. A
+  // try with the key of an earlier one leaves that key.
   const again = await getFindingState(deps, findingId);
   if (again === undefined || again.state.live.artifactHash !== forArtifactHash || verdictGroup(again.state.live.verdict) !== "NEEDS_ACTION") {
     await wroteTheOutcome(repo, findingId, theTry, stored === undefined ? undefined : openAgain(stored, deps.now()));
@@ -288,9 +284,9 @@ export async function createRemediation(
   try {
     issue = await jira.createIssue({ projectId, issueTypeId: await jira.pickIssueTypeId(projectId), ...content });
   } catch (error: unknown) {
-    // A definite rejection: this try created nothing. The next call starts clean only
-    // when the key was new. A try with the key of an earlier one says nothing about that one, whose
-    // issue may exist where this caller cannot see it, so the key stays and the outcome stays open.
+    // A definite rejection: this try created nothing. The next call starts clean only when the key
+    // was new. A try with the key of an earlier one says nothing about that one, whose issue may
+    // exist where this caller cannot see it, so the key stays and the outcome stays open.
     const wasRejected = error instanceof JiraError && (deps.rejectionStatuses ?? DEFINITE_REJECTION_STATUSES).has(error.status);
     if (stored === undefined && wasRejected) {
       await wroteTheOutcome(repo, findingId, theTry, undefined);
@@ -302,10 +298,10 @@ export async function createRemediation(
     const since = deps.now();
     const open = openAgain(stored !== undefined && wasRejected ? stored : { correlationKey, forArtifactHash }, since);
     const { retryNotBefore } = open;
-    // Forge gets the error that asks for access, whatever the storage does.
-    // The write of the open outcome is still tried; when it fails, PENDING_CREATE keeps the key,
-    // and the failure is noted, not thrown. The generation is not asked about: this path claims no
-    // success, and that read can fail too.
+    // Forge gets the error that asks for access, whatever the storage does. The write of the open
+    // outcome is still tried; when it fails, PENDING_CREATE keeps the key, and the failure is
+    // noted, not thrown. The generation is not asked about: this path claims no success, and that
+    // read can fail too.
     if (isNeedsAuthenticationError(error)) {
       try {
         await wroteTheOutcome(repo, findingId, theTry, open);
@@ -318,8 +314,8 @@ export async function createRemediation(
     await repo.assertGenerationIsActive();
     throw new UncertainOutcomeError(`We could not confirm whether a work item was created. Check again after ${retryNotBefore}.`, correlationKey, retryNotBefore);
   }
-  // The time at which Jira had answered. A change of the artifact during the create leaves
-  // the work item with the revision that it was prepared for.
+  // The time at which Jira had answered. A change of the artifact during the create leaves the work
+  // item with the revision that it was prepared for.
   const created: Remediation = { state: "CREATED", correlationKey, issueId: issue.id, issueKey: issue.key, createdAt: deps.now(), forArtifactHash };
   let linked: boolean;
   let unsaved: unknown;
@@ -334,7 +330,7 @@ export async function createRemediation(
     // the failure of the write. The state stays PENDING_CREATE, unless another call has taken this
     // try over, and the label links the issue once the create is no longer taken to be under way:
     // the time at which it began and the timeout.
-    // Who creates an issue cannot always see it (issue security), so
+    // There is no exception here: who creates an issue cannot always see it (issue security), so
     // the text names the label and never the key. The generation is not asked about: a storage that
     // refused this write may refuse that read too, and its failure would take the place of what the
     // caller has to be told.

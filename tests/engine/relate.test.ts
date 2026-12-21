@@ -4,9 +4,9 @@ import { bounds, relate } from "../../src/engine/relate";
 import type { ElementConstraint, Proven } from "../../src/engine/types";
 import { D1, D2, R311, R610 } from "../helpers/sample-constraints";
 
-// The plan's table, in the plan's order. R311 is requester 1..1, R610 is
-// requester 0..1 with us-core-21, D1 is dosageInstruction 0..* and D2 is 1..*.
-const PLAN_CASES: { name: string; proven: Proven; constraint: ElementConstraint; relation: string }[] = [
+// R311 is requester 1..1, R610 is requester 0..1 with us-core-21, D1 is dosageInstruction 0..* and
+// D2 is 1..*.
+const RELATION_CASES: { name: string; proven: Proven; constraint: ElementConstraint; relation: string }[] = [
   { name: "R311: EXACT 1", proven: { kind: "EXACT", count: 1 }, constraint: R311, relation: "ENTAILS" },
   { name: "R311: EXACT 0", proven: { kind: "EXACT", count: 0 }, constraint: R311, relation: "DISJOINT" },
   { name: "R311: EXACT 2", proven: { kind: "EXACT", count: 2 }, constraint: R311, relation: "DISJOINT" },
@@ -30,13 +30,13 @@ const PLAN_CASES: { name: string; proven: Proven; constraint: ElementConstraint;
   { name: "D1: EXACT 0", proven: { kind: "EXACT", count: 0 }, constraint: D1, relation: "ENTAILS" },
 ];
 
-test.each(PLAN_CASES)("$name is $relation", ({ proven, constraint, relation }) => {
+test.each(RELATION_CASES)("$name is $relation", ({ proven, constraint, relation }) => {
   expect(relate(proven, constraint)).toBe(relation);
 });
 
-// IMP-03: evidence that reaches a bound of the rule from outside holds one count that the rule
-// allows, so it overlaps. Without these rows only the property test, which draws its cases at
-// random, would find the two made DISJOINT.
+// Evidence that reaches a bound of the rule from outside holds one count that the rule allows, so
+// it overlaps. Without these rows only the property test, which draws its cases at random, would
+// find the two made DISJOINT.
 test.each<{ name: string; proven: Proven; constraint: ElementConstraint }>([
   { name: "D2: INTERVAL 0..1", proven: { kind: "INTERVAL", min: 0, max: 1 }, constraint: D2 },
   { name: "R311: INTERVAL 1..2", proven: { kind: "INTERVAL", min: 1, max: 2 }, constraint: R311 },
@@ -44,7 +44,7 @@ test.each<{ name: string; proven: Proven; constraint: ElementConstraint }>([
   expect(relate(proven, constraint)).toBe("OVERLAPS");
 });
 
-// Relate reads the intent of interval evidence as it reads that of an exact count.
+// The function relate reads the intent of interval evidence as it reads that of an exact count.
 // Here interval evidence meets a conditional rule, so the intent of an interval cannot be left out
 // unseen.
 test.each<{ name: string; proven: Proven; relation: string }>([
@@ -57,16 +57,15 @@ test.each<{ name: string; proven: Proven; relation: string }>([
   expect(relate(proven, R610)).toBe(relation);
 });
 
-// For an intent that the rule names, the lowest count allowed is max(min, 1), so a min
-// above 1 stays. No bundled rule has one, so this test is what holds it.
+// For an intent that the rule names, the lowest count allowed is max(min, 1), so a min above 1
+// stays. No bundled rule has one, so this test is what holds it.
 test("a conditional rule keeps a min above 1 for an intent that it names", () => {
   const atLeastTwo: ElementConstraint = { ...R610, min: 2, max: 3 };
   expect(relate({ kind: "EXACT", count: 1, intent: "order" }, atLeastTwo)).toBe("DISJOINT");
   expect(relate({ kind: "EXACT", count: 2, intent: "order" }, atLeastTwo)).toBe("ENTAILS");
 });
 
-// "*" counts as infinite. The classification of plan The classification takes the bounds of
-// evidence from here.
+// "*" counts as infinite. The classification takes the bounds of evidence from here.
 test("the bounds of an exact count are that count twice", () => {
   expect(bounds({ kind: "EXACT", count: 2 })).toEqual([2, 2]);
 });

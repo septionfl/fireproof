@@ -6,9 +6,9 @@ modules:
         function: resolver
       render: native
       title: ContextGuard
-  # D-55: the panel of a Jira issue. It has a resolver of its own, whose one function reads only,
-  # and no display conditions. Forge needs a label beside the title, and Jira shows both in the
-  # head of the folded panel (D-55 point 8), so the label says what the panel holds.
+  # The panel of a Jira issue. It has a resolver of its own, whose one function reads only, and no
+  # display conditions. Forge needs a label beside the title, and Jira shows both in the head of
+  # the folded panel, so the label says what the panel holds.
   jira:issueContext:
     - key: contextguard-issue-panel
       resource: issue-panel-ui
@@ -17,10 +17,9 @@ modules:
       render: native
       title: ContextGuard
       label: Finding status
-  # Plan Task 20. Forge takes at most 30 characters for the name of an agent, so it is not the
-  # name of the plan (decided 14 Dec). The prompt is a literal block: every sentence and every
-  # line of the glossary is in this file as the agent gets it, and tests/rovo/manifest.test.ts
-  # holds the glossary to the tables of the engine.
+  # The Rovo agent. Forge takes at most 30 characters for the name of an agent. The prompt is a
+  # literal block: every sentence and every line of the glossary is in this file as the agent gets
+  # it, and tests/rovo/manifest.test.ts holds the glossary to the tables of the engine.
   rovo:agent:
     - key: contextguard-assistant
       name: ContextGuard Assurance Agent
@@ -97,10 +96,10 @@ modules:
           description: >
             The key of the Jira project, in capital letters. Leave it out to
             use the Jira project that is open.
-  # D-56: the findings as documents of Teamwork Graph, for Rovo Search and Rovo Chat. The
+  # The findings as documents of Teamwork Graph, for Rovo Search and Rovo Chat. The
   # connector only reads the findings, keeps its own state beside them and takes no
-  # configuration, so it has no form and no validation of a connection. syncFidelity upsert
-  # (D-56 point 13): a sync sends documents and deletes none, so the document of a finding that
+  # configuration, so it has no form and no validation of a connection. syncFidelity upsert:
+  # a sync sends documents and deletes none, so the document of a finding that
   # is gone stays until the admin disconnects. replicatesPermissions false: the permissions of a
   # Jira project are not copied, so every finding is visible to everyone in the workspace; the
   # admin is shown this at Connect. The icons are files of this repository that GitHub serves,
@@ -123,7 +122,7 @@ modules:
       orchestration:
         taskRunner:
           function: connector-task
-  # D-57: the CI gate. Static (K1): Forge sends only the outputs below, the function picks one by
+  # The CI gate. Static: Forge sends only the outputs below, the function picks one by
   # its key, and a dynamic web trigger would not be eligible for Runs on Atlassian. The URL is
   # public and Forge does not authenticate it; the function checks the token of the project.
   # urlFormat v2, as the reference advises for a new web trigger.
@@ -214,14 +213,14 @@ modules:
       handler: rovo/index.rovoGetAssessmentStatus
     - key: issue-panel
       handler: resolvers/issue-panel.handler
-    # D-56: the connector. The task runner has the long budget of the orchestration: the default is
+    # The connector. The task runner has the long budget of the orchestration: the default is
     # tens of seconds, and a sync reads every project of the site.
     - key: connector-change
       handler: connector/index.onConnectionChange
     - key: connector-task
       handler: connector/index.taskRunner
       timeoutSeconds: 900
-    # D-57: the CI gate. A web trigger has 55 seconds whatever the function says.
+    # The CI gate. A web trigger has 55 seconds whatever the function says.
     - key: ci-gate
       handler: ci/index.handler
 resources:
@@ -230,7 +229,7 @@ resources:
   - key: issue-panel-ui
     path: src/frontend/issue-panel.tsx
 permissions:
-  # D-56: the last three are those of Teamwork Graph. Point 15: the manifest reference of
+  # The last three are those of Teamwork Graph. The manifest reference of
   # Atlassian lists the three as required for graph:connector, and without delete:object:jira
   # Teamwork Graph refused scheduleOrUpdateTask with HTTP 401 on a tenant. The connector is still
   # an upsert and calls nothing that deletes a document. It adds no scope of the Jira REST API
@@ -245,7 +244,7 @@ permissions:
     - delete:object:jira
 app:
   runtime:
-    # D-25: same major version as local Node v24.23.0; the fallback is nodejs22.x.
+    # Same major version as local Node v24.23.0; the fallback is nodejs22.x.
     name: nodejs24.x
     memoryMB: 256
     architecture: arm64

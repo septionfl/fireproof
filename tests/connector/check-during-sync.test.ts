@@ -15,8 +15,8 @@ import { seqGen } from "../helpers/generation-ids";
 import { kvWithSetHook } from "../helpers/observed-kv";
 
 // Two cases, with the import, the check, the repository, the reader, the mapper and the fake of
-// Teamwork Graph of this repository. A check writes its run before its evidence, and a sync
-// that reads between the two reads the verdict of before the check with the time of the check.
+// Teamwork Graph of this repository. A check writes its run before its evidence, and a sync that
+// reads between the two reads the verdict of before the check with the time of the check.
 
 const SITE = "https://example.atlassian.net";
 const PROJECT = "10000";
@@ -49,8 +49,8 @@ function run(scanId: string, taskExecutionId: string): unknown {
 }
 
 // A site with the sample in one project and the connector connected at midnight. case-t is the
-// artifact of the sample whose check against the target fails: its verdict is
-// REVALIDATE before the check and CONFLICT after it.
+// artifact of the sample whose check against the target fails: its verdict is REVALIDATE before the
+// check and CONFLICT after it.
 async function connectedSiteWithTheSample(): Promise<Site> {
   const kv = fakePrefixKv();
   const graph = fakeGraph();
@@ -111,9 +111,9 @@ async function connectedSiteWithTheSample(): Promise<Site> {
   };
 }
 
-// A run waits for a lease that another run holds until a minute after its start.
-// This run has a clock of its own, which goes on with its pauses, so its wait ends and the clock of
-// the site stays where the test set it.
+// A run waits for a lease that another run holds until a minute after its start. This run has a
+// clock of its own, which goes on with its pauses, so its wait ends and the clock of the site stays
+// where the test set it.
 function withAClockOfItsOwn(deps: ConnectorDeps, startsAt: string): ConnectorDeps {
   let time = Date.parse(startsAt);
   return {
@@ -158,9 +158,9 @@ test("a run that read between the run and the evidence of a check does not leave
   await taskRunner(site.deps, run("scan-b", "execution-b-2"));
 
   expect(site.verdictOfCaseT()).toBe("Verdict: Confirmed conflict");
-  // B found the lease of A, waited for it until a minute after its start,
-  // and reported that it did not sync. Its second delivery sent the changed document with the
-  // number after the one that A sent, at the same clock.
+  // B found the lease of A, waited for it until a minute after its start, and reported that it did
+  // not sync. Its second delivery sent the changed document with the number after the one that A
+  // sent, at the same clock.
   expect(statusesOf(site.graph)).toEqual([
     ["scan-b", "execution-b", "failure", "RETRYABLE_ERROR"],
     ["scan-a", "execution-a", "success", undefined],
@@ -200,9 +200,8 @@ test("a run that started later and read before the evidence of a check does not 
   await taskRunner(site.deps, run("scan-b", "execution-b-2"));
 
   expect(site.verdictOfCaseT()).toBe("Verdict: Confirmed conflict");
-  // B found the lease of A, waited for it until a minute after its start,
-  // and read nothing. Its second delivery read what A had read, and sent it with the number of
-  // its own run.
+  // B found the lease of A, waited for it until a minute after its start, and read nothing. Its
+  // second delivery read what A had read, and sent it with the number of its own run.
   expect(statusesOf(site.graph)).toEqual([
     ["scan-b", "execution-b", "failure", "RETRYABLE_ERROR"],
     ["scan-a", "execution-a", "success", undefined],

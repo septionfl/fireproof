@@ -10,12 +10,12 @@ import { storedAs } from "./stored";
 // needs.
 const RunSequenceSchema = z.union([z.strictObject({ lastRunSequence: z.number().int() }), z.strictObject({ lastRunSequence: z.number().int(), shardsChecked: z.literal(true) })]);
 
-// Teamwork Graph takes the document with the greater number for the newer one. What
-// a document shows can change without a new stored time (a check read before its evidence, another
-// version of the evaluator, the host of the site), and two functions have two clocks. So every run
-// sends every document with one number above that of every run before, which replaces whatever
-// Teamwork Graph holds. The clock and the latest change only raise it, so it stays near the time
-// and never below the last stored change of a document.
+// Teamwork Graph takes the document with the greater number for the newer one. What a document
+// shows can change without a new stored time (a check read before its evidence, another version of
+// the evaluator, the host of the site), and two functions have two clocks. So every run sends every
+// document with one number above that of every run before, which replaces whatever Teamwork Graph
+// holds. The clock and the latest change only raise it, so it stays near the time and never below
+// the last stored change of a document.
 export function sequenceOfTheRun(startedAt: string, contents: readonly GraphDocumentContent[], lastRunSequence: number | undefined): number {
   const fromTheTimes = contents.reduce((greatest, content) => Math.max(greatest, Date.parse(content.lastUpdatedAt)), Date.parse(startedAt));
   return lastRunSequence === undefined ? fromTheTimes : Math.max(fromTheTimes, lastRunSequence + 1);

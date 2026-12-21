@@ -20,7 +20,7 @@ test("summarize counts an excluded claim, and nothing for no verdict", () => {
   expect(summarize([])).toStrictEqual({ STILL_VALID: 0, NEEDS_ACTION: 0, NEEDS_CONTEXT: 0, EXCLUDED: 0 });
 });
 
-// VERDICT_LABELS and the mapping of verdicts to groups (V12-21).
+// VERDICT_LABELS and the mapping of verdicts to groups.
 const VERDICT_ROWS: { verdict: Verdict; label: string; group: VerdictGroup }[] = [
   { verdict: "RETAINED", label: "Evidence retained", group: "STILL_VALID" },
   { verdict: "VERIFIED", label: "Selected check passed", group: "STILL_VALID" },
@@ -40,7 +40,7 @@ test("every verdict has a label and a group", () => {
   expect(VERDICT_LABELS).toStrictEqual(Object.fromEntries(VERDICT_ROWS.map((row) => [row.verdict, row.label])));
 });
 
-test("the groups have the plan's labels", () => {
+test("the groups have their labels", () => {
   expect(GROUP_LABELS).toStrictEqual({
     STILL_VALID: "Evidence still valid",
     NEEDS_ACTION: "Needs action",
@@ -49,7 +49,7 @@ test("the groups have the plan's labels", () => {
   });
 });
 
-// Copy, in the order of REASON_CODES. The incompatible-version case gives the last text.
+// In the order of REASON_CODES.
 const EXPLANATION_ROWS: { code: ReasonCode; text: string }[] = [
   { code: "EVIDENCE_ENTAILS_TARGET",
     text: "Earlier evidence still proves the target rule for this selected claim and artifact revision. No retest required." },
@@ -74,7 +74,7 @@ const EXPLANATION_ROWS: { code: ReasonCode; text: string }[] = [
     text: "This assessment was created with an earlier version of ContextGuard's rules. Re-import it to evaluate." },
 ];
 
-test.each(EXPLANATION_ROWS)("explain($code) is the plan's text", ({ code, text }) => {
+test.each(EXPLANATION_ROWS)("explain($code) is its fixed text", ({ code, text }) => {
   expect(explain(code)).toBe(text);
 });
 
@@ -86,7 +86,7 @@ test("every reason code has an explanation", () => {
 const ADMIN_NOTE = "Based on admin-attested external evidence — not independently verified by ContextGuard.";
 const SIMULATED_NOTE = "Based on simulated evidence included with the demo data.";
 
-test("the basis notes have the plan's text", () => {
+test("the basis notes have their fixed text", () => {
   expect(BASIS_NOTES).toStrictEqual({ ADMIN_ATTESTED: ADMIN_NOTE, SIMULATED: SIMULATED_NOTE });
 });
 
@@ -96,7 +96,7 @@ function resultOf(verdict: Verdict, reasonCode: ReasonCode, basis: EvidenceOrigi
 
 const INSUFFICIENT = "The recorded evidence does not prove the target rule for this artifact revision. The specification may have tightened.";
 
-// explainResult is the explanation, with the basis note after it when the basis is
+// The text of explainResult is the explanation, with the basis note after it when the basis is
 // neither SERVER_CHECK nor null.
 test.each<{ basis: EvidenceOrigin | null; text: string }>([
   { basis: null, text: INSUFFICIENT },
@@ -121,7 +121,7 @@ test.each<{ basis: EvidenceOrigin; text: string }>([
   expect(explainResult(resultOf("RETAINED", "EVIDENCE_ENTAILS_TARGET", basis))).toBe(text);
 });
 
-test("the scope text and the base limitations have the plan's text", () => {
+test("the scope text and the base limitations have their fixed text", () => {
   expect(SCOPE_TEXT).toBe("Single synthetic resource revision; selected constraint only.");
   expect(BASE_LIMITATIONS).toStrictEqual([
     "Checks cardinality and selected invariants only.",

@@ -14,9 +14,9 @@ export function elementConstraint(rawDefinition: unknown, elementId: string): El
   return constraint;
 }
 
-// The constraints of the bundled specs. tests/engine/constraint.test.ts pins what
-// each of them contains: requester is 1..1 in US Core 3.1.1 and 0..1 with us-core-21 in 6.1.0, and
-// the synthetic dosageInstruction is 0..* in v1 and 1..* in v2.
+// The constraints of the bundled specs. tests/engine/constraint.test.ts pins what each of them
+// contains: requester is 1..1 in US Core 3.1.1 and 0..1 with us-core-21 in 6.1.0, and the synthetic
+// dosageInstruction is 0..* in v1 and 1..* in v2.
 export const R311 = elementConstraint(raw311, "MedicationRequest.requester");
 export const R610 = elementConstraint(raw610, "MedicationRequest.requester");
 export const D1 = elementConstraint(syntheticV1, "MedicationRequest.dosageInstruction");

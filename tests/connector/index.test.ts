@@ -108,8 +108,7 @@ function scheduledTaskId(runtime: Runtime): string {
   return z.object({ task: z.object({ taskId: z.string() }) }).parse(runtime.toGateway[0]?.body).task.taskId;
 }
 
-// Connect stores the connection and schedules its task. It reads no finding and
-// sends no document.
+// Connect stores the connection and schedules its task. It reads no finding and sends no document.
 test("Connect schedules the task as the app, stores the connection, and sends no document", async () => {
   const runtime = forgeRuntime();
   const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
@@ -145,15 +144,15 @@ test("the first run of the scheduled task sends the findings of the site to Team
   expect(sent).toHaveLength(7);
   expect(new Set(sent.map((document) => document.url))).toEqual(new Set(["https://example.atlassian.net"]));
   expect(sent.map((document) => document.displayName)).toContain("ContextGuard: Dosage instructions — Revalidation required");
-  // The connector stores the connection, its TaskInfo and the key of the scan.
-  // And the number of the run.
+  // The connector stores the connection, its TaskInfo, the key of the scan and the number of the
+  // run.
   expect(new Set(runtime.storedKeys().filter((key) => key.startsWith("v1:twg:")).map((key) => key.split(":")[2]))).toEqual(new Set(["connection", "runsequence", "scan", "task"]));
   // The one line of a sync, with numbers only.
   expect(logged(info)).toEqual([{ handler: "taskRunner", accepted: 7, rejected: 0, unreadableProjects: 0, unreadableFindings: 0 }]);
 });
 
-// From ids seen on a tenant: the id of a connection is not held to letters, digits,
-// dot, underscore and hyphen. It goes to Teamwork Graph as it came, and no stored key holds it.
+// From ids seen on a tenant: the id of a connection is not held to letters, digits, dot, underscore
+// and hyphen. It goes to Teamwork Graph as it came, and no stored key holds it.
 test("a connection id with colons and a slash reaches Teamwork Graph under that id, at Connect and in a run", async () => {
   const runtime = forgeRuntime();
   vi.spyOn(console, "info").mockImplementation(() => undefined);
@@ -171,8 +170,8 @@ test("a connection id with colons and a slash reaches Teamwork Graph under that 
   expect(ofTheConnector).toHaveLength(4);
 });
 
-// After a reset the findings are gone, and the next run asks
-// Teamwork Graph for no deletion. Its only requests are the site and the status.
+// With syncFidelity upsert, after a reset the findings are gone, and the next run asks Teamwork
+// Graph for no deletion. Its only requests are the site and the status.
 test("a run after a reset of the project sends no document and asks for no deletion", async () => {
   const runtime = forgeRuntime();
   vi.spyOn(console, "info").mockImplementation(() => undefined);
@@ -208,8 +207,8 @@ test("a run of the scheduled task syncs and reports its status under the ids of 
   });
 });
 
-// Through the entry and the SDK: the ids of a scan and of an execution have no
-// documented form. The connector gives them back as they came, and holds neither in a key.
+// Through the entry and the SDK: the ids of a scan and of an execution have no documented form. The
+// connector gives them back as they came, and holds neither in a key.
 test("a run under ids with colons and other characters that leave a path whole reports its status under those ids", async () => {
   const runtime = forgeRuntime();
   vi.spyOn(console, "info").mockImplementation(() => undefined);
@@ -231,12 +230,11 @@ test("a run under ids with colons and other characters that leave a path whole r
   expect(ofScans.filter((key) => !/^v1:twg:scan:[0-9a-f]{64}:[0-9a-f]{64}$/.test(key))).toEqual([]);
 });
 
-// The limit of @forge/teamwork-graph 5.5.0 that the SDK implements (out/graph.js,
-// updateTaskStatus): the SDK puts both ids into the path with a text replacement and encodes
-// neither. A slash adds a segment, a question mark and a number sign end the path, and the SDK
-// reads a pattern of the replacement in the place of the characters that came. The connector
-// does not change an id, so the path is what the SDK makes of it; what the gateway does with such
-// a path is not known.
+// A limit of @forge/teamwork-graph 5.5.0 (out/graph.js, updateTaskStatus): the SDK puts both ids
+// into the path with a text replacement and encodes neither. A slash adds a segment, a question
+// mark and a number sign end the path, and the SDK reads a pattern of the replacement in the place
+// of the characters that came. The connector does not change an id, so the path is what the SDK
+// makes of it; what the gateway does with such a path is not known.
 test.each([
   { what: "a slash", scanId: "synthetic/scan", path: "/graph/connector/{contextAri}/scan/synthetic/scan/taskExecution/execution-1/status" },
   { what: "a question mark and a number sign", scanId: "synthetic?scan#1", path: "/graph/connector/{contextAri}/scan/synthetic?scan#1/taskExecution/execution-1/status" },

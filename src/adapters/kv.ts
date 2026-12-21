@@ -3,8 +3,8 @@ import { ForgeKvsAPIError, kvs } from "@forge/kvs";
 import { KeyExistsError, type KvLike } from "./kv-types";
 
 // @forge/kvs 2.1.4 has no error of its own for a FAIL_IF_EXISTS conflict. The dev tenant answered
-// every lost claim with HTTP 409 and code KEY_CONFLICT, as the KVS
-// REST reference documents. The SDK types promise neither value, so either one counts.
+// every lost claim with HTTP 409 and code KEY_CONFLICT, as the KVS REST reference documents. The
+// SDK types promise neither value, so either one counts.
 function isKeyConflict(error: unknown): boolean {
   return (
     error instanceof ForgeKvsAPIError &&

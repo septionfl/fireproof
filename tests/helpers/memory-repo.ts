@@ -46,10 +46,10 @@ function putUnderHash<T>(records: Map<string, T>, key: string, put: T): void {
 }
 
 // The same count limits as the KVS repository, and no caller holds an object of the repository.
-// What is kept is the JSON form of a record, which storedFormOf builds as a new
-// object, and structuredClone copies it on the way out. A Map keeps the order in which its keys
-// were first set, which is the order the lists are given in. A record is kept under
-// the name that the KVS repository gives it, so both name it the same way in an error.
+// What is kept is the JSON form of a record, which storedFormOf builds as a new object, and
+// structuredClone copies it on the way out. A Map keeps the order in which its keys were first set,
+// which is the order the lists are given in. A record is kept under the name that the KVS
+// repository gives it, so both name it the same way in an error.
 export class MemoryRepository implements Repository {
   private readonly specs = new Map<string, SpecSnapshot>();
   private readonly artifacts = new Map<string, ArtifactRevision>();
@@ -179,8 +179,7 @@ export class MemoryRepository implements Repository {
     });
   }
 
-  // This repository is all there is of its project, and only its own reset empties
-  // it.
+  // This repository is all there is of its project, and only its own reset empties it.
   assertGenerationIsActive(): Promise<void> {
     return Promise.resolve();
   }

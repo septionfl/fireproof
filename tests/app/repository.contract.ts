@@ -109,8 +109,8 @@ const BASES: (EvidenceOrigin | null)[] = ["SERVER_CHECK", "ADMIN_ATTESTED", "SIM
 // The five results of relate().
 const CHECK_RESULTS: CheckRun["result"][] = ["ENTAILS", "DISJOINT", "OVERLAPS", "INVALID_SHAPE", "UNDETERMINED_INTENT"];
 
-// A put refuses a record that could not be read back as it is given. Each row is a
-// record that structuredClone keeps and JSON does not, or that the schema of its kind does not take.
+// A put refuses a record that could not be read back as it is given. Each row is a record that
+// structuredClone keeps and JSON does not, or that the schema of its kind does not take.
 const EVIDENCE_WITH_A_FIELD_TOO_MANY = { ...evidenceRecord("e_1"), trusted: true };
 const ASSESSMENT_WITH_A_FIELD_TOO_MANY = { ...assessment("a_1"), trusted: true };
 const FINDING_WITH_A_FIELD_TOO_MANY = { ...finding("f_1"), trusted: true };
@@ -264,9 +264,8 @@ const NOT_STORABLE: { name: string; put: (repo: Repository) => Promise<unknown> 
   },
 ];
 
-// An error of a repository names the record or the list that it is about in key, by
-// the name that the KVS repository stores it under within a generation. Each row leads a
-// repository to one error.
+// An error of a repository names the record or the list that it is about in key, by the name that
+// the KVS repository stores it under within a generation. Each row leads a repository to one error.
 type RepositoryErrorClass = abstract new (...args: never[]) => RepositoryError;
 
 const ERRORS_WITH_THEIR_KEY: { name: string; error: RepositoryErrorClass; key: string; refused: (repo: Repository) => Promise<unknown> }[] = [
@@ -442,8 +441,7 @@ async function expectNothingStored(repo: Repository): Promise<void> {
   expect(await repo.listCheckRuns("f_1")).toEqual([]);
 }
 
-// Every implementation of Repository
-// has to pass these tests.
+// Every implementation of Repository has to pass these tests.
 export function repositoryContract(name: string, makeRepository: () => Promise<Repository>): void {
   describe(name, () => {
     test("what was never stored is not there", async () => {
@@ -464,7 +462,7 @@ export function repositoryContract(name: string, makeRepository: () => Promise<R
       expect(await repo.getArtifact("artifact-1")).toEqual(artifactRevision("artifact-1"));
     });
 
-    // key table: a hash that is stored is compared, and other content is refused.
+    // A hash that is stored is compared, and other content is refused.
     test("a spec hash that is stored does not take other content", async () => {
       const repo = await makeRepository();
       await repo.putSpec(specSnapshot("spec-1"));
@@ -481,7 +479,7 @@ export function repositoryContract(name: string, makeRepository: () => Promise<R
       expect(await repo.getArtifact("artifact-1")).toEqual(artifactRevision("artifact-1"));
     });
 
-    // IMP-07: the time and the actor of a write are not part of what an evidence record is.
+    // The time and the actor of a write are not part of what an evidence record is.
     test("evidence with a stored id and another createdAt gives the first record", async () => {
       const repo = await makeRepository();
       const first = evidenceRecord("e_1", { createdAt: "2026-12-10T01:00:00.000Z", createdBy: "synthetic-account-1" });
@@ -772,7 +770,7 @@ export function repositoryContract(name: string, makeRepository: () => Promise<R
       expect((await repo.putAssessment(assessment("a_10"), 1)).revision).toBe(2);
     });
 
-    // 10 evidence records for one artifact, where the plan has 200.
+    // The limit of 10 evidence records for one artifact.
     test("the eleventh evidence record of one artifact is refused, and another artifact is not affected", async () => {
       const repo = await makeRepository();
       for (let count = 1; count <= 10; count += 1) {
@@ -856,8 +854,8 @@ export function repositoryContract(name: string, makeRepository: () => Promise<R
       await expectNothingStored(repo);
     });
 
-    // What is stored and what is given back is the JSON form of the record, so a
-    // caller sees the record that a later request reads.
+    // What is stored and what is given back is the JSON form of the record, so a caller sees the
+    // record that a later request reads.
     test("a record is stored and given back in its JSON form, with -0 as 0 and without an optional property that is undefined", async () => {
       const repo = await makeRepository();
       const returned = await repo.putEvidence(
@@ -878,8 +876,8 @@ export function repositoryContract(name: string, makeRepository: () => Promise<R
       expect(created).toStrictEqual({ ...finding("f_1"), revision: 1 });
       expect(await repo.getFinding("f_1")).toStrictEqual({ ...finding("f_1"), revision: 1 });
     });
-    // The assessment of a finding is part of what the finding is. An update that
-    // changed it would take the finding out of its list, and it would be in no other.
+    // The assessment of a finding is part of what the finding is. An update that changed it would
+    // take the finding out of its list, and it would be in no other.
     test("an update that moves a finding to another assessment is refused, and the finding stays where it was", async () => {
       const repo = await makeRepository();
       const created = await repo.putFinding(finding("f_1"), null);
@@ -896,9 +894,8 @@ export function repositoryContract(name: string, makeRepository: () => Promise<R
       expect(rejection).toBeInstanceOf(RepositoryError);
     });
 
-    // Evidence is the same evidence when everything that its id is made of is the
-    // same. Who approved it is outside the id, like who wrote it, and stays what the stored record
-    // says.
+    // Evidence is the same evidence when everything that its id is made of is the same. Who
+    // approved it is outside the id, like who wrote it, and stays what the stored record says.
     test("evidence with a stored id and another approver, or none, gives the first record with its approver", async () => {
       const repo = await makeRepository();
       const run = { origin: "ADMIN_ATTESTED" as const, executionRef: "sample:partner-run-0042", executedAt: "2025-11-03T00:00:00.000Z" };
@@ -912,8 +909,8 @@ export function repositoryContract(name: string, makeRepository: () => Promise<R
       expect(await repo.listEvidence("a_1", "order-d")).toEqual([first]);
     });
 
-    // what a create would be refused for by the limit of its list can be asked before
-    // anything is written.
+    // What a create would be refused for by the limit of its list can be asked before anything is
+    // written.
     test("there is room for a tenth assessment and for one that is stored, and none for an eleventh", async () => {
       const repo = await makeRepository();
       for (let count = 1; count <= 9; count += 1) {

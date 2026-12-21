@@ -4,7 +4,7 @@ import type { ElementConstraint, Proven } from "./types";
 type CheckInputCode = "NOT_A_RESOURCE" | "RESOURCE_TYPE_MISMATCH";
 
 // The app layer turns this error into an InputError, and the handler shows its message to the user
-// as INPUT_INVALID. The text is the plan's for a revision that is not a resource of the right type.
+// as INPUT_INVALID. The text is the one for a revision that is not a resource of the right type.
 // The type that it names comes from the rule, so the message carries nothing from the input.
 export class CheckInputError extends Error {
   readonly code: CheckInputCode;
@@ -32,8 +32,8 @@ function isAbsent(value: unknown): boolean {
 
 type ItemValidator = (item: unknown) => string | undefined;
 
-// Reference and Dosage have a validator. resolveConstraint gives no ELEMENT constraint with
-// another complex type, so a constraint that has one did not come from it.
+// Reference and Dosage have a validator. resolveConstraint gives no ELEMENT constraint with another
+// complex type, so a constraint that has one did not come from it.
 function itemValidatorOf(type: string): ItemValidator | undefined {
   switch (type) {
     case "Reference":
@@ -67,14 +67,14 @@ function observeComplex(value: unknown, extensionPair: unknown, constraint: Elem
   if (invalidItemDetail === undefined) {
     return invalidShape("TYPE_NOT_SUPPORTED");
   }
-  // Plan refinement 35: only a primitive has a _name property beside it.
+  // Only a primitive has a _name property beside it.
   if (extensionPair !== undefined) {
     return invalidShape("EXTENSION_PAIR_ON_COMPLEX");
   }
   if (isAbsent(value)) {
     return counted(0);
   }
-  // Representation says whether the JSON has one value or an array, not max.
+  // The representation says whether the JSON has one value or an array, not max.
   if (constraint.representation === "SINGLE") {
     return Array.isArray(value) ? invalidShape("ARRAY_FOR_SINGLE") : observeItems([value], invalidItemDetail);
   }
@@ -85,7 +85,7 @@ function observeComplex(value: unknown, extensionPair: unknown, constraint: Elem
   return value.length === 0 ? invalidShape("EMPTY_ARRAY") : observeItems(value, invalidItemDetail);
 }
 
-// The plan gives this one pattern for date, dateTime and instant.
+// Date, dateTime and instant share this one pattern.
 const DATE_OR_TIME = /^\d{4}(-\d{2}(-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?)?)?$/;
 
 type ValueCheck = (value: unknown) => boolean;
@@ -106,7 +106,7 @@ function isFiniteNumber(value: unknown): boolean {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-// The check of a value for each primitive type that the plan lists. Another type has none.
+// The check of a value for each primitive type below. Another type has none.
 function valueCheckOf(type: string): ValueCheck | undefined {
   switch (type) {
     case "date":
@@ -207,7 +207,7 @@ function observePrimitive(value: unknown, extensionPair: unknown, constraint: El
   if (detail !== undefined) {
     return invalidShape(detail);
   }
-  // One null with no partner is counted as absent, as the plan does for a complex value.
+  // One null with no partner is counted as absent, as for a complex value.
   return counted(isAbsent(value) && isAbsent(extensionPair) ? 0 : 1);
 }
 

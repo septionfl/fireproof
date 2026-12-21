@@ -12,8 +12,8 @@ import raw311 from "../../src/sample/specs/us-core/StructureDefinition-us-core-m
 import raw610 from "../../src/sample/specs/us-core/StructureDefinition-us-core-medicationrequest-6.1.0.json";
 import { D1, D2, R311, R610 } from "../helpers/sample-constraints";
 
-// One claim of a pair of specs: the target rule, the two hashes that bind a check to it, and
-// the two hashes that a check against the source spec has.
+// One claim of a pair of specs: the target rule, the two hashes that bind a check to it, and the
+// two hashes that a check against the source spec has.
 type Claim = {
   constraint: ElementConstraint;
   targetSpecHash: string;
@@ -42,9 +42,8 @@ const EARLIER = "artifact-earlier";
 
 const RUNS = { numRuns: 500 };
 
-// A small domain. Counts 0..3, valid intervals, an intent that is absent,
-// plan or order, every origin, two artifact revisions and two spec hashes. The identity adds the constraint
-// hash, so that has two values too.
+// A small domain. Counts 0..3, valid intervals, an intent that is absent, plan or order, every
+// origin, two artifact revisions and two spec hashes. The constraint hash has two values too.
 const claim = fc.constantFrom(REQUESTER, DOSAGE);
 const count = fc.integer({ min: 0, max: 3 });
 const recordedIntent = fc.constantFrom("plan", "order");
@@ -200,8 +199,8 @@ test("contradiction safety: two trusted exact counts that differ on the current 
   );
 });
 
-// With an applicable mapping, an unsupported rule always
-// gives this verdict and this reason, which is more than never RETAINED and never VERIFIED.
+// With an applicable mapping, an unsupported rule always gives this verdict and this reason, which
+// is more than never RETAINED and never VERIFIED.
 test("unsupported safety: an unsupported constraint is never evaluated from evidence", () => {
   const unsupported = claim.chain((drawnClaim) =>
     fc
@@ -237,8 +236,8 @@ test("revision safety: evidence of another revision alone decides nothing", () =
   );
 });
 
-// The added interval has the artifact, spec and constraint hashes of the server check, is
-// trusted, and has the intent of the check or none.
+// The added interval has the artifact, spec and constraint hashes of the server check, is trusted,
+// and has the intent of the check or none.
 test("precision monotonicity: a trusted interval around the count of a server check keeps VERIFIED and CONFLICT", () => {
   const checkWithInterval = claim.chain((drawnClaim) =>
     boundCheckOf(drawnClaim).chain((check) =>
@@ -273,9 +272,9 @@ test("provenance safety: evidence that is not trusted decides nothing", () => {
   );
 });
 
-// VERIFIED and CONFLICT come only from a server check that
-// ContextGuard ran on this revision against the target spec and the target constraint. The two
-// tests are the two directions of that rule.
+// VERIFIED and CONFLICT come only from a server check that ContextGuard ran on this revision
+// against the target spec and the target constraint. The two tests are the two directions of that
+// rule.
 test("target binding: without a current server check bound to the target, nothing is VERIFIED or CONFLICT", () => {
   const unboundEvidence = claim.chain((drawnClaim) =>
     fc
@@ -308,9 +307,9 @@ test("target binding: a current server check bound to the target is VERIFIED whe
   );
 });
 
-// A bound check that takes its intent or its count from another entry is not the run that
-// decides. The bound check of this property has any observation: an exact count or an interval,
-// with an intent or without one.
+// A bound check that takes its intent or its count from another entry is not the run that decides.
+// The bound check of this property has any observation: an exact count or an interval, with an
+// intent or without one.
 test("target binding: VERIFIED and CONFLICT have a bound check that gives that relation alone", () => {
   const evidenceWithBoundCheck = claim.chain((drawnClaim) =>
     fc

@@ -15,7 +15,7 @@ module.exports = defineConfig(
     },
   },
   {
-    // D-23 names these four as mandatory, so they stay errors even if the preset changes.
+    // These four are mandatory, so they stay errors even if the preset changes.
     rules: {
       "@typescript-eslint/no-floating-promises": "error",
       "@typescript-eslint/no-explicit-any": "error",
@@ -25,7 +25,7 @@ module.exports = defineConfig(
   },
   {
     // Not the plugin's presets: they add its React Compiler rules and report exhaustive-deps as a
-    // warning, which `eslint .` does not fail on (DECISIONS.md, "Catatan per task").
+    // warning, which `eslint .` does not fail on.
     plugins: { "react-hooks": reactHooks },
     rules: {
       "react-hooks/rules-of-hooks": "error",

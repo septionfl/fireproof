@@ -7,7 +7,7 @@ import { TokenAlreadyActiveError, TokenIncompleteError, TokenNotAcceptedError, T
 import { fakeKv } from "../helpers/fake-kv";
 import { observedKv } from "../helpers/observed-kv";
 
-// Cg1_ and the base64url of 32 bytes.
+// The prefix cg1_ and the base64url of 32 bytes.
 const TOKEN_A = `cg1_${"A".repeat(43)}`;
 const TOKEN_B = `cg1_${"b-_9".repeat(10)}xyz`;
 const CREATED_AT = "2026-12-20T09:00:00.000Z";
@@ -36,7 +36,7 @@ test("a new token is cg1_ and 43 characters of base64url, and two are not the sa
   expect(first).not.toBe(second);
 });
 
-test("a token is stored as its SHA-256 only, under the two keys of D-57, and names its project", async () => {
+test("a token is stored as its SHA-256 only, under its two keys, and names its project", async () => {
   const store = new Map<string, unknown>();
   const kv = fakeKv(store);
 
@@ -111,9 +111,8 @@ test("a stored token record or project record that this version does not write i
   expect(await tokenStateOf(kv, "10001")).toEqual({ state: "UNREADABLE" });
 });
 
-// A record that cannot be read is no state that a reset changes, since a reset
-// leaves the token. Settings offers its revocation, and a create is refused until
-// then.
+// A record that cannot be read is no state that a reset changes, since a reset leaves the token.
+// Settings offers its revocation, and a create is refused until then.
 test("an unreadable record of a token is a state of its own, which a create refuses and a revocation clears", async () => {
   const store = new Map<string, unknown>([
     ["v1:ci:project:10000", { tokenHash: sha256Of(TOKEN_A), createdAt: CREATED_AT }],
@@ -133,8 +132,7 @@ test("an unreadable record of a token is a state of its own, which a create refu
   expect(store.size).toBe(0);
 });
 
-// An unreadable project record is deleted all the same, so the project can have a
-// token again.
+// An unreadable project record is deleted all the same, so the project can have a token again.
 test("revoking deletes a project record that cannot be read", async () => {
   const store = new Map<string, unknown>([["v1:ci:project:10000", { tokenHash: 7 }]]);
   const kv = fakeKv(store);
@@ -163,10 +161,10 @@ test("a failure of storage on the key of the project is passed on as it is", asy
   await expect(createToken(failing, "10000", TOKEN_A, CREATED_AT)).rejects.toThrow("synthetic outage");
 });
 
-// The two keys are written one after the other, without a transaction. A token is
-// active only when both keys are there and name each other. A project record without its token
-// record is a token that was not stored completely: a create is refused until a revocation has
-// cleared what is left, and nothing is rolled back on its own.
+// The two keys are written one after the other, without a transaction. A token is active only when
+// both keys are there and name each other. A project record without its token record is a token
+// that was not stored completely: a create is refused until a revocation has cleared what is left,
+// and nothing is rolled back on its own.
 test("a create whose second write fails leaves a token that is not active, which a create refuses and a revocation clears", async () => {
   const store = new Map<string, unknown>();
   const kv = fakeKv(store);
@@ -199,9 +197,9 @@ test("a project record whose token record names another project is not an active
   expect(await tokenStateOf(fakeKv(store), "10000")).toEqual({ state: "INCOMPLETE" });
 });
 
-// A revocation is the project's own. The record of a project that names the token of
-// another one is not active; revoking it deletes that record and leaves the token of the other
-// project, which stays accepted.
+// A revocation is the project's own. The record of a project that names the token of another one is
+// not active; revoking it deletes that record and leaves the token of the other project, which
+// stays accepted.
 test("revoking a project whose record names the token of another project leaves that token active", async () => {
   const store = new Map<string, unknown>([
     ["v1:ci:project:10000", { tokenHash: sha256Of(TOKEN_B), createdAt: CREATED_AT }],
@@ -217,8 +215,8 @@ test("revoking a project whose record names the token of another project leaves 
   expect(await projectOfToken(kv, TOKEN_B)).toBe("10001");
 });
 
-// The header is found by its name in any case and holds exactly one value
-// "Bearer <token>". A header that is missing or not of that form is refused without a read.
+// The header is found by its name in any case and holds exactly one value "Bearer <token>". A
+// header that is missing or not of that form is refused without a read.
 test.each<{ name: string; headers: Record<string, string[]>; reason: string }>([
   { name: "no header", headers: {}, reason: "NO_SINGLE_HEADER" },
   { name: "an empty list of values", headers: { authorization: [] }, reason: "NO_SINGLE_HEADER" },

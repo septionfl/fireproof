@@ -31,8 +31,8 @@ function content(lastUpdatedAt = IMPORTED, id = "10000-f_000"): GraphDocumentCon
   };
 }
 
-// The number of a run is the greatest of the start of the run, the last change of
-// every document of the run, and the number of the run before plus one.
+// The number of a run is the greatest of the start of the run, the last change of every document of
+// the run, and the number of the run before plus one.
 test.each([
   { what: "the start of the run, when no run stored a number and every change is before it", at: MIDNIGHT, changes: [IMPORTED], last: undefined, number: 1797552000000 },
   { what: "the latest last change of a document, when it is ahead of the clock", at: MIDNIGHT, changes: [IMPORTED, "2026-12-18T00:00:05.000Z", "2026-12-18T00:00:02.000Z"], last: undefined, number: 1797552005000 },
@@ -45,9 +45,9 @@ test.each([
 
 const instant = fc.integer({ min: Date.UTC(2020, 0, 1), max: Date.UTC(2035, 0, 1) }).map((milliseconds) => new Date(milliseconds).toISOString());
 
-// Whatever the clocks of the runs and the stored times of the findings are, and in
-// whatever order they come, every run has a greater number than the run before, and no document
-// gets a number below its last change.
+// Whatever the clocks of the runs and the stored times of the findings are, and in whatever order
+// they come, every run has a greater number than the run before, and no document gets a number
+// below its last change.
 test("whatever the clocks and the stored times are, every run has a greater number than the run before, and not below any last change", () => {
   fc.assert(
     fc.property(fc.array(fc.tuple(instant, fc.array(instant, { minLength: 1, maxLength: 4 })), { minLength: 2, maxLength: 6 }), (runs) => {
@@ -93,8 +93,8 @@ test("the record is read with a get, and the record of the connection and the pl
   expect(observed.sets).toEqual([runSequenceKeyOf("connection-1")]);
 });
 
-// Production 3.0.0 stored the record with shardsChecked, which no later version
-// writes. The record is read, and the next one is stored without the mark.
+// Production 3.0.0 stored the record with shardsChecked, which no later version writes. The record
+// is read, and the next one is stored without the mark.
 test("the record that production 3.0.0 stored with its mark is counted up from, and stored again without the mark", async () => {
   const stored = connectedStorage();
   stored.set(runSequenceKeyOf("connection-1"), { lastRunSequence: 1797552000000, shardsChecked: true });

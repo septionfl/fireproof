@@ -5,9 +5,9 @@ import { leaseKey } from "./keys";
 import type { ConnectorKv } from "./ports";
 import { storedAs } from "./stored";
 
-// One writer for each connection: a run works only while it holds the lease, and
-// every change of the connection takes it too. The function of a change has 25 seconds and that of
-// a run 900 (manifest.yml), both less than a lease lasts.
+// One writer for each connection: a run works only while it holds the lease, and every change of
+// the connection takes it too. The function of a change has 25 seconds and that of a run 900
+// (manifest.yml), both less than a lease lasts.
 //
 // Forge storage has no write that depends on the stored value, only one that fails when the key
 // exists, and it deletes an expired value up to 48 hours late (kvs.set reference). So a lease that
@@ -33,7 +33,7 @@ type Lease = { key: string; owner: string };
 
 export type LeaseDeps = {
   kv: ConnectorKv;
-  // Now, in the canonical form.
+  // Now, in the canonical form of a stored time.
   now: () => string;
   // A UUID for each invocation.
   newLeaseOwner: () => string;

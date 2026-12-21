@@ -12,10 +12,9 @@ import { FindingNotStoredError, GateDoesNotWrite, verdictsAfterArtifact, verdict
 import { readsOfOneMoment } from "./reads-of-one-moment";
 import { TokenNotAcceptedError, projectOfToken, tokenOfHeaders, type NotAcceptedReason, type UnreadableRecord } from "./tokens";
 
-// The static outputs of stages A and B, which manifest.yml names under the
-// web trigger. The letters of a failing gate are its blocking verdicts in the order CONFLICT,
-// REVALIDATE, UNKNOWN. Three outputs come only from the POST of an artifact: rules-changed,
-// too-large and limit-reached.
+// The static outputs of stages A and B, which manifest.yml names under the web trigger. The letters
+// of a failing gate are its blocking verdicts in the order CONFLICT, REVALIDATE, UNKNOWN. Three
+// outputs come only from the POST of an artifact: rules-changed, too-large and limit-reached.
 export const CI_GATE_OUTPUTS = [
   "gate-pass",
   "gate-fail-c",
@@ -53,8 +52,9 @@ export type GateLogLine = {
 
 export type GateDeps = { kv: KvLike; now: () => string; log: (line: GateLogLine) => void };
 
-// The verdicts of the groups NEEDS_ACTION and NEEDS_CONTEXT (src/engine/group.ts),
-// in gate output order. A static output is fixed text, so every set of them has its own output.
+// The verdicts of the groups NEEDS_ACTION and NEEDS_CONTEXT (src/engine/group.ts), in the order
+// CONFLICT, REVALIDATE, UNKNOWN. A static output is fixed text, so every set of them has its own
+// output.
 const BLOCKING: { verdict: Verdict; letter: string }[] = [
   { verdict: "CONFLICT", letter: "c" },
   { verdict: "REVALIDATE", letter: "r" },
@@ -80,9 +80,8 @@ export function gateOutputOf(verdicts: readonly Verdict[]): CiGateOutput {
 
 // The request of a web trigger (@forge/api 8.6.1, WebTriggerRequest). Forge puts more fields on it
 // than the type names, so the schema reads the fields that the gate uses and lets the others be,
-// as the connector does for the request of the connector. The query goes to the strict schemas
-// below as Forge sends it: a record of zod leaves a key "__proto__" out, so a parameter of that
-// name would pass them.
+// as the connector does for its request. The query goes to the strict schemas below as Forge sends
+// it: a record of zod leaves a key "__proto__" out, so a parameter of that name would pass them.
 const WebTriggerRequestSchema = z.object({
   method: z.string(),
   body: z.string().optional(),
@@ -90,8 +89,8 @@ const WebTriggerRequestSchema = z.object({
   queryParameters: z.unknown(),
 });
 
-// The project never comes from the query, so a query with anything but one
-// assessment fails validation.
+// The project never comes from the query, so a query with anything but one assessment fails
+// validation.
 const QuerySchema = z.strictObject({ assessmentId: z.tuple([AssessmentIdSchema]) });
 // A POST names its assessment in its body, and nothing in the query.
 const NoQuerySchema = z.strictObject({});
@@ -103,13 +102,12 @@ class UnexpectedRequestError extends Error {
   }
 }
 
-// A GET whose reads another writer changed reads again, twice at most, and then
-// answers as a POST does.
+// A GET whose reads another writer changed reads again, twice at most, and then answers as a POST
+// does.
 const MORE_READS_OF_A_CHANGED_ASSESSMENT = 2;
 
-// "no write" is held by the storage of the gate, not by which methods it calls. The
-// connector has the same storage (src/connector/read.ts), which is not exported, and its code is
-// frozen.
+// "no write" is held by the storage of the gate, not by which methods it calls. The connector has
+// the same storage (src/connector/read.ts), which is not exported, and its code is frozen.
 function withoutWrites(kv: KvLike): KvLike {
   return {
     get: (key) => kv.get(key),
@@ -146,14 +144,14 @@ async function gateOf(deps: GateDeps, request: unknown, startedAt: string): Prom
   });
   for (let read = 0; ; read += 1) {
     reads.begin();
-    // Plan refinement 28: the verdict that the page shows now, not the recorded one.
+    // The verdict that the page shows now, not the recorded one.
     const view = await getAssessmentView({ repo, now: deps.now }, assessmentId);
     if (view === undefined) {
       return "not-found";
     }
     if (await reads.heldAtOneMoment(view.assessment)) {
-      // What was read is of the generation that the call began in, and
-      // a reset during the reads dropped it. The answer is then saved-at-the-same-time, as for a POST.
+      // What was read is of the generation that the call began in, and a reset during the reads
+      // dropped it. The answer is then saved-at-the-same-time, as for a POST.
       await repo.assertGenerationIsActive();
       return gateOutputOf(verdictsOfEveryMapping(view));
     }
@@ -171,8 +169,8 @@ function outputOfError(error: unknown): CiGateOutput {
   if (error instanceof NotFoundError) {
     return "not-found";
   }
-  // What a POST sends; the message of each of these holds nothing of the body, and
-  // a static output has none of it anyway.
+  // What a POST sends; the message of each of these holds nothing of the body, and a static output
+  // has none of it anyway.
   if (error instanceof JsonTextError || error instanceof InputError || error instanceof SpecValidationError || error instanceof CheckInputError) {
     return "input-invalid";
   }

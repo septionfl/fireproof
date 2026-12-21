@@ -5,7 +5,7 @@ import type { ElementDef, SpecSnapshot } from "../../src/engine/types";
 import raw311 from "../../src/sample/specs/us-core/StructureDefinition-us-core-medicationrequest-3.1.1.json";
 import raw610 from "../../src/sample/specs/us-core/StructureDefinition-us-core-medicationrequest-6.1.0.json";
 
-// normalizeSnapshot takes the definition only. Where each file comes from is in
+// The function normalizeSnapshot takes the definition only. Where each file comes from is in
 // docs/PROVENANCE.md.
 const s311 = normalizeSnapshot(raw311);
 const s610 = normalizeSnapshot(raw610);
@@ -32,8 +32,7 @@ test("Case R premise: requester 1..1 in 3.1.1, 0..1 with us-core-21 in 6.1.0", (
   });
 });
 
-// The real profiles must pass
-// normalizeSnapshot, which rejects a constraint that has no expression.
+// The real profiles must pass normalizeSnapshot, which rejects a constraint that has no expression.
 test.each([
   { version: "3.1.1", raw: raw311 },
   { version: "6.1.0", raw: raw610 },
@@ -41,16 +40,16 @@ test.each([
   expect(normalizeSnapshot(raw).elements).toHaveLength(raw.snapshot.element.length);
 });
 
-// resolveConstraint supports a definition only when it constrains an R4 resource whose type
-// is the first segment of the element id.
+// The function resolveConstraint supports a definition only when it constrains an R4 resource whose
+// type is the first segment of the element id.
 test.each([s311, s610])("the real $version profile constrains the R4 MedicationRequest resource", (snapshot) => {
   expect(snapshot).toMatchObject({ type: "MedicationRequest", kind: "resource", derivation: "constraint" });
   expect(snapshot.fhirVersion).toMatch(/^4\.0\./);
 });
 
-// An error invariant that names the element and is not registered makes the claim
-// unsupported. If only us-core-21 names requester, the base invariants cause no false positive.
-// The rule calls for this as a test of resolveConstraint, which is defined later.
+// An error invariant that names the element and is not registered makes the claim unsupported. If
+// only us-core-21 names requester, the base invariants cause no false positive. This is a test of
+// resolveConstraint.
 test("in 6.1.0 the only error invariant that names requester is us-core-21", () => {
   const namingRequester = s610.invariants.filter(
     (invariant) => invariant.severity === "error" && /\brequester\b/.test(invariant.expression),

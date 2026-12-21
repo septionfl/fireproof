@@ -19,7 +19,6 @@ const v2 = normalizeSnapshot(syntheticV2);
 const s311 = normalizeSnapshot(raw311);
 const s610 = normalizeSnapshot(raw610);
 
-
 test("synthetic tightening is a candidate", () => {
   expect(findTighteningCandidates([{ source: v1, target: v2 }])).toEqual([
     { profileCanonical: SYN, elementId: DOSAGE, types: ["Dosage"], from: { min: 0, max: "*" }, to: { min: 1, max: "*" } },
@@ -50,9 +49,8 @@ const TWO_KINDS = { type: [{ code: "string" }, { code: "Dosage" }] };
 const NESTED = { id: "MedicationRequest.dosageInstruction.text" };
 const CHOICE = { id: "MedicationRequest.dosage[x]" };
 
-// One row for each rule that the three tests of the plan do not
-// reach. Every row is the synthetic tightening with one thing changed, and that thing alone keeps
-// it out.
+// One row for each rule that the three tests above do not reach. Every row is the synthetic
+// tightening with one thing changed, and that thing alone keeps it out.
 test.each([
   { name: "a target min that stays 0", pair: syntheticPair({}, { min: 0, max: "1" }) },
   { name: "a source min that is 1 already", pair: syntheticPair({ min: 1 }, { min: 2 }) },
@@ -70,8 +68,8 @@ test.each([
   expect(findTighteningCandidates([pair])).toEqual([]);
 });
 
-// The candidates are ordered by canonical, then by element id. The bundled 3.1.1
-// profile has encounter and priority as 0..1, and each target here makes one of them required.
+// The candidates are ordered by canonical, then by element id. The bundled 3.1.1 profile has
+// encounter and priority as 0..1, and each target here makes one of them required.
 test("candidates are ordered by canonical, then by element id", () => {
   const withRequired = (elementId: string): SpecSnapshot => normalizeSnapshot(withElementFields(raw311, elementId, { min: 1 }));
   const optionalToRequired = { from: { min: 0, max: 1 }, to: { min: 1, max: 1 } };
@@ -87,7 +85,7 @@ test("candidates are ordered by canonical, then by element id", () => {
   ]);
 });
 
-// The types of the two versions are compared as the registry compares them,
+// The types of the two versions are compared as the registry compares them (resolveConstraint),
 // sorted first, so their order does not matter.
 test("the same types in another order are still a candidate", () => {
   const pair = syntheticPair({ type: [{ code: "Dosage" }, { code: "Timing" }] }, { type: [{ code: "Timing" }, { code: "Dosage" }] });

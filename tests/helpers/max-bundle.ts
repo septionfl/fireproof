@@ -17,7 +17,7 @@ export function buildMaxBundle() {
   const names = Array.from({ length: 8 }, (_, index) => `max-${twoDigits(index + 1)}`);
   const claim = (artifactName: string, elementId: string) => ({ artifactName, profileCanonical: SYNTHETIC_PROFILE, elementId, applicability: "APPLICABLE" });
   return {
-    name: "Maximum synthetic bundle (R13)",
+    name: "Maximum synthetic bundle",
     specPairs: [{ synthetic: true, source: CASE_T.source, target: CASE_T.target }],
     // Every second artifact has a dosage instruction, so the checks pass for half of them.
     artifacts: names.map((name, index) => ({

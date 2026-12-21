@@ -11,7 +11,7 @@ export type SyncDeps = {
   graph: Pick<GraphPort, "setObjects">;
   kv: Pick<KvLike, "get" | "set">;
   findings: () => Promise<FindingsOfTheSite>;
-  // Now, in the canonical form.
+  // Now, in the canonical form of a stored time.
   now: () => string;
 };
 

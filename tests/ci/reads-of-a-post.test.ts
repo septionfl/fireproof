@@ -105,9 +105,9 @@ test("after \"Run check\" of release-order in the demo, a POST of its stored art
   expect(await storageOfAPost(site, "release-order", STORED_RELEASE_ORDER)).toEqual({ output: "gate-fail-c", gets: 29, requestsOf10Kb: 29, sets: 0 });
 });
 
-// The largest bundle has the most records that a POST reads. An artifact of it has two
-// findings, and only the one on the dosage instruction is checked: the other is on a rule that the
-// engine does not evaluate.
+// The largest bundle has the most records that a POST reads. An artifact of it has two findings,
+// and only the one on the dosage instruction is checked: the other is on a rule that the engine
+// does not evaluate.
 test("right after the import of the largest bundle, a POST of a changed artifact makes 166 get and 12 set operations", async () => {
   const site = await imported(buildMaxBundle());
   const repo = await openKvsRepository(site.kv, "10000", seqGen());

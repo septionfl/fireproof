@@ -1,11 +1,10 @@
 import type { Verdict } from "./types";
 
-// The frontend takes the groups and their labels from this module, so it imports nothing but
-// types.
+// The frontend takes the groups and their labels from this module, so it imports nothing but types.
 
 export type VerdictGroup = "STILL_VALID" | "NEEDS_ACTION" | "NEEDS_CONTEXT" | "EXCLUDED";
 
-// The plan's mapping of verdicts to groups.
+// The mapping of verdicts to groups.
 const GROUP_OF_VERDICT: Record<Verdict, VerdictGroup> = {
   RETAINED: "STILL_VALID",
   VERIFIED: "STILL_VALID",

@@ -33,9 +33,7 @@ import {
 } from "../../src/frontend/labels";
 import { recoveryOf, type AssessmentListItem, type FindingRow, type WorkItemView } from "../../src/resolvers/views";
 
-// Produces: every value below is the plan's, and the mapping gives the first label of
-// the change classes.
-test("every verdict has the appearance that the plan gives it", () => {
+test("every verdict has its appearance", () => {
   expect(VERDICT_APPEARANCE).toEqual({
     RETAINED: "success",
     VERIFIED: "success",
@@ -58,8 +56,7 @@ test("every basis has its short name", () => {
   expect(BASIS_SHORT).toEqual({ SERVER_CHECK: "Server check", ADMIN_ATTESTED: "Admin-attested", SIMULATED: "Simulated" });
 });
 
-// The first class is MAPPED_SUPPORTED, "Supported changes on mapped claims", where the plan
-// has MAPPED_EVALUATED.
+// The first class is MAPPED_SUPPORTED, "Supported changes on mapped claims".
 test("every class of change has its label", () => {
   expect(CHANGE_CLASS_LABELS).toEqual({
     MAPPED_SUPPORTED: "Supported changes on mapped claims",
@@ -77,7 +74,6 @@ test.each([
   expect(specHeading({ label, sourceVersion: "3.1.1", targetVersion: "6.1.0" })).toBe(heading);
 });
 
-// Copy describeChange.
 test.each<{ name: string; change: Change; text: string }>([
   {
     name: "the requester of Case R",
@@ -132,7 +128,6 @@ test.each<{ name: string; change: Change; text: string }>([
 
 const TO_DO = { statusName: "To Do", category: "new" as const };
 
-// The screen supplies five of the texts, and the duplicate rule supplies the one of a duplicate.
 test.each<{ name: string; workItem: WorkItemView; text: string }>([
   { name: "an issue", workItem: { key: "MHI-1", status: TO_DO, forCurrentRevision: true }, text: "MHI-1" },
   { name: "NONE", workItem: "NONE", text: "—" },
@@ -144,9 +139,9 @@ test.each<{ name: string; workItem: WorkItemView; text: string }>([
   expect(workItemText(workItem)).toBe(text);
 });
 
-// What is measured is the payload as it is sent, {"bundleJson": text}, which is what the
-// resolver measures against the same limit. The envelope adds 17 bytes to a text without
-// characters that JSON escapes.
+// What is measured is the payload as it is sent, {"bundleJson": text}, which is what the resolver
+// measures against the same limit. The envelope adds 17 bytes to a text without characters that
+// JSON escapes.
 test.each([
   { name: "an envelope of exactly 400,000 bytes", text: "x".repeat(399_983), tooLarge: false },
   { name: "an envelope of 400,001 bytes", text: "x".repeat(399_984), tooLarge: true },
@@ -168,12 +163,12 @@ function uncertainUntil(retryNotBefore: string): Remediation {
   return { state: "UNCERTAIN", correlationKey: "0123456789ab", since: "2026-12-12T03:00:00.000Z", retryNotBefore, forArtifactHash: "a".repeat(64) };
 }
 
-// The recovery is the one that getFinding answers with
-// (recoveryOf), and the two actions are offered from retryNotBefore on, for both states.
-// Nothing is offered for a work item that has no open outcome.
+// The recovery is the one that getFinding answers with (recoveryOf), and the two actions are
+// offered from retryNotBefore on, for both states. Nothing is offered for a work item that has no
+// open outcome.
 test.each<{ name: string; remediation: Remediation | undefined; actions: string[] }>([
-  { name: "a create that started 120 seconds ago (R10)", remediation: pendingSince("2026-12-12T03:00:00.000Z"), actions: ["CHECK_AGAIN", "CREATE_ANYWAY"] },
-  { name: "a create that started 10 seconds ago (R10)", remediation: pendingSince("2026-12-12T03:01:50.000Z"), actions: [] },
+  { name: "a create that started 120 seconds ago", remediation: pendingSince("2026-12-12T03:00:00.000Z"), actions: ["CHECK_AGAIN", "CREATE_ANYWAY"] },
+  { name: "a create that started 10 seconds ago", remediation: pendingSince("2026-12-12T03:01:50.000Z"), actions: [] },
   { name: "a create that started exactly 60 seconds ago", remediation: pendingSince("2026-12-12T03:01:00.000Z"), actions: ["CHECK_AGAIN", "CREATE_ANYWAY"] },
   { name: "an unknown outcome whose time has come", remediation: uncertainUntil("2026-12-12T03:01:00.000Z"), actions: ["CHECK_AGAIN", "CREATE_ANYWAY"] },
   { name: "an unknown outcome whose time is now", remediation: uncertainUntil(NOW), actions: ["CHECK_AGAIN", "CREATE_ANYWAY"] },
@@ -192,8 +187,8 @@ function assessmentOf(id: string, createdAt: string): AssessmentListItem {
   return { id, name: "Synthetic", origin: "CUSTOM", createdAt, specs: [] };
 }
 
-// Home opens the assessment that was created last, whatever the order of the list
-// is. The times are in the canonical form, where a later instant is a greater text.
+// Home opens the assessment that was created last, whatever the order of the list is. The times are
+// in the canonical form, where a later instant is a greater text.
 test("the assessments are put newest first by createdAt, not by their place in the list", () => {
   const first = assessmentOf("a_1", "2026-12-10T09:00:00.000Z");
   const second = assessmentOf("a_2", "2026-12-12T03:00:00.000Z");
@@ -220,8 +215,8 @@ test("the options of the Select are the assessments newest first, each with its 
   expect(assessmentOptions([], "en-GB", "UTC")).toEqual([]);
 });
 
-// Labels that would be the same have the time with its second, and the other labels
-// stay as they are.
+// Labels that would be the same have the time with its second, and the other labels stay as they
+// are.
 test("two assessments with one name in one minute have the second in the time of their options", () => {
   const listed = [tightening("a_1", "2026-12-12T03:01:00.000Z"), SAMPLE_OF_03_00, tightening("a_2", "2026-12-12T03:01:25.000Z")];
 
@@ -232,8 +227,8 @@ test("two assessments with one name in one minute have the second in the time of
   ]);
 });
 
-// Labels that are still the same are numbered in the order of createdAt, and the
-// first of them has no number.
+// Labels that are still the same are numbered in the order of createdAt, and the first of them has
+// no number.
 test("assessments with one name in one second are numbered in the order in which they were created", () => {
   const listed = [tightening("a_3", "2026-12-12T03:01:25.900Z"), tightening("a_1", "2026-12-12T03:01:25.100Z"), tightening("a_2", "2026-12-12T03:01:25.500Z")];
 
@@ -293,13 +288,13 @@ test.each<{ name: string; provenance: EvidenceProvenance; label: string }>([
   },
   { name: "an attestation that nobody approved", provenance: { origin: "ADMIN_ATTESTED", ...EXTERNAL_RUN }, label: "Unapproved external evidence" },
   { name: "simulated evidence", provenance: { origin: "SIMULATED", ...EXTERNAL_RUN }, label: "Simulated external evidence" },
-])("the source of $name is named as the plan names it", ({ provenance, label }) => {
+])("the source of $name is named by its origin and its approval", ({ provenance, label }) => {
   expect(evidenceSourceLabel(evidenceFrom(provenance))).toBe(label);
 });
 
-// The limit is on the envelope that is sent, { findingId, revisionJson, expectedArtifactHash },
-// and not on the text of the revision. The id of a finding has 34 characters and the
-// hash of an artifact 64, so the envelope adds 158 bytes to an ASCII text.
+// The limit is on the envelope that is sent, { findingId, revisionJson, expectedArtifactHash }, and
+// not on the text of the revision. The id of a finding has 34 characters and the hash of an artifact
+// 64, so the envelope adds 158 bytes to an ASCII text.
 test.each([
   { name: "an envelope of exactly 110,000 bytes", revisionJson: "x".repeat(109_842), isTooLarge: false },
   { name: "an envelope of 110,001 bytes", revisionJson: "x".repeat(109_843), isTooLarge: true },
@@ -312,15 +307,14 @@ test.each([
   expect(isTooLargeToRevalidate(findingId, revisionJson, expectedArtifactHash)).toBe(isTooLarge);
 });
 
-// The UI pass from here on. Every text and every order below is the
-// one of that spec.
+// The UI pass from here on. Every text and every order below is the one of that spec.
 
 function findingRow(id: string, verdict: Verdict, artifactName: string, elementId: string): FindingRow {
   return { id, verdict, artifactName, elementId, reasonCode: "EVIDENCE_INSUFFICIENT", basis: null, explanation: "", stale: false, workItem: "NONE" };
 }
 
-// §2.3: a confirmed conflict first, then what needs a check, then what needs context, then the
-// rest; within one of the four by the name of the artifact, then the claim, then the id.
+// A confirmed conflict first, then what needs a check, then what needs context, then the rest;
+// within one of the four by the name of the artifact, then the claim, then the id.
 test("the rows of an assessment are shown with the conflicts first, then by artifact, claim and id", () => {
   const rows = [
     findingRow("f_07", "RETAINED", "plan-a", "MedicationRequest.requester"),
@@ -348,8 +342,8 @@ test("rows of one verdict and one artifact are ordered by their claim, and then 
   expect(displayOrder(rows).map((row) => row.id)).toEqual(["f_c", "f_a", "f_b"]);
 });
 
-// §2.3: the texts are compared as they are, not by a locale, where "a" would stand before "Z" and
-// "ä" beside "a". The order is the same in every browser.
+// The texts are compared as they are, not by a locale, where "a" would stand before "Z" and "ä"
+// beside "a". The order is the same in every browser.
 test("the names of the artifacts are compared as texts, not by a locale", () => {
   const rows = [findingRow("f_1", "RETAINED", "artifact", ""), findingRow("f_2", "RETAINED", "Zeta", ""), findingRow("f_3", "RETAINED", "ärtifact", ""), findingRow("f_4", "RETAINED", "b", "")];
 
@@ -362,8 +356,8 @@ const CHECK_FIRST = "Check whether the work item was created before you try agai
 const UPDATE_WITH_THE_FIX = "Update the artifact with the fix, then revalidate.";
 const RUN_THE_CHECK = "Run the selected check to see whether the evidence still holds.";
 
-// §3.3: the table of the spec, row by row and in its order. The button of the action is the one
-// button of the panel that is primary.
+// The table of the panel, row by row and in its order. The button of the action is the one button
+// of the panel that is primary.
 test.each<{ name: string; finding: Parameters<typeof recommendedAction>[0]; action: ReturnType<typeof recommendedAction>; text: string }>([
   {
     name: "a conflict whose work item has an open outcome",
@@ -428,12 +422,12 @@ test.each<{ name: string; finding: Parameters<typeof recommendedAction>[0]; acti
   { name: "a check that passed", finding: { verdict: "VERIFIED", workItem: DONE_WORK_ITEM, hasRecovery: false, offersCreate: false, offersCheck: true }, action: undefined, text: "No action needed." },
   { name: "evidence that is retained", finding: { verdict: "RETAINED", workItem: "NONE", hasRecovery: false, offersCreate: false, offersCheck: true }, action: undefined, text: "No action needed." },
   { name: "a claim out of scope", finding: { verdict: "NOT_APPLICABLE", workItem: "NONE", hasRecovery: false, offersCreate: false, offersCheck: false }, action: undefined, text: "No action needed." },
-])("the next step of $name is $action, with the text of the spec", ({ finding, action, text }) => {
+])("the next step of $name is $action, with its fixed text", ({ finding, action, text }) => {
   expect(recommendedAction(finding)).toBe(action);
   expect(nextStepText(finding)).toBe(text);
 });
 
-// §4.1: what a cardinality means, for the five that have a meaning in the spec.
+// What a cardinality means, for the five that have a meaning.
 test.each<{ min: number; max: MaxCard; gloss: string | undefined }>([
   { min: 0, max: 0, gloss: "not allowed" },
   { min: 0, max: 1, gloss: "optional, at most one" },
@@ -468,8 +462,8 @@ const US_CORE_21: ConditionalRule = {
   validValues: ["proposal", "plan", "order", "original-order", "reflex-order", "filler-order", "instance-order", "option"],
 };
 
-// §4.1: the meaning stands after the cardinality, and before the condition of a rule that has
-// one. The engine words the rule (describeConstraint), and its text is not changed.
+// The meaning stands after the cardinality, and before the condition of a rule that has one. The
+// engine words the rule (describeConstraint), and its text is not changed.
 test.each<{ name: string; constraint: Constraint; text: string }>([
   { name: "a required element", constraint: element(1, "*"), text: "1..* (required, one or more)" },
   {
@@ -477,7 +471,7 @@ test.each<{ name: string; constraint: Constraint; text: string }>([
     constraint: element(0, 1, US_CORE_21),
     text: "0..1 (optional, at most one); required when intent is one of: order, original-order, reflex-order, filler-order, instance-order (us-core-21)",
   },
-  { name: "a cardinality without a meaning in the spec", constraint: element(2, 5), text: "2..5" },
+  { name: "a cardinality without a meaning", constraint: element(2, 5), text: "2..5" },
   {
     name: "a rule that is not evaluated",
     constraint: { kind: "UNSUPPORTED", profileCanonical: "https://example.org/fhir/StructureDefinition/x", elementId: "X.y", detail: "slicing is not evaluated" },
@@ -487,8 +481,8 @@ test.each<{ name: string; constraint: Constraint; text: string }>([
   expect(ruleText(constraint, describeConstraint(constraint))).toBe(text);
 });
 
-// §4.2: a time is shown as a date and a time of the reader. ICU puts U+202F before "AM" from
-// version 72 on, and a space before it.
+// A time is shown as a date and a time of the reader. ICU puts U+202F before "AM" from version 72
+// on, and a space before it.
 test("a time is shown with a medium date and a short time, in the locale and the zone that are given", () => {
   expect(formatTime("2026-12-17T03:42:00.000Z", "en-US", "UTC").replaceAll("\u202F", " ")).toBe("Dec 17, 2026, 3:42 AM");
   expect(formatTime("2026-12-17T03:42:00.000Z", "en-US", "Asia/Jakarta").replaceAll("\u202F", " ")).toBe("Dec 17, 2026, 10:42 AM");
@@ -501,17 +495,17 @@ test("a time without a locale and a zone is the one of the reader", () => {
   expect(formatTime("2026-12-17T03:42:00.000Z")).toBe(ofTheReader);
 });
 
-// A day that the calendar does not have is no time. Date reads 30 February as 2 March,
-// and 29 February of 2026, which is no leap year, as 1 March. A text that does not begin with a day
-// in the stored form has no day to check, and is no time.
+// A day that the calendar does not have is no time. Date reads 30 February as 2 March, and 29
+// February of 2026, which is no leap year, as 1 March. A text that does not begin with a day in the
+// stored form has no day to check, and is no time.
 test.each(["", "not a time", "2026-13-45T00:00:00.000Z", "2026-02-30T03:42:00.000Z", "2026-02-29T03:42:00.000Z", "12/17/2026", "0000-01-01T03:42:00.000Z"])("a text that is no time is shown as it is: %j", (text) => {
   expect(formatTime(text)).toBe(text);
   expect(formatTime(text, "en-US", "UTC")).toBe(text);
 });
 
-// Date.UTC reads the years 0 to 99 as 1900 to 1999, so a day of the years 0001 to 0099
-// would be taken for a day that the calendar does not have.
-// A stored time has a year from 0001 to 9999, so the year 0000 is no time.
+// Date.UTC reads the years 0 to 99 as 1900 to 1999, so a day of the years 0001 to 0099 would be
+// taken for a day that the calendar does not have. A stored time has a year from 0001 to 9999, so
+// the year 0000 is no time.
 test.each(["0001-01-01T03:42:00.000Z", "0099-02-28T03:42:00.000Z"])("a time of a year before 0100 is shown as Intl.DateTimeFormat shows it: %s", (iso) => {
   const direct = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(new Date(iso));
 
@@ -523,8 +517,8 @@ test("29 February of a leap year is a time", () => {
   expect(formatTime("2028-02-29T03:42:00.000Z", "en-US", "UTC").replaceAll("\u202F", " ")).toBe("Feb 29, 2028, 3:42 AM");
 });
 
-// §2.4: a zero-width space (U+200B) after every dot, so that the cell of a claim breaks after a
-// dot and not within a word.
+// A zero-width space (U+200B) after every dot, so that the cell of a claim breaks after a dot and
+// not within a word.
 test("the claim of a cell can break after every dot, and reads as before", () => {
   expect(breakableClaim("MedicationRequest.dosageInstruction")).toBe("MedicationRequest.\u200BdosageInstruction");
   expect(breakableClaim("MedicationRequest.dispenseRequest.quantity")).toBe("MedicationRequest.\u200BdispenseRequest.\u200Bquantity");
@@ -532,8 +526,8 @@ test("the claim of a cell can break after every dot, and reads as before", () =>
   expect(breakableClaim("MedicationRequest.dosageInstruction").replaceAll("\u200B", "")).toBe("MedicationRequest.dosageInstruction");
 });
 
-// The two claims of the sample have a name that a reader understands, word for word.
-// Any other path has none, and is shown as it is.
+// The two claims of the sample have a name that a reader understands, word for word. Any other path
+// has none, and is shown as it is.
 test("claimName names the requester and the dosage instructions, and no other path", () => {
   expect(claimName("MedicationRequest.requester")).toBe("Who requested the medication");
   expect(claimName("MedicationRequest.dosageInstruction")).toBe("Dosage instructions");
@@ -558,12 +552,12 @@ test("claimHeading names a claim in its artifact by its name, or by its path whe
   expect(claimHeading("MedicationRequest.intent", "x")).toBe("MedicationRequest.intent in x");
 });
 
-// The question that the button of the assessment page hands to the agent, word for
-// word, and the agent that it opens.
+// The question that the button of the assessment page hands to the agent, word for word, and the
+// agent that it opens.
 test("the question for the agent names the Jira project by its key", () => {
   expect(questionForAgent("MHI")).toBe("Summarize the ContextGuard assessment for Jira project MHI: which claims need action, and which work items are Done in Jira but not verified.");
 });
 
-test("the agent that the page opens has the key and the name that D-54 part E gives", () => {
+test("the agent that the page opens has the key and the name of the agent module", () => {
   expect(ASSURANCE_AGENT).toStrictEqual({ agentKey: "contextguard-assistant", agentName: "ContextGuard Assurance Agent" });
 });
