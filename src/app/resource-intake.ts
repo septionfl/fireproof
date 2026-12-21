@@ -1,4 +1,5 @@
 // The frontend uses this module to preview a paste, so it reaches no node:* module.
+import { DEFAULT_COMPLEXITY_LIMITS } from "../engine/complexity-limits";
 import { SUPPORTED_INVARIANTS } from "../engine/registry-data";
 import { MAX_REVISION_BYTES, utf8Bytes } from "./payload-bytes";
 
@@ -27,6 +28,9 @@ function noMedicationRequest(skipped: number): string {
 const tooMany = (count: number): string =>
   `Up to ${String(MAX_RESOURCES_PER_IMPORT)} MedicationRequest resources per import. This text has ${String(count)}.`;
 const tooLarge = (position: number): string => `MedicationRequest ${String(position)} is larger than 100 KB.`;
+const nestedTooDeeply = (position: number): string =>
+  `MedicationRequest ${String(position)} is nested too deeply. The limit is ${String(DEFAULT_COMPLEXITY_LIMITS.maxDepth)} levels.`;
+const tooManyValues = (position: number): string => `MedicationRequest ${String(position)} has too many values.`;
 
 // The codes that FHIR R4 allows for MedicationRequest.intent. Any other value is shown as missing,
 // so the preview never repeats a pasted value that is not a code.
@@ -48,10 +52,45 @@ function parsedJson(text: string): { ok: true; value: unknown } | { ok: false } 
   }
 }
 
+type Complexity = "WITHIN_LIMITS" | "TOO_DEEP" | "TOO_MANY_VALUES";
+
+// The count of assertJsonComplexity, in the same order, with a stack in place of recursion.
+// JSON.parse reads nesting far deeper than a recursive walk can follow, and JSON.stringify is such a
+// walk. So this check comes before any measure of size, and it agrees with the server's check.
+function complexityOf(value: unknown): Complexity {
+  const { maxDepth, maxNodes } = DEFAULT_COMPLEXITY_LIMITS;
+  const stack: { node: unknown; enclosingContainers: number }[] = [{ node: value, enclosingContainers: 0 }];
+  let nodeCount = 0;
+  for (let next = stack.pop(); next !== undefined; next = stack.pop()) {
+    nodeCount += 1;
+    if (nodeCount > maxNodes) {
+      return "TOO_MANY_VALUES";
+    }
+    const { node, enclosingContainers } = next;
+    if (typeof node !== "object" || node === null) {
+      continue;
+    }
+    const depth = enclosingContainers + 1;
+    if (depth > maxDepth) {
+      return "TOO_DEEP";
+    }
+    // Pushed last to first, so the first member is visited first, as the recursion visits it.
+    const members: unknown[] = Array.isArray(node) ? node : Object.values(node);
+    for (let index = members.length - 1; index >= 0; index -= 1) {
+      stack.push({ node: members[index], enclosingContainers: depth });
+    }
+  }
+  return "WITHIN_LIMITS";
+}
+
 // A searchset Bundle is opened one level only. A Bundle inside it stays one resource, which the
-// import then skips, so nesting cannot multiply the work.
+// import then skips, so nesting cannot multiply the work. FHIR leaves entry out of a Bundle that
+// holds nothing, such as the answer to a search that found nothing.
 function itemsOfBundle(bundle: Record<string, unknown>): Items {
   const { entry } = bundle;
+  if (entry === undefined) {
+    return { ok: true, items: [] };
+  }
   if (!Array.isArray(entry)) {
     return { ok: false, message: itemNotResource(1) };
   }
@@ -122,6 +161,15 @@ export function parseMedicationRequests(text: string): ResourceIntake {
   }
   if (resources.length > MAX_RESOURCES_PER_IMPORT) {
     return { ok: false, message: tooMany(resources.length) };
+  }
+  for (const [index, resource] of resources.entries()) {
+    const complexity = complexityOf(resource);
+    if (complexity === "TOO_DEEP") {
+      return { ok: false, message: nestedTooDeeply(index + 1) };
+    }
+    if (complexity === "TOO_MANY_VALUES") {
+      return { ok: false, message: tooManyValues(index + 1) };
+    }
   }
   const largeAt = resources.findIndex((resource) => utf8Bytes(JSON.stringify(resource)) > MAX_REVISION_BYTES);
   if (largeAt !== -1) {

@@ -27,11 +27,11 @@ import {
 } from "@forge/react";
 import { useRef, useState } from "react";
 
-import { describeResources, parseMedicationRequests } from "../../app/resource-intake";
 import axid from "../../sample/examples/us-core/MedicationRequest-medicationrequest-coded-oral-axid.json";
 import tylenol from "../../sample/examples/us-core/MedicationRequest-self-tylenol.json";
 import { load } from "../api";
-import { isTooLargeToImport, isTooLargeToImportResources, resourceLineText } from "../labels";
+import { isTooLargeToImport } from "../labels";
+import { previewOf, readinessOf } from "../resource-preview";
 import { useIsThere, useWriteModal, type Write, type WriteModal, type Writes } from "../writes";
 
 // What loadSample, importBundle and importResources answer with.
@@ -162,25 +162,6 @@ const EXAMPLES = [
 
 const TOO_LARGE = "Too large to import. The limit is 400 KB.";
 
-function readySentence(count: number, skipped: number): string {
-  const ready = `Ready to import ${String(count)} MedicationRequest ${count === 1 ? "resource" : "resources"}.`;
-  return skipped === 0 ? ready : `${ready} ${String(skipped)} other ${skipped === 1 ? "resource" : "resources"} will be skipped.`;
-}
-
-// The preview as two strings: its lines, the sentence first, or the parser's problem. A change of the
-// text that leaves both as they were then draws nothing again.
-function previewOf(resourcesText: string): { lines: string; problem: string } {
-  if (resourcesText.trim().length === 0) {
-    return { lines: "", problem: "" };
-  }
-  const intake = parseMedicationRequests(resourcesText);
-  if (!intake.ok) {
-    return { lines: "", problem: intake.message };
-  }
-  const resourceLines = describeResources(intake.resources).map(resourceLineText);
-  return { lines: [readySentence(intake.resources.length, intake.skipped), ...resourceLines].join("\n"), problem: "" };
-}
-
 type ImportModalProps = {
   session: number;
   failure: string | undefined;
@@ -214,12 +195,16 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
 
   function importResources(): void {
     const { resourcesText, against: chosen } = typed.current;
-    // The host can hand over a click of the disabled button. Text that the preview refused is not
-    // sent.
-    if (!parseMedicationRequests(resourcesText).ok) {
+    const readiness = readinessOf(resourcesText, chosen);
+    if (readiness.kind === "UNREADABLE") {
+      setPreview("");
+      setProblem(readiness.message);
       return;
     }
-    if (isTooLargeToImportResources(resourcesText, chosen)) {
+    if (readiness.kind === "REFUSED") {
+      return;
+    }
+    if (readiness.kind === "TOO_LARGE") {
       modal.refuse(session, TOO_LARGE);
       return;
     }

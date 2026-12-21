@@ -18,6 +18,7 @@ import { HANDLERS, type HandlerDeps } from "../../src/resolvers/handlers";
 import { CASE_T } from "../../src/sample/case-t";
 import axid from "../../src/sample/examples/us-core/MedicationRequest-medicationrequest-coded-oral-axid.json";
 import { SYNTHETIC_GATE_URL, ciDeps } from "../helpers/ci-deps";
+import { DEEPLY_NESTED_RESOURCE_TEXT, NESTED_TOO_DEEPLY } from "../helpers/deep-resource";
 import { buildMaxBundle } from "../helpers/max-bundle";
 import syntheticV1 from "../../src/sample/specs/synthetic/synthetic-v1.json";
 import syntheticV2 from "../../src/sample/specs/synthetic/synthetic-v2.json";
@@ -796,6 +797,20 @@ test("text that is no JSON shows its error, and Import and check stays disabled 
   typesResources(page, "");
   await vi.waitFor(() => {
     expect(elementsOf(modalOf(page), "ErrorMessage")).toEqual([]);
+  });
+  expect(elementsOf(modalOf(page), "ListItem")).toEqual([]);
+  expect(buttonOf(page, IMPORT_AND_CHECK).props.isDisabled).toBe(true);
+});
+
+// JSON.parse reads this text, and a recursive walk of what it reads would end the call stack inside
+// the field's onChange.
+test("text nested deeper than the call stack shows the limit of depth, and Import and check stays disabled", async () => {
+  const page = openApp(ADMIN);
+  await opensTheResourcesTab(page);
+
+  typesResources(page, DEEPLY_NESTED_RESOURCE_TEXT);
+  await vi.waitFor(() => {
+    expect(textsOf(modalOf(page), "ErrorMessage")).toEqual([NESTED_TOO_DEEPLY]);
   });
   expect(elementsOf(modalOf(page), "ListItem")).toEqual([]);
   expect(buttonOf(page, IMPORT_AND_CHECK).props.isDisabled).toBe(true);

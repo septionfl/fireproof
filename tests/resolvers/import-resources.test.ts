@@ -8,6 +8,7 @@ import { HANDLERS, type HandlerDeps, type RequestLike } from "../../src/resolver
 import axid from "../../src/sample/examples/us-core/MedicationRequest-medicationrequest-coded-oral-axid.json";
 import tylenol from "../../src/sample/examples/us-core/MedicationRequest-self-tylenol.json";
 import { ciDeps } from "../helpers/ci-deps";
+import { DEEPLY_NESTED_RESOURCE_TEXT, NESTED_TOO_DEEPLY } from "../helpers/deep-resource";
 import { fakeJira } from "../helpers/fake-jira";
 import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
@@ -15,7 +16,7 @@ import { seqGen } from "../helpers/generation-ids";
 const ADMIN: Permission[] = ["BROWSE_PROJECTS", "ADMINISTER_PROJECTS", "CREATE_ISSUES"];
 const BROWSE_ONLY: Permission[] = ["BROWSE_PROJECTS"];
 const INPUT_FAILED = "The input failed validation.";
-const TOO_COMPLEX = "The JSON is nested too deeply or has too many values (limit: 25 levels, 50,000 values).";
+const NON_FINITE_NUMBER = "A number in the JSON is too large or not finite.";
 
 const AXID_WITHOUT_REQUESTER = { ...axid, requester: undefined };
 const TYLENOL_WITHOUT_REQUESTER = { ...tylenol, requester: undefined };
@@ -154,16 +155,34 @@ function nestedNote(levels: number, secret: string): unknown {
   return value;
 }
 
-// The message of a resource that is too complex names the limits, and the log names the error.
+// The message of a resource that is too complex names the limit, and the log names the error.
 // Neither quotes the resource.
-test("a resource that is nested too deeply is refused with the limits, and nothing of it is shown or logged", async () => {
+test("a resource that is nested too deeply is refused with the limit, and nothing of it is shown or logged", async () => {
   const at = site();
   const secret = "synthetic-secret-value";
   const resource = { resourceType: "MedicationRequest", note: nestedNote(30, secret) };
   const answer = await HANDLERS.importResources(at.as(ADMIN), request({ resourcesText: JSON.stringify(resource), against: "TARGET" }));
-  expect(answer).toEqual(failure("INPUT_INVALID", TOO_COMPLEX));
+  expect(answer).toEqual(failure("INPUT_INVALID", NESTED_TOO_DEEPLY));
   expect(JSON.stringify(answer)).not.toContain(secret);
   expect(JSON.stringify(logged)).not.toContain(secret);
+  expect(logged).toEqual([[JSON.stringify({ handler: "importResources", code: "INPUT_INVALID", error: "InputError" })]]);
+});
+
+// A recursive walk of this resource runs out of call stack. The parser refuses it, so the answer is
+// the input's fault and not an import that could not complete.
+test("a resource nested 150,000 levels deep is refused with the limit of depth", async () => {
+  const at = site();
+  const answer = await HANDLERS.importResources(at.as(ADMIN), request({ resourcesText: DEEPLY_NESTED_RESOURCE_TEXT, against: "TARGET" }));
+  expect(answer).toEqual(failure("INPUT_INVALID", NESTED_TOO_DEEPLY));
+  expect(ListSchema.parse(await HANDLERS.listAssessments(at.as(ADMIN), request({}))).data).toEqual([]);
+});
+
+// JSON.parse reads 1e999 as Infinity, which the parser takes. The server's check of each resource
+// still refuses it.
+test("a resource that the parser takes and the server's check refuses is refused with the check's message", async () => {
+  const at = site();
+  const answer = await HANDLERS.importResources(at.as(ADMIN), request({ resourcesText: '{"resourceType":"MedicationRequest","x":1e999}', against: "TARGET" }));
+  expect(answer).toEqual(failure("INPUT_INVALID", NON_FINITE_NUMBER));
   expect(logged).toEqual([[JSON.stringify({ handler: "importResources", code: "INPUT_INVALID", error: "SpecValidationError" })]]);
 });
 

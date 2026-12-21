@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { hashJson } from "./canonical";
+import { DEFAULT_COMPLEXITY_LIMITS } from "./complexity-limits";
 import type { ElementDef, InvariantDef, SpecSnapshot } from "./types";
 
 type SpecValidationCode =
@@ -38,10 +39,6 @@ export class SpecValidationError extends Error {
     this.code = code;
   }
 }
-
-// A depth above 25 or more than 50,000 nodes is too complex. The TOO_COMPLEX message names both
-// numbers, so the two change together.
-const DEFAULT_COMPLEXITY_LIMITS = { maxDepth: 25, maxNodes: 50_000 };
 
 // Depth counts the objects and arrays around a value, the value itself included, so [[0]] has depth
 // 2. A node is any value: the root, every container and every scalar. The recursion goes no deeper
