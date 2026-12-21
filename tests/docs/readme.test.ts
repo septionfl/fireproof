@@ -13,14 +13,14 @@ import { fakeJira } from "../helpers/fake-jira";
 import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
 
-// A judge pastes two texts of the README into the app. One is the fixed artifact of the
-// walkthrough. The other is the bundle that answer 4 of docs/JUDGE_QA.md names ("paste the bundle
-// from the README to see different verdicts"). A text that the app refuses would stop a judge who
-// has the README alone.
-function jsonTextsOfTheReadme(): string[] {
-  const readme = readFileSync("README.md", "utf8");
+// A judge pastes texts of the documents into the app. The README and the walkthrough have the fixed
+// artifact of case-t, which the screen of a finding points to ("paste case-t.fixed.json from the
+// README"). The walkthrough has the bundle that answer 4 of docs/JUDGE_QA.md names. A text that the
+// app refuses would stop a judge who has the documents alone.
+function jsonTextsOf(path: string): string[] {
+  const text = readFileSync(path, "utf8");
   // The block of a numbered step is indented, and so are its fences.
-  return [...readme.matchAll(/```json\r?\n([\s\S]*?)\r?\n *```/g)].map((block) => block[1]);
+  return [...text.matchAll(/```json\r?\n([\s\S]*?)\r?\n *```/g)].map((block) => block[1]);
 }
 
 function parsed(text: string): unknown {
@@ -28,15 +28,15 @@ function parsed(text: string): unknown {
 }
 
 function textOfTheBundle(): string {
-  const text = jsonTextsOfTheReadme().find((candidate) => z.looseObject({ specPairs: z.array(z.unknown()) }).safeParse(parsed(candidate)).success);
+  const text = jsonTextsOf("docs/DEMO_WALKTHROUGH.md").find((candidate) => z.looseObject({ specPairs: z.array(z.unknown()) }).safeParse(parsed(candidate)).success);
   if (text === undefined) {
-    throw new Error("the README has no bundle");
+    throw new Error("the walkthrough has no bundle");
   }
   return text;
 }
 
-test("the README has the fixed artifact of case-t as the sample has it", () => {
-  const artifacts = jsonTextsOfTheReadme()
+test.each(["README.md", "docs/DEMO_WALKTHROUGH.md"])("%s has the fixed artifact of case-t as the sample has it", (path) => {
+  const artifacts = jsonTextsOf(path)
     .map(parsed)
     .filter((block) => z.looseObject({ resourceType: z.literal("MedicationRequest") }).safeParse(block).success);
 
@@ -79,7 +79,7 @@ async function pageOfTheOneAssessment({ deps, kv, newGeneration }: ProjectOfAJud
   return PageSchema.parse(await HANDLERS.getAssessment(deps, request({ assessmentId }))).data;
 }
 
-test("the bundle of the README is imported as it is pasted, its two artifacts have different verdicts, and the check of the one that is to revalidate is a conflict", async () => {
+test("the bundle of the walkthrough is imported as it is pasted, its two artifacts have different verdicts, and the check of the one that is to revalidate is a conflict", async () => {
   const judge = projectOfAJudge();
 
   expect(await HANDLERS.importBundle(judge.deps, request({ bundleJson: textOfTheBundle() }))).toMatchObject({ ok: true, data: { created: true } });
@@ -98,21 +98,21 @@ test("the bundle of the README is imported as it is pasted, its two artifacts ha
   expect(await HANDLERS.runCheck(deps, request({ findingId: toRevalidate?.id }))).toEqual({ ok: true, data: { verdict: "CONFLICT", reasonCode: "CURRENT_CHECK_FAILED" } });
 });
 
-// The README says, artifact by artifact, what the sample holds and which verdict it gets. A row of
+// docs/SAMPLE.md says, artifact by artifact, what the sample holds and which verdict it gets. A row of
 // that table begins with the name of an artifact, and its fourth cell is the verdict, in the words
 // of the screen. The verdicts are the ones that the app gives after "Load sample", so the table
 // cannot say what the engine does not.
 const ARTIFACTS_OF_THE_SAMPLE = ["plan-a", "order-b", "plan-c", "order-d", "order-e", "integration-f", "case-t"];
 
-function sampleRowsOfTheReadme(): (string | undefined)[][] {
-  return readFileSync("README.md", "utf8")
+function sampleRows(): (string | undefined)[][] {
+  return readFileSync("docs/SAMPLE.md", "utf8")
     .split(/\r?\n/)
     .map((line) => line.split("|").map((cell) => cell.trim()))
     .filter((cells) => cells.at(0) === "" && ARTIFACTS_OF_THE_SAMPLE.includes(cells.at(1) ?? ""))
     .map((cells) => [cells.at(1), cells.at(4)]);
 }
 
-test("the table of the sample in the README has the seven artifacts, each with the verdict that the app gives it", async () => {
+test("the table of the sample has the seven artifacts, each with the verdict that the app gives it", async () => {
   const judge = projectOfAJudge();
   expect(await HANDLERS.loadSample(judge.deps, request({}))).toMatchObject({ ok: true, data: { created: true } });
   const labels = new Map(Object.entries(VERDICT_LABELS));
@@ -120,5 +120,5 @@ test("the table of the sample in the README has the seven artifacts, each with t
   const ofTheApp = (await pageOfTheOneAssessment(judge)).findings.map((finding) => [finding.artifactName, labels.get(finding.verdict)]);
 
   expect(ofTheApp.map(([artifactName]) => artifactName)).toEqual(ARTIFACTS_OF_THE_SAMPLE);
-  expect(sampleRowsOfTheReadme()).toEqual(ofTheApp);
+  expect(sampleRows()).toEqual(ofTheApp);
 });

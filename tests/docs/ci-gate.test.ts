@@ -1,6 +1,16 @@
 import { readFileSync } from "node:fs";
 
 import { expect, test } from "vitest";
+import { z } from "zod";
+
+import { openKvsRepository } from "../../src/adapters/kvs-repo";
+import { answerGate } from "../../src/ci/gate";
+import { HANDLERS, type HandlerDeps, type RequestLike } from "../../src/resolvers/handlers";
+import axidOrder from "../../src/sample/examples/us-core/MedicationRequest-medicationrequest-coded-oral-axid.json";
+import { ciDeps } from "../helpers/ci-deps";
+import { fakeJira } from "../helpers/fake-jira";
+import { fakeKv } from "../helpers/fake-kv";
+import { seqGen } from "../helpers/generation-ids";
 
 function textOf(path: string): string {
   return readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -95,96 +105,128 @@ test.each(["contextguard-gate.yml", "contextguard-gate-with-artifact.yml"])("eac
   }
 });
 
-// What a pipeline gets back. The README states each answer that is not a failing gate with its
-// status and its body as the manifest has them, so that a pipeline can be written from the README
+// What a pipeline gets back. The CI gate guide states each answer that is not a failing gate with its
+// status and its body as the manifest has them, so that a pipeline can be written from the guide
 // alone.
-test("the README states every answer of the gate with its status and its body as the manifest has them", () => {
+test("the CI gate guide states every answer of the gate with its status and its body as the manifest has them", () => {
   const answers = [...textOf("manifest.yml").matchAll(/statusCode: (\d+)\r?\n\s+contentType: application\/json\r?\n\s+body: '([^']*)'/g)].map((match) => ({
     statusCode: match[1],
     body: match[2],
   }));
-  const readme = textOf("README.md");
+  const guide = textOf("docs/CI_GATE.md");
 
   expect(answers).toHaveLength(18);
   const stated = answers.filter(({ body }) => !body.startsWith('{"gate":"fail"'));
   expect(stated).toHaveLength(11);
   for (const { statusCode, body } of stated) {
-    expect(readme).toContain(`| ${statusCode} | \`${body}\` |`);
+    expect(guide).toContain(`| ${statusCode} | \`${body}\` |`);
   }
 });
 
 // What the table does not hold: an answer that does not come from the handler of the gate.
-test("the README says that the table holds the answers of the handler only, and what the workflows do with another answer", () => {
-  const readme = textOf("README.md");
+test("the CI gate guide says that the table holds the answers of the handler only, and what the workflows do with another answer", () => {
+  const guide = textOf("docs/CI_GATE.md");
 
-  expect(readme).toContain("The table holds the answers of the handler of the gate only.");
-  expect(readme).toContain('the example workflows print only "ContextGuard could not evaluate the gate (HTTP <status>)."');
-  expect(readme).not.toContain("Forge sends only the answers of this table");
+  expect(guide).toContain("The table holds the answers of the handler of the gate only.");
+  expect(guide).toContain('the example workflows print only "ContextGuard could not evaluate the gate (HTTP <status>)."');
+  expect(guide).not.toContain("Forge sends only the answers of this table");
 });
 
 // One pipeline sends one artifact to one assessment, and the answer to its POST is its result. A
 // gate over the artifacts of one build would need the answers bound to the revisions that the build
 // sent, which nothing does, so it is a limit and not a step to repeat.
-test("the README makes the answer to the POST the result of the build, and a gate over several artifacts of one build a limit", () => {
-  const readme = textOf("README.md");
+test("the CI gate guide makes the answer to the POST the result of the build, and a gate over several artifacts of one build a limit", () => {
+  const guide = textOf("docs/CI_GATE.md");
   const workflow = textOf("examples/github-actions/contextguard-gate-with-artifact.yml");
 
-  expect(readme).not.toContain("To send several artifacts, send one POST for each, then ask the gate.");
+  expect(guide).not.toContain("To send several artifacts, send one POST for each, then ask the gate.");
   expect(workflow).not.toContain("For more artifacts, repeat");
-  expect(readme).toContain("- One pipeline sends one artifact to one assessment. A gate over several artifacts of one build is not supported:");
-  expect(readme).toContain("The workflow that sends an artifact ends with the answer to its POST, and does not ask the gate again:");
-  expect(readme).toContain("The workflow that only asks the gate answers for the assessment as it is stored when it asks, whoever wrote it last");
-});
-
-// What was deployed and run is stated as it was reported: which deployed development version has
-// the POST, that the commits after it are in no deployed version, that no version with the gate is
-// installed, and that the jq filters of the workflows were run off a site.
-test("the README states the deployment of the gate and the run of the jq filter as they were reported", () => {
-  const readme = textOf("README.md");
-
-  expect(readme).not.toContain("sending an artifact with a POST is in no deployed version");
-  expect(readme).not.toContain("The commits after `4ac8385` add the POST of an artifact, which no deployed version has.");
-  expect(readme).toContain("Development version 5.9.0, deployed from commit `deff04f`, has the gate with the POST of an artifact. Forge made it a minor version, asked for no approval, and reported it as eligible for the Runs on Atlassian program.");
-  expect(readme).toContain("The commits after `deff04f`, among them the changes of the token and of the screens, are in no deployed version.");
-  expect(readme).toContain("No version with the gate is installed on a site, and the gate has not been tested on a site.");
-  expect(readme).toContain("production version 3.1.0 does not have it");
-  expect(readme).toContain("the jq filters of the example workflows were run three times, with `bash -e`, the real `jq` and a stand-in for `curl`.");
-  expect(readme).toContain("At commit `f4ebb2d`, at about 23:55 WIB, with the workflow that sends an artifact as blob `4a81f46`:");
-  expect(readme).not.toContain("that change has not been run yet");
-  expect(readme).toContain("At commit `f7c8f05`, on both workflows as they were then:");
-  expect(readme).toContain("At commit `b5e7035`, on both workflows as they are now, 14 cases each:");
-  expect(readme).not.toContain("Which commit of the workflow was run is not recorded.");
+  expect(guide).toContain("- One pipeline sends one artifact to one assessment. A gate over several artifacts of one build is not supported:");
+  expect(guide).toContain("The workflow that sends an artifact ends with the answer to its POST, and does not ask the gate again:");
+  expect(guide).toContain("The workflow that only asks the gate answers for the assessment as it is stored when it asks, whoever wrote it last");
 });
 
 // The answer holds for one moment as far as the gate checks it, a 409 is promised only for a change
 // stored before those checks, and a GET can be answered with 409 too.
-test("the README states the one moment and the 409 as the gate checks them", () => {
-  const readme = textOf("README.md");
+test("the CI gate guide states the one moment and the 409 as the gate checks them", () => {
+  const guide = textOf("docs/CI_GATE.md");
 
-  expect(readme).toContain(
+  expect(guide).toContain(
     "after its reads, the gate reads again each key that it found empty of the assessment, of the evidence logs of its artifacts and of the evidence records that those logs list, and answers only when each is still empty and the project was not reset meanwhile. This holds up to those checks at the end of the call: a change that is stored after them is not in the answer, and the next call judges it.",
   );
-  expect(readme).toContain("a GET during which the project was reset is answered with 409 at once");
-  expect(readme).toContain("A call whose artifact was replaced before the checks at the end of the call is answered with 409; a replacement after them is judged by the next call.");
+  expect(guide).toContain("a GET during which the project was reset is answered with 409 at once");
+  expect(guide).toContain("A call whose artifact was replaced before the checks at the end of the call is answered with 409; a replacement after them is judged by the next call.");
 });
 
 // The reads of a GET hold right after an import, and grow with each check (tests/ci/reads-of-a-gate.test.ts).
-// A call can read a key more than once, so the README counts get operations, as Forge counts them,
+// A call can read a key more than once, so the guide counts get operations, as Forge counts them,
 // and not keys.
-test("the README gives the get operations of a GET right after an import, and after a check of the demo", () => {
-  const readme = textOf("README.md");
+test("the CI gate guide gives the get operations of a GET right after an import, and after a check of the demo", () => {
+  const guide = textOf("docs/CI_GATE.md");
 
-  expect(readme).not.toMatch(/reads \d+ keys/);
-  expect(readme).toContain("One GET that evaluates an assessment right after its import makes 26 get operations on app storage for the demo, 70 in 74 requests of 10 KB for the sample, and 146 for the largest bundle that an import takes.");
-  expect(readme).toContain('for the demo, a GET makes 28 get operations after the fix of release-order, and 28 after "Run check" of it');
+  expect(guide).not.toMatch(/reads \d+ keys/);
+  expect(guide).toContain("One GET that evaluates an assessment right after its import makes 26 get operations on app storage for the demo, 70 in 74 requests of 10 KB for the sample, and 146 for the largest bundle that an import takes.");
+  expect(guide).toContain('for the demo, a GET makes 28 get operations after the fix of release-order, and 28 after "Run check" of it');
 });
 
 // The get and set operations of a POST depend on what was stored before it, so each number names
 // the state that it begins from, and the order of builds of the demo has numbers of its own
 // (tests/ci/reads-of-a-post.test.ts).
-test("the README gives the get and set operations of a POST with the state that each begins from, and those of the two builds of the demo", () => {
-  const readme = textOf("README.md");
+test("the CI gate guide gives the get and set operations of a POST with the state that each begins from, and those of the two builds of the demo", () => {
+  const guide = textOf("docs/CI_GATE.md");
 
-  expect(readme).toContain("Right after the import of the demo, a POST of the fixed artifact of release-order makes 44 get and 10 set operations.");
-  expect(readme).toContain("In the order of builds of the demo, from right after the import:");
+  expect(guide).toContain("Right after the import of the demo, a POST of the fixed artifact of release-order makes 44 get and 10 set operations.");
+  expect(guide).toContain("In the order of builds of the demo, from right after the import:");
+});
+
+function request(payload: unknown): RequestLike {
+  return { payload, context: { accountId: "synthetic-account-1", extension: { project: { id: "10000" } } } };
+}
+
+const ListSchema = z.looseObject({ ok: z.literal(true), data: z.array(z.looseObject({ id: z.string() })) });
+const TokenSchema = z.looseObject({ ok: z.literal(true), data: z.looseObject({ token: z.string() }) });
+
+// The guide says that an assessment of "Import your data" works with the gate as any other does,
+// and that its artifacts are named by position. The coded Axid order passes US Core 6.1.0, and the
+// same order without its requester does not.
+test("an assessment of imported MedicationRequest resources passes the gate, and a POST of the order without its requester blocks it", async () => {
+  const kv = fakeKv();
+  const newGeneration = seqGen();
+  const deps: HandlerDeps = {
+    repoFor: (projectId) => openKvsRepository(kv, projectId, newGeneration),
+    resetProject: () => Promise.resolve(),
+    jira: fakeJira({ permissions: ["BROWSE_PROJECTS", "ADMINISTER_PROJECTS"] }).client,
+    now: () => "2026-12-21T03:00:00.000Z",
+    newKey: () => "000000000000",
+    ci: ciDeps(kv),
+  };
+  expect(await HANDLERS.importResources(deps, request({ resourcesText: JSON.stringify(axidOrder), against: "TARGET" }))).toMatchObject({ ok: true });
+  const assessmentId = ListSchema.parse(await HANDLERS.listAssessments(deps, request({}))).data.at(0)?.id ?? "";
+  const { token } = TokenSchema.parse(await HANDLERS.createCiToken(deps, request({}))).data;
+  const gateDeps = { kv, now: deps.now, log: () => undefined };
+  const authorization = [`Bearer ${token}`];
+  const withoutRequester = Object.fromEntries(Object.entries(axidOrder).filter(([key]) => key !== "requester"));
+
+  const asked = await answerGate(gateDeps, { method: "GET", body: "", path: "/", headers: { authorization }, queryParameters: { assessmentId: [assessmentId] } });
+  const posted = await answerGate(gateDeps, {
+    method: "POST",
+    body: JSON.stringify({ assessmentId, artifacts: [{ name: "medicationrequest-1", resource: withoutRequester }] }),
+    path: "/",
+    headers: { authorization, "content-type": ["application/json"] },
+    queryParameters: {},
+  });
+
+  expect(textOf("docs/CI_GATE.md")).toContain("Its artifacts are named medicationrequest-1, medicationrequest-2 and so on");
+  expect(asked.outputKey).toBe("gate-pass");
+  expect(posted.outputKey).toBe("gate-fail-c");
+});
+
+// Settings shows the workflow that the guide names, and the three steps that the guide follows.
+test("the CI gate guide follows the three steps of Settings, and names the example workflow that Settings shows", () => {
+  const guide = textOf("docs/CI_GATE.md");
+
+  expect(guide).toContain('Under "1. Create a token"');
+  expect(guide).toContain('Under "2. Add two secrets"');
+  expect(guide).toContain('Under "3. Add the workflow"');
+  expect(guide).toContain("It's the same file as [examples/github-actions/contextguard-gate.yml](../examples/github-actions/contextguard-gate.yml)");
 });
