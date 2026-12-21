@@ -16,6 +16,7 @@ import { FindingDetail } from "../../src/frontend/screens/FindingDetail";
 import { useWrites } from "../../src/frontend/writes";
 import { HANDLERS, type HandlerDeps } from "../../src/resolvers/handlers";
 import { CASE_T } from "../../src/sample/case-t";
+import axid from "../../src/sample/examples/us-core/MedicationRequest-medicationrequest-coded-oral-axid.json";
 import { SYNTHETIC_GATE_URL, ciDeps } from "../helpers/ci-deps";
 import { buildMaxBundle } from "../helpers/max-bundle";
 import syntheticV1 from "../../src/sample/specs/synthetic/synthetic-v1.json";
@@ -408,21 +409,56 @@ function textAreaOf(page: Page): ForgeDoc {
   return textArea;
 }
 
+// The reconciler puts a prefix of its own before every id.
+function textAreaWithId(page: Page, id: string): ForgeDoc {
+  const textArea = elementsOf(page.doc(), "TextArea").find((candidate) => String(candidate.props.id).endsWith(`-${id}`));
+  if (textArea === undefined) {
+    throw new Error(`there is no TextArea ${id}`);
+  }
+  return textArea;
+}
+
+function bundleFieldOf(page: Page): ForgeDoc {
+  return textAreaWithId(page, "assessment-bundle");
+}
+
+function resourcesFieldOf(page: Page): ForgeDoc {
+  return textAreaWithId(page, "medication-requests");
+}
+
+function tabsOf(page: Page): ForgeDoc {
+  const tabs = elementsOf(modalOf(page), "Tabs").at(0);
+  if (tabs === undefined) {
+    throw new Error("the modal has no Tabs");
+  }
+  return tabs;
+}
+
+// The import modal opens on the tab of resources. A bundle is pasted on the second tab, whose
+// button is Import.
+async function opensTheBundleTab(page: Page): Promise<void> {
+  press(page, "Import your data");
+  await shows(page, IMPORT_WARNING);
+  propFunctionOf(tabsOf(page), "onChange")(1);
+  await vi.waitFor(() => {
+    expect(textsOf(modalOf(page), "Button")).toContain("Import");
+  });
+}
+
 // A bundle above the limit is not sent. What the resolver refuses is shown as it answers.
 test("Import refuses a bundle above the limit without a call, and shows what the resolver refuses", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
 
-  press(page, "Import assessment bundle");
-  await shows(page, "Use synthetic test data only. Do not paste patient data.");
+  await opensTheBundleTab(page);
   expect(textsOf(page.doc(), "Label")).toContain("Assessment bundle (JSON)");
 
-  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: "x".repeat(399_984) } });
+  propFunctionOf(bundleFieldOf(page), "onChange")({ target: { value: "x".repeat(399_984) } });
   press(page, "Import");
   await shows(page, "Too large to import. The limit is 400 KB.");
   expect(page.invoked).toEqual(["listAssessments"]);
 
-  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: "{" } });
+  propFunctionOf(bundleFieldOf(page), "onChange")({ target: { value: "{" } });
   press(page, "Import");
   await shows(page, "The input failed validation.");
   expect(textsOf(page.doc())).not.toContain("Too large to import. The limit is 400 KB.");
@@ -432,7 +468,7 @@ test("Import refuses a bundle above the limit without a call, and shows what the
 // Home opens the assessment that was created last, and the Select changes to another one.
 test("Home opens the newest assessment, and the Select opens another one", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   press(page, LOAD_SAMPLE);
   await showsSummary(page, SAMPLE_SUMMARY);
   // With one assessment there is nothing to change to.
@@ -480,7 +516,7 @@ test("Home opens the newest assessment, and the Select opens another one", async
 // needs ADMINISTER_PROJECTS.
 test("what the resolver refuses is shown as an error", async () => {
   const page = openApp(["BROWSE_PROJECTS"]);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
 
   press(page, LOAD_SAMPLE);
 
@@ -527,12 +563,11 @@ function tighteningBundle(name: string, artifactName = "x"): string {
 
 const IMPORT_WARNING = "Use synthetic test data only. Do not paste patient data.";
 
-// Presses "Import assessment bundle" on the screen that is shown, gives the text and presses
-// Import.
+// Presses "Import your data" on the screen that is shown, picks the tab of the bundle, gives the
+// text and presses Import.
 async function importFromThePage(page: Page, bundleJson: string): Promise<void> {
-  press(page, "Import assessment bundle");
-  await shows(page, IMPORT_WARNING);
-  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: bundleJson } });
+  await opensTheBundleTab(page);
+  propFunctionOf(bundleFieldOf(page), "onChange")({ target: { value: bundleJson } });
   press(page, "Import");
 }
 
@@ -549,7 +584,7 @@ async function opens(page: Page, name: string): Promise<void> {
 // is made without a reset.
 test("the page of an assessment imports another bundle, and opens it", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   press(page, LOAD_SAMPLE);
   await showsSummary(page, SAMPLE_SUMMARY);
 
@@ -569,13 +604,13 @@ test("the page of an assessment imports another bundle, and opens it", async () 
     ]);
   });
   // The page of the second assessment can import a third.
-  expect(textsOf(page.doc(), "Button")).toContain("Import assessment bundle");
+  expect(textsOf(page.doc(), "Button")).toContain("Import your data");
 });
 
 // A project holds 10 assessments, and the text of the limit is the resolver's.
 test("the eleventh import is refused in the modal with the text of the limit", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   for (let count = 1; count <= 10; count += 1) {
     page.setNow(`2026-12-12T03:${String(count).padStart(2, "0")}:00.000Z`);
     await importFromThePage(page, tighteningBundle(`Synthetic tightening ${String(count)}`));
@@ -597,12 +632,11 @@ test("the eleventh import is refused in the modal with the text of the limit", a
 // and closes the modal without an import.
 test("Cancel closes the import modal without an import", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
-  press(page, "Import assessment bundle");
-  await shows(page, IMPORT_WARNING);
+  await shows(page, "Import your data");
+  await opensTheBundleTab(page);
   expect(elementsOf(page.doc(), "ModalFooter").map((footer) => textsOf(footer, "Button"))).toEqual([["Cancel", "Import"]]);
 
-  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: tighteningBundle("Synthetic tightening") } });
+  propFunctionOf(bundleFieldOf(page), "onChange")({ target: { value: tighteningBundle("Synthetic tightening") } });
   press(page, "Cancel");
 
   await vi.waitFor(() => {
@@ -611,6 +645,222 @@ test("Cancel closes the import modal without an import", async () => {
   expect(page.invoked).toEqual(["listAssessments"]);
   // Onboarding is still the screen: nothing was imported.
   expect(textsOf(page.doc(), "Heading")[0]).toBe(ONBOARDING_HEADING);
+});
+
+const RESOURCES_WARNING = "Use synthetic or test data only. Don't paste patient data. ContextGuard doesn't detect patient data.";
+const AXID_EXAMPLE = "Use example: Axid order";
+const TYLENOL_EXAMPLE = "Use example: Tylenol (self-prescribed)";
+const IMPORT_AND_CHECK = "Import and check";
+const AGAINST_TARGET = "US Core 6.1.0 — does each resource pass the new rule now?";
+const AGAINST_SOURCE = "US Core 3.1.1 — record a check against the old version, then see what still holds in 6.1.0";
+const NOT_JSON = "The text isn't valid JSON. Paste one resource, a JSON array, a FHIR Bundle, or one resource per line.";
+
+const RadioOptionsSchema = z.array(z.looseObject({ name: z.string(), value: z.string(), label: z.string() }));
+
+function radioGroupOf(page: Page): ForgeDoc {
+  const group = elementsOf(modalOf(page), "RadioGroup").at(0);
+  if (group === undefined) {
+    throw new Error("the modal has no RadioGroup");
+  }
+  return group;
+}
+
+async function opensTheResourcesTab(page: Page): Promise<void> {
+  await shows(page, "Import your data");
+  press(page, "Import your data");
+  await shows(page, RESOURCES_WARNING);
+}
+
+function typesResources(page: Page, resourcesText: string): void {
+  propFunctionOf(resourcesFieldOf(page), "onChange")({ target: { value: resourcesText } });
+}
+
+async function opensItsAssessmentWith(page: Page, verdict: string): Promise<void> {
+  await vi.waitFor(
+    () => {
+      expect(textsOf(page.doc(), "Lozenge")).toEqual(["Published HL7 US Core", verdict]);
+    },
+    { timeout: 10_000 },
+  );
+  expect(textsOf(page.doc(), "Heading")[0]).toMatch(/^MedicationRequest import [0-9a-f]{8}$/);
+  expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+}
+
+test("Import your data opens on the tab of MedicationRequest resources, whose Import and check waits for resources", async () => {
+  const page = openApp(ADMIN);
+  await opensTheResourcesTab(page);
+
+  const modal = modalOf(page);
+  expect(textsOf(modal, "ModalTitle")).toEqual(["Import data"]);
+  expect(textsOf(modal, "Tab")).toEqual(["MedicationRequest resources", "Assessment bundle (JSON)"]);
+  expect(tabsOf(page).props.selected).toBe(0);
+  const texts = textsOf(modal);
+  for (const shown of [
+    "Paste FHIR R4 MedicationRequest resources. ContextGuard turns them into an assessment for US Core 3.1.1 → 6.1.0 and checks them right away.",
+    "Examples are official HL7 US Core 6.1.0 examples.",
+    "ContextGuard checks one rule here: who requested the medication (MedicationRequest.requester, with us-core-21). It doesn't check the other changes in US Core 6.1.0.",
+    RESOURCES_WARNING,
+    IMPORT_WARNING,
+  ]) {
+    expect(texts).toContain(shown);
+  }
+  expect(textsOf(modal, "Label")).toEqual(["MedicationRequest resources (JSON)", "Check against", "Assessment bundle (JSON)"]);
+  expect(resourcesFieldOf(page).props).toMatchObject({
+    isMonospaced: true,
+    minimumRows: 12,
+    placeholder: "One resource, a JSON array, a FHIR Bundle, or one resource per line (NDJSON). Up to 8 MedicationRequest resources.",
+  });
+  expect(RadioOptionsSchema.parse(radioGroupOf(page).props.options).map(({ value, label }) => [value, label])).toEqual([
+    ["TARGET", AGAINST_TARGET],
+    ["SOURCE", AGAINST_SOURCE],
+  ]);
+  expect(radioGroupOf(page).props.value).toBe("TARGET");
+  expect(textsOf(modal, "Button")).toEqual([AXID_EXAMPLE, TYLENOL_EXAMPLE, "Cancel", IMPORT_AND_CHECK]);
+  expect(elementsOf(page.doc(), "ModalFooter").map((footer) => textsOf(footer, "Button"))).toEqual([["Cancel", IMPORT_AND_CHECK]]);
+  expect(buttonOf(page, IMPORT_AND_CHECK).props.isDisabled).toBe(true);
+  expect(elementsOf(modal, "ListItem")).toEqual([]);
+  expect(elementsOf(modal, "ErrorMessage")).toEqual([]);
+  expect(page.invoked).toEqual(["listAssessments"]);
+});
+
+test("the Axid example fills the field and previews one MedicationRequest with its intent and its requester", async () => {
+  const page = openApp(ADMIN);
+  await opensTheResourcesTab(page);
+
+  press(page, AXID_EXAMPLE);
+  await shows(page, "Ready to import 1 MedicationRequest resource.");
+  expect(textsOf(modalOf(page), "ListItem")).toEqual(["1. Intent order, requester present"]);
+  expect(resourcesFieldOf(page).props.defaultValue).toBe(JSON.stringify(axid, null, 2));
+  expect(buttonOf(page, IMPORT_AND_CHECK).props.isDisabled).not.toBe(true);
+
+  press(page, TYLENOL_EXAMPLE);
+  await vi.waitFor(() => {
+    expect(textsOf(modalOf(page), "ListItem")).toEqual(["1. Intent plan, requester present"]);
+  });
+  expect(page.invoked).toEqual(["listAssessments"]);
+});
+
+test("the preview counts the resources that are skipped, and names an intent that is no FHIR code and a missing requester", async () => {
+  const page = openApp(ADMIN);
+  await opensTheResourcesTab(page);
+
+  typesResources(page, JSON.stringify([axid, { resourceType: "Patient", id: "synthetic-patient-1" }, { ...axid, intent: "synthetic-intent", requester: undefined }]));
+
+  await shows(page, "Ready to import 2 MedicationRequest resources. 1 other resource will be skipped.");
+  expect(textsOf(modalOf(page), "ListItem")).toEqual(["1. Intent order, requester present", "2. Intent missing or not a FHIR code, requester missing"]);
+});
+
+test("Import and check of the Axid example opens its assessment, where the selected check passed on the published US Core pair", async () => {
+  const page = openApp(ADMIN);
+  await opensTheResourcesTab(page);
+  press(page, AXID_EXAMPLE);
+  await shows(page, "Ready to import 1 MedicationRequest resource.");
+  const sent = sentFromNowOn();
+
+  press(page, IMPORT_AND_CHECK);
+
+  await opensItsAssessmentWith(page, "Selected check passed");
+  expect(InvokeSchema.parse(sent.at(0))).toMatchObject({ functionKey: "importResources", payload: { resourcesText: JSON.stringify(axid, null, 2), against: "TARGET" } });
+  expect(handlersOf(sent)).toEqual(["importResources", "listAssessments", "getAssessment"]);
+});
+
+test("the Axid example checked against US Core 3.1.1 keeps its evidence in 6.1.0", async () => {
+  const page = openApp(ADMIN);
+  await opensTheResourcesTab(page);
+  press(page, AXID_EXAMPLE);
+  await shows(page, "Ready to import 1 MedicationRequest resource.");
+
+  propFunctionOf(radioGroupOf(page), "onChange")({ target: { value: "SOURCE" } });
+  await vi.waitFor(() => {
+    expect(radioGroupOf(page).props.value).toBe("SOURCE");
+  });
+  press(page, IMPORT_AND_CHECK);
+
+  await opensItsAssessmentWith(page, "Evidence retained");
+});
+
+// A click that the host hands over while the button is disabled sends nothing either.
+test("text that is no JSON shows its error, and Import and check stays disabled and sends nothing", async () => {
+  const page = openApp(ADMIN);
+  await opensTheResourcesTab(page);
+
+  typesResources(page, '{ "resourceType": ');
+  await vi.waitFor(() => {
+    expect(textsOf(modalOf(page), "ErrorMessage")).toEqual([NOT_JSON]);
+  });
+  expect(buttonOf(page, IMPORT_AND_CHECK).props.isDisabled).toBe(true);
+  propFunctionOf(buttonOf(page, IMPORT_AND_CHECK), "onClick")();
+  await callsOfThisTurnAreSent();
+  expect(page.invoked).toEqual(["listAssessments"]);
+
+  typesResources(page, "");
+  await vi.waitFor(() => {
+    expect(elementsOf(modalOf(page), "ErrorMessage")).toEqual([]);
+  });
+  expect(elementsOf(modalOf(page), "ListItem")).toEqual([]);
+  expect(buttonOf(page, IMPORT_AND_CHECK).props.isDisabled).toBe(true);
+});
+
+// Five resources of 90,000 bytes each pass the preview, and their payload is above the limit.
+test("resources above the limit of an import are refused in the modal without a call", async () => {
+  const page = openApp(ADMIN);
+  await opensTheResourcesTab(page);
+  const large = { resourceType: "MedicationRequest", intent: "order", note: [{ text: "a".repeat(90_000) }] };
+
+  typesResources(page, JSON.stringify(Array.from({ length: 5 }, () => large)));
+  await shows(page, "Ready to import 5 MedicationRequest resources.");
+  press(page, IMPORT_AND_CHECK);
+
+  await shows(page, "Too large to import. The limit is 400 KB.");
+  expect(page.invoked).toEqual(["listAssessments"]);
+});
+
+test("while resources are imported, Load sample and Import your data are disabled, and the import then opens its assessment", async () => {
+  const page = openApp(ADMIN);
+  await opensTheResourcesTab(page);
+  press(page, AXID_EXAMPLE);
+  await shows(page, "Ready to import 1 MedicationRequest resource.");
+  const importing = holdNext("importResources");
+  press(page, IMPORT_AND_CHECK);
+  await vi.waitFor(() => {
+    expect(importing.hasItsCall()).toBe(true);
+  });
+  expect(buttonOf(page, IMPORT_AND_CHECK).props.isDisabled).toBe(true);
+  expect(buttonOf(page, "Cancel").props.isDisabled).toBe(true);
+
+  propFunctionOf(modalOf(page), "onClose")();
+  await hasNoModal(page);
+  expect(screenButtonOf(page, LOAD_SAMPLE).props.isDisabled).toBe(true);
+  const opener = screenButtonOf(page, "Import your data");
+  expect(opener.props.isDisabled).toBe(true);
+  propFunctionOf(opener, "onClick")();
+  await callsOfThisTurnAreSent();
+  expect(elementsOf(page.doc(), "Modal")).toEqual([]);
+
+  importing.release();
+  await opensItsAssessmentWith(page, "Selected check passed");
+  expect(page.invoked.filter((handler) => handler === "importResources" || handler === "loadSample")).toEqual(["importResources"]);
+});
+
+// Every modal starts again: on the tab of resources, with an empty field and the new version.
+test("an import modal that is opened again starts on the tab of resources, without text, checking against 6.1.0", async () => {
+  const page = openApp(ADMIN);
+  await opensTheResourcesTab(page);
+  press(page, AXID_EXAMPLE);
+  propFunctionOf(radioGroupOf(page), "onChange")({ target: { value: "SOURCE" } });
+  propFunctionOf(tabsOf(page), "onChange")(1);
+  await vi.waitFor(() => {
+    expect(tabsOf(page).props.selected).toBe(1);
+  });
+  press(page, "Cancel");
+  await hasNoModal(page);
+
+  await opensTheResourcesTab(page);
+  expect(tabsOf(page).props.selected).toBe(0);
+  expect(radioGroupOf(page).props.value).toBe("TARGET");
+  expect(resourcesFieldOf(page).props.defaultValue).toBe("");
+  expect(elementsOf(modalOf(page), "ListItem")).toEqual([]);
+  expect(buttonOf(page, IMPORT_AND_CHECK).props.isDisabled).toBe(true);
 });
 
 // What the app sends from now on, each call with its payload.
@@ -696,7 +946,7 @@ async function callsOfThisTurnAreSent(): Promise<void> {
 // does.
 test("Cancel is disabled while an import is under way", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   const held = holdNext("importBundle");
   await importFromThePage(page, tighteningBundle("Synthetic tightening"));
 
@@ -714,7 +964,7 @@ test("Cancel is disabled while an import is under way", async () => {
 // text.
 test("the column of the artifact has a width of its own, and no column cuts its text", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   press(page, LOAD_SAMPLE);
   await showsSummary(page, SAMPLE_SUMMARY);
 
@@ -747,7 +997,7 @@ function errorsOf(page: Page): string[] {
 // or the reader cannot tell which is which.
 test("two assessments with one name that were imported in one minute have labels that differ, and each opens its own", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   page.setNow("2026-12-12T03:01:00.000Z");
   await importFromThePage(page, tighteningBundle("Synthetic tightening"));
   await opens(page, "Synthetic tightening");
@@ -816,7 +1066,7 @@ test("an import that is answered after the user went to Settings and back is in 
 // modal is no place for its text any more, so the page shows it, until it is dismissed.
 test("an import that fails after its modal was closed shows what the resolver refuses on the page, until it is dismissed", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   const held = holdNext("importBundle");
   await importFromThePage(page, '{ "synthetic-marker": ');
   await vi.waitFor(() => {
@@ -841,7 +1091,7 @@ test("an import that fails after its modal was closed shows what the resolver re
   expect(elementsOf(page.doc(), "Modal")).toEqual([]);
   expect(JSON.stringify(page.doc())).not.toContain("synthetic-marker");
   press(page, "Assessments");
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   expect(errorsOf(page)).toEqual(["The input failed validation."]);
 
   press(page, "Dismiss");
@@ -853,7 +1103,7 @@ test("an import that fails after its modal was closed shows what the resolver re
 // The text stays until the next import: it goes when that import is sent, not when it is answered.
 test("the text of an import that failed after its modal was closed goes when the next import is sent", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   const first = holdNext("importBundle");
   await importFromThePage(page, "{");
   await vi.waitFor(() => {
@@ -881,7 +1131,7 @@ test("the text of an import that failed after its modal was closed goes when the
 // would go into it.
 test("while an import is under way the button that opens its modal is disabled, and its failure stays out of a modal that is opened later", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   const held = holdNext("importBundle");
   await importFromThePage(page, "{");
   await vi.waitFor(() => {
@@ -892,7 +1142,7 @@ test("while an import is under way the button that opens its modal is disabled, 
     expect(elementsOf(page.doc(), "Modal")).toEqual([]);
   });
 
-  expect(buttonOf(page, "Import assessment bundle").props.isDisabled).toBe(true);
+  expect(buttonOf(page, "Import your data").props.isDisabled).toBe(true);
 
   held.release();
   await vi.waitFor(() => {
@@ -900,8 +1150,7 @@ test("while an import is under way the button that opens its modal is disabled, 
   });
   // The answer is there, so the modal opens again. What the first import was refused with is on
   // the page, with its button, and not in the new modal.
-  press(page, "Import assessment bundle");
-  await shows(page, IMPORT_WARNING);
+  await opensTheBundleTab(page);
   expect(errorsIn(modalOf(page))).toEqual([]);
   expect(errorsOf(page)).toEqual(["The input failed validation."]);
   expect(textsOf(page.doc(), "Button")).toContain("Dismiss");
@@ -960,7 +1209,7 @@ function pressInspect(page: Page, artifactName: string): void {
 
 // Loads the sample and presses Inspect in the row of the artifact.
 async function inspects(page: Page, artifactName: string): Promise<void> {
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   press(page, LOAD_SAMPLE);
   await showsSummary(page, SAMPLE_SUMMARY);
   pressInspect(page, artifactName);
@@ -995,7 +1244,7 @@ test("the finding of case-t shows its claim, both rules, its evidence, the scope
   // What the cardinality means.
   expect(texts).toContain("Specification 1.0.0: 0..* (optional, any number)");
   expect(texts).toContain("Specification 2.0.0: 1..* (required, one or more)");
-  expect(texts).toContain("Single synthetic resource revision; selected constraint only.");
+  expect(texts).toContain("Single resource revision; selected constraint only.");
   expect(textsOf(page.doc(), "ListItem")).toEqual([
     "Checks cardinality and selected invariants only.",
     "Does not establish full US Core or FHIR conformance.",
@@ -1099,7 +1348,7 @@ test("Revalidate refuses a revision above the limit without a call, and shows wh
 test("a user who cannot administer the project sees the finding without the two buttons", async () => {
   const permissions = [...ADMIN];
   const page = openApp(permissions);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   press(page, LOAD_SAMPLE);
   await showsSummary(page, SAMPLE_SUMMARY);
   // The fake Jira reads the list at every call.
@@ -1259,7 +1508,7 @@ function unsupportedClaimBundle(): string {
 }
 
 async function inspectsTheUnsupportedClaim(page: Page): Promise<void> {
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   await importFromThePage(page, unsupportedClaimBundle());
   await opens(page, "Synthetic unsupported claim");
   pressInspect(page, "x");
@@ -1352,7 +1601,7 @@ test("a finding whose stored verdict is behind says that the verdict was recalcu
 // shown, which need not be the newest one.
 test("Assessments goes back from a finding to the assessment of that finding", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   press(page, LOAD_SAMPLE);
   await showsSummary(page, SAMPLE_SUMMARY);
   page.setNow("2026-12-12T03:01:00.000Z");
@@ -1924,7 +2173,7 @@ const FindingsSchema = z.looseObject({ ok: z.literal(true), data: z.looseObject(
 
 test("an answer to an earlier reading of the finding that arrives last is dropped", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   press(page, LOAD_SAMPLE);
   await showsSummary(page, SAMPLE_SUMMARY);
   const listed = ListedSchema.parse(await host.command("invoke", { functionKey: "listAssessments", payload: {} }));
@@ -2939,7 +3188,7 @@ const NEEDS_ADMIN = "You need the ADMINISTER_PROJECTS permission in this project
 // The versions are those of src/engine/versions.ts.
 test("Settings shows the supported claims, what is not evaluated, and the versions", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
 
   press(page, "Settings");
 
@@ -2969,7 +3218,7 @@ test("Settings shows the supported claims, what is not evaluated, and the versio
 // after the user confirmed in the modal. Then the app is at Onboarding again.
 test("Reset demo data asks first, and a confirmed reset goes back to Onboarding", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   press(page, LOAD_SAMPLE);
   await showsSummary(page, SAMPLE_SUMMARY);
   press(page, "Settings");
@@ -3000,7 +3249,7 @@ test("Reset demo data asks first, and a confirmed reset goes back to Onboarding"
 
 test("what the resolver refuses of a reset is shown in its modal", async () => {
   const page = openApp(["BROWSE_PROJECTS"]);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   press(page, "Settings");
   await shows(page, "Reset demo data");
   press(page, "Reset demo data");
@@ -3020,7 +3269,7 @@ test("what the resolver refuses of a reset is shown in its modal", async () => {
 
 // Sends a reset as a user who may not reset, holds its answer, and closes the modal with Esc.
 async function closesTheModalOfAResetThatIsUnderWay(page: Page): Promise<{ release: () => void }> {
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   press(page, "Settings");
   await shows(page, "Reset demo data");
   press(page, "Reset demo data");
@@ -3108,7 +3357,7 @@ async function showsSettings(page: Page): Promise<void> {
 const READINGS_OF_SETTINGS = ["getCiGate", "listAssessments"];
 
 async function loadsTheSample(page: Page): Promise<void> {
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   press(page, LOAD_SAMPLE);
   await showsSummary(page, SAMPLE_SUMMARY);
 }
@@ -3174,14 +3423,14 @@ test.each(WRITES_OF_A_FINDING)("while $write is under way, Settings begins no re
   expect(elementsOf(page.doc(), "Modal")).toEqual([]);
 
   await goesBackToTheAssessment(page);
-  const opener = screenButtonOf(page, "Import assessment bundle");
+  const opener = screenButtonOf(page, "Import your data");
   expect(opener.props.isDisabled).toBe(true);
   propFunctionOf(opener, "onClick")();
   await callsOfThisTurnAreSent();
   expect(elementsOf(page.doc(), "Modal")).toEqual([]);
 
   permissions.release();
-  await isEnabledOnScreen(page, "Import assessment bundle");
+  await isEnabledOnScreen(page, "Import your data");
   press(page, "Settings");
   await isEnabledOnScreen(page, "Reset demo data");
   expect(page.invoked).not.toContain("resetDemo");
@@ -3240,7 +3489,7 @@ test("while a reset is under way the page of the assessment begins no import, an
   await hasNoModal(page);
   await goesBackToTheAssessment(page);
 
-  const opener = screenButtonOf(page, "Import assessment bundle");
+  const opener = screenButtonOf(page, "Import your data");
   expect(opener.props.isDisabled).toBe(true);
   propFunctionOf(opener, "onClick")();
   await callsOfThisTurnAreSent();
@@ -3255,7 +3504,7 @@ test("while a reset is under way the page of the assessment begins no import, an
 // Onboarding has two writes: the sample and an import. Each waits for the other.
 test("while an import is under way Onboarding begins no sample, and while the sample is loaded no import", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   const importing = holdNext("importBundle");
   await importFromThePage(page, "{");
   await vi.waitFor(() => {
@@ -3281,7 +3530,7 @@ test("while an import is under way Onboarding begins no sample, and while the sa
   await vi.waitFor(() => {
     expect(loading.hasItsCall()).toBe(true);
   });
-  const opener = screenButtonOf(page, "Import assessment bundle");
+  const opener = screenButtonOf(page, "Import your data");
   expect(opener.props.isDisabled).toBe(true);
   propFunctionOf(opener, "onClick")();
   await callsOfThisTurnAreSent();
@@ -3309,9 +3558,8 @@ const CANCELLED_CONFIRMATIONS: { modal: string; keep: (page: Page) => Promise<Ca
   {
     modal: "an import",
     keep: async (page) => {
-      press(page, "Import assessment bundle");
-      await shows(page, IMPORT_WARNING);
-      propFunctionOf(textAreaOf(page), "onChange")({ target: { value: tighteningBundle("Synthetic tightening") } });
+      await opensTheBundleTab(page);
+      propFunctionOf(bundleFieldOf(page), "onChange")({ target: { value: tighteningBundle("Synthetic tightening") } });
       const confirmation = propFunctionOf(buttonIn(modalOf(page), "Import"), "onClick");
       pressIn(modalOf(page), "Cancel");
       await hasNoModal(page);
@@ -3384,18 +3632,16 @@ test.each(CANCELLED_CONFIRMATIONS.flatMap((kept) => AFTER_THE_CANCEL.map((after)
 // closed it, and the last two took its text away, so Import sent another text than the field shows.
 test("the callbacks of an import modal that was cancelled leave the modal that was opened after it, which sends its own text", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
-  const opener = propFunctionOf(buttonOf(page, "Import assessment bundle"), "onClick");
-  press(page, "Import assessment bundle");
-  await shows(page, IMPORT_WARNING);
-  const fieldOfTheFirst = propFunctionOf(textAreaOf(page), "onChange");
+  await shows(page, "Import your data");
+  const opener = propFunctionOf(buttonOf(page, "Import your data"), "onClick");
+  await opensTheBundleTab(page);
+  const fieldOfTheFirst = propFunctionOf(bundleFieldOf(page), "onChange");
   const cancelOfTheFirst = propFunctionOf(buttonIn(modalOf(page), "Cancel"), "onClick");
   const escOfTheFirst = propFunctionOf(modalOf(page), "onClose");
   pressIn(modalOf(page), "Cancel");
   await hasNoModal(page);
-  press(page, "Import assessment bundle");
-  await shows(page, IMPORT_WARNING);
-  propFunctionOf(textAreaOf(page), "onChange")({ target: { value: tighteningBundle("Synthetic tightening") } });
+  await opensTheBundleTab(page);
+  propFunctionOf(bundleFieldOf(page), "onChange")({ target: { value: tighteningBundle("Synthetic tightening") } });
 
   cancelOfTheFirst();
   escOfTheFirst();
@@ -3413,7 +3659,7 @@ test("the callbacks of an import modal that was cancelled leave the modal that w
 
 test("Cancel and Esc of a reset modal that was cancelled leave the modal that was opened after it", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   await showsSettings(page);
   press(page, "Reset demo data");
   await shows(page, RESET_QUESTION);
@@ -3439,9 +3685,8 @@ test.each([
     modal: "an import",
     call: "importBundle",
     open: async (page: Page) => {
-      press(page, "Import assessment bundle");
-      await shows(page, IMPORT_WARNING);
-      propFunctionOf(textAreaOf(page), "onChange")({ target: { value: tighteningBundle("Synthetic tightening") } });
+      await opensTheBundleTab(page);
+      propFunctionOf(bundleFieldOf(page), "onChange")({ target: { value: tighteningBundle("Synthetic tightening") } });
       return propFunctionOf(buttonIn(modalOf(page), "Import"), "onClick");
     },
     isOver: (page: Page) => opens(page, "Synthetic tightening"),
@@ -3474,7 +3719,7 @@ test.each([
 // to its screen.
 test("Load sample of an Onboarding that was left sends nothing", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   const loadSample = propFunctionOf(buttonOf(page, LOAD_SAMPLE), "onClick");
   await showsSettings(page);
 
@@ -3489,7 +3734,7 @@ test("Load sample of an Onboarding that was left sends nothing", async () => {
 // resolver refuses the sample, so App shows what it refused.
 test("a sample that is refused after Onboarding was left shows what the resolver refuses on the page, until it is dismissed", async () => {
   const page = openApp(["BROWSE_PROJECTS"]);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   const loading = holdNext("loadSample");
   press(page, LOAD_SAMPLE);
   await vi.waitFor(() => {
@@ -3760,9 +4005,8 @@ const MODALS_LEFT_OPEN: { modal: string; open: (page: Page) => Promise<Kept[]>; 
   {
     modal: "an import",
     open: async (page) => {
-      press(page, "Import assessment bundle");
-      await shows(page, IMPORT_WARNING);
-      const field = propFunctionOf(textAreaOf(page), "onChange");
+      await opensTheBundleTab(page);
+      const field = propFunctionOf(bundleFieldOf(page), "onChange");
       field({ target: { value: tighteningBundle("Synthetic tightening") } });
       return [
         {
@@ -3833,7 +4077,7 @@ test("Onboarding says what the app shows and how it works in three numbered step
     ["Assessments", undefined],
     ["Settings", undefined],
     [LOAD_SAMPLE, "primary"],
-    ["Import assessment bundle", undefined],
+    ["Import your data", undefined],
   ]);
 });
 
@@ -4158,7 +4402,7 @@ const AGENT_OF_THE_MANIFEST = { agentKey: "contextguard-assistant", agentName: "
 const QUESTION_FOR_DEMO = "Summarize the ContextGuard assessment for Jira project DEMO: which claims need action, and which work items are Done in Jira but not verified.";
 
 function holdsTheImportButton(element: ForgeDoc): boolean {
-  return element.type === "Inline" && element.children.some((child) => child.type === "Button" && ownText(child) === "Import assessment bundle");
+  return element.type === "Inline" && element.children.some((child) => child.type === "Button" && ownText(child) === "Import your data");
 }
 
 // The buttons of the row that begins something for the whole assessment, each with its appearance.
@@ -4184,7 +4428,7 @@ test("where Rovo is not enabled the page of an assessment has no button for the 
   await callsOfThisTurnAreSent();
 
   expect(page.asked).toEqual(["isRovoEnabled"]);
-  expect(buttonsBesideTheImport(page)).toEqual([["Import assessment bundle", undefined]]);
+  expect(buttonsBesideTheImport(page)).toEqual([["Import your data", undefined]]);
   expect(logged).not.toHaveBeenCalled();
 });
 
@@ -4201,11 +4445,11 @@ test("when the host answers whether Rovo is enabled with the text \"false\", the
   await callsOfThisTurnAreSent();
 
   expect(page.asked).toEqual(["isRovoEnabled"]);
-  expect(buttonsBesideTheImport(page)).toEqual([["Import assessment bundle", undefined]]);
+  expect(buttonsBesideTheImport(page)).toEqual([["Import your data", undefined]]);
   expect(logged).not.toHaveBeenCalled();
 });
 
-// Beside "Import assessment bundle", and with the default appearance.
+// Beside "Import your data", and with the default appearance.
 test("where Rovo is enabled the page of an assessment has the button of the agent beside the one of the import, and it is no primary button", async () => {
   const page = openApp(ADMIN, undefined, { isEnabled: true, context: CONTEXT_OF_DEMO, opens: true });
   await loadsTheSample(page);
@@ -4213,7 +4457,7 @@ test("where Rovo is enabled the page of an assessment has the button of the agen
 
   expect(page.asked).toEqual(["isRovoEnabled", "getContext"]);
   expect(buttonsBesideTheImport(page)).toEqual([
-    ["Import assessment bundle", undefined],
+    ["Import your data", undefined],
     [ASK_THE_AGENT, undefined],
   ]);
   expect(buttonOf(page, ASK_THE_AGENT).props.isDisabled).not.toBe(true);
@@ -4239,7 +4483,7 @@ test.each([
 
   expect(logged).toHaveBeenCalledWith("rovo.isEnabled or view.getContext was rejected:", reason);
   expect(page.asked).toEqual(asked);
-  expect(buttonsBesideTheImport(page)).toEqual([["Import assessment bundle", undefined]]);
+  expect(buttonsBesideTheImport(page)).toEqual([["Import your data", undefined]]);
   expect(errorsOf(page)).toEqual([]);
   expect(JSON.stringify(page.doc())).not.toContain("synthetic-rejection-marker");
 });
@@ -4261,7 +4505,7 @@ test.each([
   });
   await callsOfThisTurnAreSent();
 
-  expect(buttonsBesideTheImport(page)).toEqual([["Import assessment bundle", undefined]]);
+  expect(buttonsBesideTheImport(page)).toEqual([["Import your data", undefined]]);
   expect(logged).not.toHaveBeenCalled();
 });
 
@@ -4316,7 +4560,7 @@ test("the button of the agent does not wait for a write that is under way", asyn
   await vi.waitFor(() => {
     expect(elementsOf(page.doc(), "Modal")).toEqual([]);
   });
-  expect(buttonOf(page, "Import assessment bundle").props.isDisabled).toBe(true);
+  expect(buttonOf(page, "Import your data").props.isDisabled).toBe(true);
 
   press(page, ASK_THE_AGENT);
   await vi.waitFor(() => {
@@ -4324,7 +4568,7 @@ test("the button of the agent does not wait for a write that is under way", asyn
   });
 
   expect(opened).toHaveBeenCalledTimes(1);
-  expect(buttonOf(page, "Import assessment bundle").props.isDisabled).toBe(true);
+  expect(buttonOf(page, "Import your data").props.isDisabled).toBe(true);
   held.release();
   await vi.waitFor(() => {
     expect(errorsOf(page)).toEqual(["The input failed validation."]);
@@ -4426,7 +4670,7 @@ test("Onboarding keeps its content in a box that is at most 760px wide", async (
   expect(elementsOf(box, "List")).toHaveLength(1);
   expect(elementsOf(box, "SectionMessage")).toHaveLength(1);
   // The two buttons of the app are above the screen, outside its box.
-  expect(textsOf(box, "Button")).toEqual([LOAD_SAMPLE, "Import assessment bundle"]);
+  expect(textsOf(box, "Button")).toEqual([LOAD_SAMPLE, "Import your data"]);
 });
 
 // A finding is of an assessment, so the button of the assessments says where the user is.
@@ -4482,7 +4726,7 @@ test("the cell of a claim that has a name shows the name, and below it the path,
 // MedicationRequest.intent has no name. This holds what the cell showed before the names.
 test("the cell of a claim that has no name shows its path alone", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   await importFromThePage(page, unsupportedClaimBundle());
   await opens(page, "Synthetic unsupported claim");
 
@@ -4535,7 +4779,7 @@ async function idOfTheLoadedSample(page: Page): Promise<string> {
 // and its id, which a pipeline names in its query.
 test("an admin sees the URL of the gate, that there is no token, Create token, and every assessment with its id", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   const sampleId = await idOfTheLoadedSample(page);
 
   await showsSettings(page);
@@ -4549,7 +4793,7 @@ test("an admin sees the URL of the gate, that there is no token, Create token, a
 
 test("Create token shows the token once, Done takes it away, and the section then says since when a token is active", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   await showsSettings(page);
   await shows(page, "No token.");
   const sent = sentFromNowOn();
@@ -4576,7 +4820,7 @@ test("Create token shows the token once, Done takes it away, and the section the
 
 test("Revoke token asks first, Cancel keeps the token, and a confirmed revocation leaves no token", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   await showsSettings(page);
   await shows(page, "No token.");
   press(page, "Create token");
@@ -4613,7 +4857,7 @@ test("Revoke token asks first, Cancel keeps the token, and a confirmed revocatio
 test("a user who cannot administer the project sees whether there is a token and the assessments, without the URL and without a button of the token", async () => {
   const permissions: Permission[] = [...ADMIN];
   const page = openApp(permissions);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   const sampleId = await idOfTheLoadedSample(page);
   permissions.splice(0, permissions.length, "BROWSE_PROJECTS");
 
@@ -4630,7 +4874,7 @@ test("a user who cannot administer the project sees whether there is a token and
 // and offers its revocation, and after it Create token.
 test("a token whose create stopped after its first write is shown as not stored completely, with Revoke token, and revoking it offers Create token", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   await showsSettings(page);
   await shows(page, "No token.");
   page.failNextSet((key) => key.startsWith("v1:ci:token:"));
@@ -4656,7 +4900,7 @@ test("a token whose create stopped after its first write is shown as not stored 
 // names the reset. An admin revokes it.
 test("an unreadable record of the token is shown as such, with Revoke token, and revoking it offers Create token", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   await page.kv.set("v1:ci:project:10000", { tokenHash: 7 });
 
   await showsSettings(page);
@@ -4677,7 +4921,7 @@ test("an unreadable record of the token is shown as such, with Revoke token, and
 // next token open.
 test.each(["Done", "Esc"])("%s of the modal of an earlier token leaves the modal of the next token open", async (which) => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   await showsSettings(page);
   await shows(page, "No token.");
   press(page, "Create token");
@@ -4709,7 +4953,7 @@ test.each(["Done", "Esc"])("%s of the modal of an earlier token leaves the modal
 test("the assessments of the CI gate are read again after a reset whose answer is lost", async () => {
   const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   const sampleId = await idOfTheLoadedSample(page);
   await showsSettings(page);
   await vi.waitFor(() => {
@@ -4741,7 +4985,7 @@ test("the assessments of the CI gate are read again after a reset whose answer i
 test("the assessments of the CI gate that were read before a reset whose answer is lost are not shown while they are read again", async () => {
   const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   const sampleId = await idOfTheLoadedSample(page);
   await showsSettings(page);
   await vi.waitFor(() => {
@@ -4772,7 +5016,7 @@ test("the assessments of the CI gate that were read before a reset whose answer 
 // A token write is the one write of the app while it is under way.
 test("while a token is being created the other writes of the app wait, and so does the button of the token", async () => {
   const page = openApp(ADMIN);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   await showsSettings(page);
   await shows(page, "No token.");
   const held = holdNext("createCiToken");
@@ -4798,7 +5042,7 @@ test("while a token is being created the other writes of the app wait, and so do
 test("a create that the resolver refuses shows its text in the section, and the section is read again", async () => {
   const permissions: Permission[] = [...ADMIN];
   const page = openApp(permissions);
-  await shows(page, "Import assessment bundle");
+  await shows(page, "Import your data");
   await showsSettings(page);
   await shows(page, "No token.");
   permissions.splice(0, permissions.length, "BROWSE_PROJECTS");

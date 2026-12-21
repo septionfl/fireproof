@@ -114,8 +114,8 @@ function findingOf(row: FindingRow, artifact: string, specLabel: SpecLabel | und
 
 function statusOf({ page, doneNotVerified }: CountedPage): RovoStatus {
   const { assessment } = page;
-  // A fixture name for the bundled sample. For a custom bundle, whose names are its author's, the
-  // artifact's position in the assessment.
+  // The server writes every BUNDLED name: a fixture of the sample, or medicationrequest-N of an
+  // import of resources. A custom bundle's names are its author's, so the agent gets a position.
   const artifactNames = [...new Set(assessment.mappings.map((mapping) => mapping.artifactName))];
   const artifactOf = (name: string): string => (assessment.origin === "BUNDLED" ? name : `artifact-${String(artifactNames.indexOf(name) + 1)}`);
   // A finding belongs to one mapping, and a mapping names its profile. If the stored mappings and

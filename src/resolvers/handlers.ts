@@ -7,6 +7,8 @@ import { InputError, NotFoundError, getAssessmentView, importBundle, type AppDep
 import { RUN_CHECK_ENVELOPE_BYTES } from "../app/payload-bytes";
 import { MultipleMatchesError, PENDING_TIMEOUT_MS, UncertainOutcomeError, createRemediation } from "../app/remediation";
 import { remediationLabel } from "../app/remediation-label";
+import { buildResourceBundle } from "../app/resource-bundle";
+import { parseMedicationRequests } from "../app/resource-intake";
 import { ConcurrencyError, ImmutableRecordError, LimitError, RepositoryError, type Repository } from "../app/repository";
 import { closedByCheckAfterWorkItem, getFindingState, runCheck } from "../app/revalidate";
 import type { Assessment, AssessmentView, Finding, FindingState } from "../app/types";
@@ -60,6 +62,7 @@ export type ReadDeps = Pick<HandlerDeps, "repoFor" | "jira" | "now">;
 export type HandlerName =
   | "loadSample"
   | "importBundle"
+  | "importResources"
   | "listAssessments"
   | "getAssessment"
   | "getFinding"
@@ -388,6 +391,32 @@ export const HANDLERS: Record<HandlerName, Handler> = {
     async ({ deps, caller, payload }) => {
       const bundle = parsedJsonOf(payload.bundleJson);
       return ok(await importBundle(await appOf(deps, caller), bundle, caller.actor, "CUSTOM"));
+    },
+  ),
+
+  // The origin is BUNDLED because the definitions are the published HL7 ones that the app carries.
+  // CUSTOM would label them as the user's own. The import holds server checks only, and a BUNDLED
+  // import marks only imported runs as simulated, so nothing here is.
+  importResources: handlerOf(
+    "importResources",
+    {
+      needs: ["ADMINISTER_PROJECTS"],
+      maxBytes: 400_000,
+      tooLarge: "Too large to import. The limit is 400 KB.",
+      payload: z.strictObject({ resourcesText: z.string(), against: z.enum(["SOURCE", "TARGET"]) }),
+    },
+    async ({ deps, caller, payload }) => {
+      const intake = parseMedicationRequests(payload.resourcesText);
+      if (!intake.ok) {
+        throw new InputError(intake.message);
+      }
+      // Each resource is measured alone first, so its limits leave out the two definitions that the
+      // bundle adds.
+      for (const resource of intake.resources) {
+        assertJsonComplexity(resource);
+      }
+      const bundle = buildResourceBundle(intake.resources, payload.against);
+      return ok(await importBundle(await appOf(deps, caller), bundle, caller.actor, "BUNDLED"));
     },
   ),
 

@@ -122,7 +122,7 @@ test.each<{ basis: EvidenceOrigin; text: string }>([
 });
 
 test("the scope text and the base limitations have their fixed text", () => {
-  expect(SCOPE_TEXT).toBe("Single synthetic resource revision; selected constraint only.");
+  expect(SCOPE_TEXT).toBe("Single resource revision; selected constraint only.");
   expect(BASE_LIMITATIONS).toStrictEqual([
     "Checks cardinality and selected invariants only.",
     "Does not establish full US Core or FHIR conformance.",

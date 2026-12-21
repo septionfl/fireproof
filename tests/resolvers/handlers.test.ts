@@ -1267,7 +1267,7 @@ test("getFinding gives the verdict, the last 20 history entries newest first, th
     ok: true,
     data: {
       row: { id: findingId, artifactName: "order-d", elementId: "MedicationRequest.requester", verdict: "CONFLICT", workItem: "NONE", stale: false },
-      live: { verdict: "CONFLICT", reasonCode: "CURRENT_CHECK_FAILED", scope: "Single synthetic resource revision; selected constraint only." },
+      live: { verdict: "CONFLICT", reasonCode: "CURRENT_CHECK_FAILED", scope: "Single resource revision; selected constraint only." },
       spec: { label: "PUBLISHED", sourceVersion: "3.1.1", targetVersion: "6.1.0" },
       artifact: { resource: { resourceType: "MedicationRequest", intent: "order" } },
       evidence: [{ artifactName: "order-d", proven: { kind: "EXACT", count: 1 } }, { artifactName: "order-d", proven: { kind: "EXACT", count: 0 } }],

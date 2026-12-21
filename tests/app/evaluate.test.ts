@@ -76,7 +76,7 @@ test("plan-a is retained on a server check, against the hash of the target const
     constraintHash: hashJson(R610),
   });
   expect(live.explanation).toBe("Earlier evidence still proves the target rule for this selected claim and artifact revision. No retest required.");
-  expect(live.scope).toBe("Single synthetic resource revision; selected constraint only.");
+  expect(live.scope).toBe("Single resource revision; selected constraint only.");
   expect(live.sourceConstraint).toEqual(R311);
   expect(live.targetConstraint).toEqual(R610);
 });

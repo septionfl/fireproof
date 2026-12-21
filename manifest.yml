@@ -34,7 +34,7 @@ modules:
         Never show the codes themselves in an answer (for example REVALIDATE, NEEDS_ACTION, EVIDENCE_INSUFFICIENT or SIMULATED), not even in brackets; show only the label or the text that the glossary gives for them.
         Give version numbers only for a finding whose specLabel is PUBLISHED; for a finding whose specLabel is SYNTHETIC, say "the synthetic specification" and give no version.
         For a finding whose specLabel is CUSTOM, say "a custom specification (source not verified)" and give no version.
-        Every verdict covers one selected claim on one synthetic artifact revision; say so.
+        Every verdict covers one selected claim on one artifact revision; say so.
         Never say that an artifact or system is compliant with US Core, HL7, FHIR, or any regulation.
         If the action returns an error or no assessment, say so and suggest opening ContextGuard in the Jira project.
         Except when no Jira project is known, do this for every error, also for a project that is not found or not accessible: end the answer by suggesting that the user open ContextGuard in the Jira project.

@@ -1,6 +1,7 @@
 import {
   Box,
   Button,
+  ErrorMessage,
   Heading,
   Inline,
   Label,
@@ -12,20 +13,28 @@ import {
   ModalHeader,
   ModalTitle,
   ModalTransition,
+  RadioGroup,
   SectionMessage,
   Spinner,
   Stack,
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs,
   Text,
   TextArea,
   xcss,
 } from "@forge/react";
 import { useRef, useState } from "react";
 
+import { describeResources, parseMedicationRequests } from "../../app/resource-intake";
+import axid from "../../sample/examples/us-core/MedicationRequest-medicationrequest-coded-oral-axid.json";
+import tylenol from "../../sample/examples/us-core/MedicationRequest-self-tylenol.json";
 import { load } from "../api";
-import { isTooLargeToImport } from "../labels";
-import { useIsThere, useWriteModal, type Write, type Writes } from "../writes";
+import { isTooLargeToImport, isTooLargeToImportResources, resourceLineText } from "../labels";
+import { useIsThere, useWriteModal, type Write, type WriteModal, type Writes } from "../writes";
 
-// What loadSample and importBundle answer with.
+// What loadSample, importBundle and importResources answer with.
 type Imported = { assessmentId: string; created: boolean };
 
 type Props = {
@@ -107,35 +116,11 @@ export function Onboarding({ writes, writeUnderWay, onOpened }: Props) {
   );
 }
 
-// The "Import assessment bundle" button and its modal. The assessment page has them too, so a
-// second assessment can be made without a reset.
+// The "Import your data" button and its modal. The assessment page has them too, so a second
+// assessment can be made without a reset.
 export function ImportBundle({ writes, writeUnderWay, onOpened }: Props) {
   const modal = useWriteModal(writes);
   const { session, failure } = modal.drawn;
-  // The text is read when Import is pressed and is not fed back to the field as its value. A bundle
-  // can be hundreds of kilobytes, and a value crosses the bridge with every change. It is kept with
-  // the session whose field produced it, so every modal starts without a text.
-  const typed = useRef({ session: 0, bundleJson: "" });
-  const isImporting = writeUnderWay?.kind === "IMPORT";
-
-  function importBundle(ofSession: number): void {
-    const bundleJson = typed.current.session === ofSession ? typed.current.bundleJson : "";
-    // A bundle above the limit is not sent.
-    if (isTooLargeToImport(bundleJson)) {
-      modal.refuse(ofSession, "Too large to import. The limit is 400 KB.");
-      return;
-    }
-    modal.send<Imported>(
-      ofSession,
-      "IMPORT",
-      (onSettled) => {
-        load("importBundle", { bundleJson }, onSettled);
-      },
-      ({ assessmentId }) => {
-        onOpened(assessmentId);
-      },
-    );
-  }
 
   return (
     <>
@@ -147,19 +132,228 @@ export function ImportBundle({ writes, writeUnderWay, onOpened }: Props) {
           modal.open();
         }}
       >
-        Import assessment bundle
+        Import your data
       </Button>
       <ModalTransition>
         {session !== undefined && (
-          <Modal
-            onClose={() => {
-              modal.close(session);
+          <ImportModal key={session} session={session} failure={failure} modal={modal} writeUnderWay={writeUnderWay} onOpened={onOpened} />
+        )}
+      </ModalTransition>
+    </>
+  );
+}
+
+type CheckAgainst = "SOURCE" | "TARGET";
+
+function isCheckAgainst(value: unknown): value is CheckAgainst {
+  return value === "SOURCE" || value === "TARGET";
+}
+
+const AGAINST_OPTIONS = [
+  { name: "check-against", value: "TARGET", label: "US Core 6.1.0 — does each resource pass the new rule now?" },
+  { name: "check-against", value: "SOURCE", label: "US Core 3.1.1 — record a check against the old version, then see what still holds in 6.1.0" },
+];
+
+// Printed once, so a click on an example puts the same text in the field every time.
+const EXAMPLES = [
+  { label: "Use example: Axid order", text: JSON.stringify(axid, null, 2) },
+  { label: "Use example: Tylenol (self-prescribed)", text: JSON.stringify(tylenol, null, 2) },
+];
+
+const TOO_LARGE = "Too large to import. The limit is 400 KB.";
+
+function readySentence(count: number, skipped: number): string {
+  const ready = `Ready to import ${String(count)} MedicationRequest ${count === 1 ? "resource" : "resources"}.`;
+  return skipped === 0 ? ready : `${ready} ${String(skipped)} other ${skipped === 1 ? "resource" : "resources"} will be skipped.`;
+}
+
+// The preview as two strings: its lines, the sentence first, or the parser's problem. A change of the
+// text that leaves both as they were then draws nothing again.
+function previewOf(resourcesText: string): { lines: string; problem: string } {
+  if (resourcesText.trim().length === 0) {
+    return { lines: "", problem: "" };
+  }
+  const intake = parseMedicationRequests(resourcesText);
+  if (!intake.ok) {
+    return { lines: "", problem: intake.message };
+  }
+  const resourceLines = describeResources(intake.resources).map(resourceLineText);
+  return { lines: [readySentence(intake.resources.length, intake.skipped), ...resourceLines].join("\n"), problem: "" };
+}
+
+type ImportModalProps = {
+  session: number;
+  failure: string | undefined;
+  modal: WriteModal;
+  writeUnderWay: Write | undefined;
+  onOpened: (assessmentId: string) => void;
+};
+
+// One session of the modal. It is keyed by its session, so every modal starts on the tab of
+// resources with empty fields, and a closed modal's callbacks change nothing that is drawn.
+function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: ImportModalProps) {
+  const [tab, setTab] = useState(0);
+  const [against, setAgainst] = useState<CheckAgainst>("TARGET");
+  const [preview, setPreview] = useState("");
+  const [problem, setProblem] = useState("");
+  // An example goes into the field as the first text of a new field, which its key draws.
+  const [field, setField] = useState({ key: 0, text: "" });
+  // The texts are read when a button is pressed and are not fed back to a field as its value. A
+  // text can be hundreds of kilobytes, and a value crosses the bridge with every change. The choice
+  // is kept with them, so any click of this modal sends what the modal shows now.
+  const typed = useRef<{ resourcesText: string; bundleJson: string; against: CheckAgainst }>({ resourcesText: "", bundleJson: "", against: "TARGET" });
+  const isImporting = writeUnderWay?.kind === "IMPORT";
+  const [sentence = "", ...resourceLines] = preview.split("\n");
+
+  function typesResources(resourcesText: string): void {
+    typed.current.resourcesText = resourcesText;
+    const shown = previewOf(resourcesText);
+    setPreview(shown.lines);
+    setProblem(shown.problem);
+  }
+
+  function importResources(): void {
+    const { resourcesText, against: chosen } = typed.current;
+    // The host can hand over a click of the disabled button. Text that the preview refused is not
+    // sent.
+    if (!parseMedicationRequests(resourcesText).ok) {
+      return;
+    }
+    if (isTooLargeToImportResources(resourcesText, chosen)) {
+      modal.refuse(session, TOO_LARGE);
+      return;
+    }
+    modal.send<Imported>(
+      session,
+      "IMPORT",
+      (onSettled) => {
+        load("importResources", { resourcesText, against: chosen }, onSettled);
+      },
+      ({ assessmentId }) => {
+        onOpened(assessmentId);
+      },
+    );
+  }
+
+  function importBundle(): void {
+    const { bundleJson } = typed.current;
+    // A bundle above the limit is not sent.
+    if (isTooLargeToImport(bundleJson)) {
+      modal.refuse(session, TOO_LARGE);
+      return;
+    }
+    modal.send<Imported>(
+      session,
+      "IMPORT",
+      (onSettled) => {
+        load("importBundle", { bundleJson }, onSettled);
+      },
+      ({ assessmentId }) => {
+        onOpened(assessmentId);
+      },
+    );
+  }
+
+  return (
+    <Modal
+      onClose={() => {
+        modal.close(session);
+      }}
+    >
+      <ModalHeader>
+        <ModalTitle>Import data</ModalTitle>
+      </ModalHeader>
+      <ModalBody>
+        <Stack space="space.100">
+          <Tabs
+            id="import-data"
+            selected={tab}
+            onChange={(index) => {
+              if (modal.isOpen(session)) {
+                setTab(index);
+              }
             }}
           >
-            <ModalHeader>
-              <ModalTitle>Import assessment bundle</ModalTitle>
-            </ModalHeader>
-            <ModalBody>
+            <TabList>
+              <Tab>MedicationRequest resources</Tab>
+              <Tab>Assessment bundle (JSON)</Tab>
+            </TabList>
+            <TabPanel>
+              <Stack space="space.100">
+                <Text>
+                  Paste FHIR R4 MedicationRequest resources. ContextGuard turns them into an assessment for US Core 3.1.1 → 6.1.0 and checks them right
+                  away.
+                </Text>
+                <Inline space="space.100">
+                  {EXAMPLES.map((example) => (
+                    <Button
+                      key={example.label}
+                      onClick={() => {
+                        if (modal.isOpen(session)) {
+                          setField((shown) => ({ key: shown.key + 1, text: example.text }));
+                          typesResources(example.text);
+                        }
+                      }}
+                    >
+                      {example.label}
+                    </Button>
+                  ))}
+                </Inline>
+                <Text size="small" color="color.text.subtle">
+                  Examples are official HL7 US Core 6.1.0 examples.
+                </Text>
+                <Label labelFor="medication-requests">MedicationRequest resources (JSON)</Label>
+                <TextArea
+                  key={field.key}
+                  id="medication-requests"
+                  name="medicationRequests"
+                  isMonospaced
+                  minimumRows={12}
+                  placeholder="One resource, a JSON array, a FHIR Bundle, or one resource per line (NDJSON). Up to 8 MedicationRequest resources."
+                  defaultValue={field.text}
+                  onChange={(event) => {
+                    const value: unknown = event.target.value;
+                    if (typeof value === "string" && modal.isOpen(session)) {
+                      typesResources(value);
+                    }
+                  }}
+                />
+                {problem !== "" && <ErrorMessage>{problem}</ErrorMessage>}
+                {preview !== "" && (
+                  <Stack space="space.050">
+                    <Text>{sentence}</Text>
+                    <List type="unordered">
+                      {resourceLines.map((line) => (
+                        <ListItem key={line}>{line}</ListItem>
+                      ))}
+                    </List>
+                  </Stack>
+                )}
+                {/* The reconciler puts a prefix before id and labelFor but not before
+                    aria-labelledby, so the label names the group by its place. */}
+                <Label labelFor="check-against">Check against</Label>
+                <RadioGroup
+                  name="check-against"
+                  options={AGAINST_OPTIONS}
+                  value={against}
+                  onChange={(event) => {
+                    const value: unknown = event.target.value;
+                    if (isCheckAgainst(value) && modal.isOpen(session)) {
+                      typed.current.against = value;
+                      setAgainst(value);
+                    }
+                  }}
+                />
+                <Text color="color.text.subtle">
+                  ContextGuard checks one rule here: who requested the medication (MedicationRequest.requester, with us-core-21). It doesn't check the other
+                  changes in US Core 6.1.0.
+                </Text>
+                <SectionMessage appearance="warning">
+                  <Text>Use synthetic or test data only. Don't paste patient data. ContextGuard doesn't detect patient data.</Text>
+                </SectionMessage>
+              </Stack>
+            </TabPanel>
+            <TabPanel>
               <Stack space="space.100">
                 <SectionMessage appearance="warning">
                   <Text>Use synthetic test data only. Do not paste patient data.</Text>
@@ -173,43 +367,55 @@ export function ImportBundle({ writes, writeUnderWay, onOpened }: Props) {
                   onChange={(event) => {
                     const value: unknown = event.target.value;
                     if (typeof value === "string" && modal.isOpen(session)) {
-                      typed.current = { session, bundleJson: value };
+                      typed.current.bundleJson = value;
                     }
                   }}
                 />
-                {failure !== undefined && (
-                  <SectionMessage appearance="error">
-                    <Text>{failure}</Text>
-                  </SectionMessage>
-                )}
               </Stack>
-            </ModalBody>
-            <ModalFooter>
-              {isImporting && <Spinner />}
-              {/* Without it the modal closes on Esc only. An import that is under way cannot be
-              called back, so the button waits for its answer. */}
-              <Button
-                appearance="subtle"
-                isDisabled={isImporting}
-                onClick={() => {
-                  modal.close(session);
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                appearance="primary"
-                isDisabled={writeUnderWay !== undefined}
-                onClick={() => {
-                  importBundle(session);
-                }}
-              >
-                Import
-              </Button>
-            </ModalFooter>
-          </Modal>
+            </TabPanel>
+          </Tabs>
+          {failure !== undefined && (
+            <SectionMessage appearance="error">
+              <Text>{failure}</Text>
+            </SectionMessage>
+          )}
+        </Stack>
+      </ModalBody>
+      <ModalFooter>
+        {isImporting && <Spinner />}
+        {/* Without it the modal closes on Esc only. An import that is under way cannot be
+        called back, so the button waits for its answer. */}
+        <Button
+          appearance="subtle"
+          isDisabled={isImporting}
+          onClick={() => {
+            modal.close(session);
+          }}
+        >
+          Cancel
+        </Button>
+        {tab === 0 ? (
+          <Button
+            appearance="primary"
+            isDisabled={writeUnderWay !== undefined || preview === ""}
+            onClick={() => {
+              importResources();
+            }}
+          >
+            Import and check
+          </Button>
+        ) : (
+          <Button
+            appearance="primary"
+            isDisabled={writeUnderWay !== undefined}
+            onClick={() => {
+              importBundle();
+            }}
+          >
+            Import
+          </Button>
         )}
-      </ModalTransition>
-    </>
+      </ModalFooter>
+    </Modal>
   );
 }

@@ -159,14 +159,30 @@ const OF_THE_PAGE_OF_A_FINDING: readonly Act[] = ["RUN_CHECK", "OPEN_REVALIDATIO
 const LOAD_SAMPLE_TEXT = "Load sample migration (US Core 3.1.1 → 6.1.0)";
 const CREATE_TOKEN_TEXT = "Create token";
 
-// The five modals. The button that opens a modal has the title of the modal as its text. The modal
-// that shows a new token sends nothing, and is no part of the rules.
+// The five modals, each with the text of the button that opens it. The modal that shows a new token
+// sends nothing, and is no part of the rules. The modal of an import opens on the tab of resources.
+// Its bundle field and Import are on the second tab, which typing a bundle picks first, as a user
+// does.
 const MODAL_KINDS = ["REVALIDATION", "QUESTION", "IMPORT", "RESET", "REVOKE"] as const;
 type ModalKind = (typeof MODAL_KINDS)[number];
-type ActsOfAModal = { title: string; what: string; opener: Click; confirm: Click; confirmText: string; cancel: Click; close: Click; field: Act | undefined; ofAnotherModal: string };
+type FieldOnATab = { fieldId: string; tab: number };
+type ActsOfAModal = {
+  title: string;
+  openerText: string;
+  what: string;
+  opener: Click;
+  confirm: Click;
+  confirmText: string;
+  cancel: Click;
+  close: Click;
+  field: Act | undefined;
+  fieldOnATab: FieldOnATab | undefined;
+  ofAnotherModal: string;
+};
 const MODALS: Record<ModalKind, ActsOfAModal> = {
   REVALIDATION: {
     title: "Update artifact and revalidate",
+    openerText: "Update artifact and revalidate",
     what: "the modal of a revalidation",
     opener: "OPEN_REVALIDATION",
     confirm: "REVALIDATE",
@@ -174,10 +190,12 @@ const MODALS: Record<ModalKind, ActsOfAModal> = {
     cancel: "CANCEL_REVALIDATION",
     close: "CLOSE_REVALIDATION",
     field: "TYPE",
+    fieldOnATab: undefined,
     ofAnotherModal: "I1: a revalidation was sent by a callback of another modal than the one that is open",
   },
   QUESTION: {
     title: "Create anyway",
+    openerText: "Create anyway",
     what: "the question of Create anyway",
     opener: "ASK_CREATE_ANYWAY",
     confirm: "CONFIRM_CREATE_ANYWAY",
@@ -185,10 +203,12 @@ const MODALS: Record<ModalKind, ActsOfAModal> = {
     cancel: "CANCEL_QUESTION",
     close: "CLOSE_QUESTION",
     field: undefined,
+    fieldOnATab: undefined,
     ofAnotherModal: "I3: Create anyway was sent by a confirmation of another question than the one that is open",
   },
   IMPORT: {
-    title: "Import assessment bundle",
+    title: "Import data",
+    openerText: "Import your data",
     what: "the modal of an import",
     opener: "OPEN_IMPORT",
     confirm: "IMPORT",
@@ -196,10 +216,12 @@ const MODALS: Record<ModalKind, ActsOfAModal> = {
     cancel: "CANCEL_IMPORT",
     close: "CLOSE_IMPORT",
     field: "TYPE_BUNDLE",
+    fieldOnATab: { fieldId: "assessment-bundle", tab: 1 },
     ofAnotherModal: "I3: an import was sent by a confirmation of another modal than the one that is open",
   },
   RESET: {
     title: "Reset demo data",
+    openerText: "Reset demo data",
     what: "the modal of a reset",
     opener: "OPEN_RESET",
     confirm: "RESET",
@@ -207,10 +229,12 @@ const MODALS: Record<ModalKind, ActsOfAModal> = {
     cancel: "CANCEL_RESET",
     close: "CLOSE_RESET",
     field: undefined,
+    fieldOnATab: undefined,
     ofAnotherModal: "I3: a reset was sent by a confirmation of another modal than the one that is open",
   },
   REVOKE: {
     title: "Revoke token",
+    openerText: "Revoke token",
     what: "the modal of a revocation",
     opener: "OPEN_REVOKE",
     confirm: "REVOKE",
@@ -218,6 +242,7 @@ const MODALS: Record<ModalKind, ActsOfAModal> = {
     cancel: "CANCEL_REVOKE",
     close: "CLOSE_REVOKE",
     field: undefined,
+    fieldOnATab: undefined,
     ofAnotherModal: "I3: a revocation was sent by a confirmation of another modal than the one that is open",
   },
 };
@@ -244,6 +269,25 @@ function pageOf(doc: ForgeDoc): ForgeDoc[] {
   return elementsOf(doc).filter((element) => !inModals.has(element));
 }
 
+// The field of a modal, as one callback. On a tab, it picks the tab and then types: the tab and the
+// field are of the same document.
+function typingInto(within: ForgeDoc[], onTab: FieldOnATab | undefined): Callback | undefined {
+  const field = within.find((element) => element.type === "TextArea" && (onTab === undefined || String(element.props.id).endsWith(`-${onTab.fieldId}`)));
+  const types = field === undefined ? undefined : callbackOf(field, "onChange");
+  if (onTab === undefined || types === undefined) {
+    return types;
+  }
+  const tabs = within.find((element) => element.type === "Tabs");
+  const picks = tabs === undefined ? undefined : callbackOf(tabs, "onChange");
+  if (picks === undefined) {
+    return undefined;
+  }
+  return (...given: unknown[]): unknown => {
+    picks(onTab.tab);
+    return types(...given);
+  };
+}
+
 // Every act that this document offers: a button that is enabled, a modal that can be closed, and
 // the field of a modal.
 function offeredIn(doc: ForgeDoc): Offered[] {
@@ -257,14 +301,13 @@ function offeredIn(doc: ForgeDoc): Offered[] {
   ];
   for (const kind of MODAL_KINDS) {
     const acts = MODALS[kind];
-    candidates.push([acts.opener, enabledButton(onPage, acts.title)]);
+    candidates.push([acts.opener, enabledButton(onPage, acts.openerText)]);
     const modal = modalWithTitle(doc, acts.title);
     if (modal !== undefined) {
       const within = elementsOf(modal);
-      const field = within.find((element) => element.type === "TextArea");
       candidates.push([acts.confirm, enabledButton(within, acts.confirmText)], [acts.cancel, enabledButton(within, "Cancel")], [acts.close, callbackOf(modal, "onClose")]);
       if (acts.field !== undefined) {
-        candidates.push([acts.field, field === undefined ? undefined : callbackOf(field, "onChange")]);
+        candidates.push([acts.field, typingInto(within, acts.fieldOnATab)]);
       }
     }
   }
@@ -777,7 +820,7 @@ function noteTheScreen(known: Known): void {
   }
   if (known.screen !== "FINDING") {
     const waiting = pageOf(doc).filter(
-      (element) => element.type === "Button" && element.props.isDisabled === true && [LOAD_SAMPLE_TEXT, MODALS.IMPORT.title, MODALS.RESET.title, CREATE_TOKEN_TEXT, MODALS.REVOKE.title].includes(ownText(element) ?? ""),
+      (element) => element.type === "Button" && element.props.isDisabled === true && [LOAD_SAMPLE_TEXT, MODALS.IMPORT.openerText, MODALS.RESET.openerText, CREATE_TOKEN_TEXT, MODALS.REVOKE.openerText].includes(ownText(element) ?? ""),
     );
     if (!isWriteUnderWay(known) && waiting.length > 0) {
       breach(known, "at rest, a button of a write of the app waits while no write is under way");

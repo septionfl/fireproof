@@ -27,7 +27,7 @@ test("the prompt has its fixed sentences, and the name of the agent", () => {
   expect(manifest).not.toContain("Assurance Assistant");
   expect(manifest).toContain("Always call get-assessment-status before answering.");
   expect(manifest).toContain("The action returns codes only. Translate them with the glossary below and quote each label exactly.");
-  expect(manifest).toContain("Every verdict covers one selected claim on one synthetic artifact revision; say so.");
+  expect(manifest).toContain("Every verdict covers one selected claim on one artifact revision; say so.");
   expect(manifest).toContain("Never say that an artifact or system is compliant with US Core, HL7, FHIR, or any regulation.");
   expect(manifest).toContain("If the action returns an error or no assessment, say so and suggest opening ContextGuard in the Jira project.");
   expect(manifest).toContain("You cannot create work items, change verdicts, or run checks; tell the user to do that in ContextGuard.");

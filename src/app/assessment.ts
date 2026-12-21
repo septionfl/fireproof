@@ -13,6 +13,7 @@ import type { ElementConstraint, Proven, SpecSnapshot } from "../engine/types";
 import { CURRENT_VERSIONS, evaluateFinding, isStale, recordedOf, withVerdictRecorded } from "./evaluate";
 import { assessmentIdFor, evidenceIdFor, findingIdFor } from "./ids";
 import { canonicalInstantOf, isCalendarDate } from "./instant";
+import { MAX_REVISION_BYTES } from "./payload-bytes";
 import { KEYS, LIMITS, assertStorable, type Repository } from "./repository";
 import { KNOWN_EVALUATOR } from "./trust";
 import {
@@ -242,9 +243,9 @@ function specPairsOf(bundle: AssessmentBundle, origin: "BUNDLED" | "CUSTOM"): Sp
   return pairs;
 }
 
-// A revision has at most this many bytes of JSON text. In the import, the whole-bundle check covers
-// every revision's depth, size and numbers, so hashJson takes each of them.
-export const MAX_REVISION_BYTES = 100_000;
+// Re-exported for the modules that took the limit from here. In the import, the whole-bundle check
+// covers every revision's depth, size and numbers, so hashJson takes each of them.
+export { MAX_REVISION_BYTES };
 
 type ArtifactRevisions = { all: ArtifactRevision[]; last: ArtifactRevision; resourceTypes: string[] };
 

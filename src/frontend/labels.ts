@@ -1,4 +1,5 @@
 import { RUN_CHECK_ENVELOPE_BYTES, utf8Bytes } from "../app/payload-bytes";
+import type { ResourceLine } from "../app/resource-intake";
 import type { EvidenceRecord, SpecLabel } from "../app/types";
 import type { Card, Change, ChangeClass, Constraint, EvidenceOrigin, MaxCard, Verdict } from "../engine/types";
 import type { AssessmentListItem, FindingRow, Recovery, WorkItemView } from "../resolvers/views";
@@ -87,10 +88,21 @@ export function isTooLargeToImport(bundleJson: string): boolean {
   return utf8Bytes(JSON.stringify({ bundleJson })) > 400_000;
 }
 
+// The same for pasted resources, whose envelope also names the version to check against.
+export function isTooLargeToImportResources(resourcesText: string, against: "SOURCE" | "TARGET"): boolean {
+  return utf8Bytes(JSON.stringify({ resourcesText, against })) > 400_000;
+}
+
 // The same for a revision, whose envelope also has the finding's id and the hash of the artifact it
 // replaces.
 export function isTooLargeToRevalidate(findingId: string, revisionJson: string, expectedArtifactHash: string): boolean {
   return utf8Bytes(JSON.stringify({ findingId, revisionJson, expectedArtifactHash })) > RUN_CHECK_ENVELOPE_BYTES;
+}
+
+// A line of the preview names what the check reads: the intent, and whether a requester is there.
+export function resourceLineText({ position, intent, hasRequester }: ResourceLine): string {
+  const intentText = intent === undefined ? "Intent missing or not a FHIR code" : `Intent ${intent}`;
+  return `${String(position)}. ${intentText}, requester ${hasRequester ? "present" : "missing"}`;
 }
 
 // An attestation that nobody approved is not called attested.

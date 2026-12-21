@@ -40,7 +40,7 @@ function stateWith(remediation: Remediation | undefined, artifactHash = "artifac
     live: {
       ...recorded,
       explanation: "A check of the current artifact revision against the target rule failed.",
-      scope: "Single synthetic resource revision; selected constraint only.",
+      scope: "Single resource revision; selected constraint only.",
       limitations: [],
       sourceConstraint: R610,
       targetConstraint: R610,

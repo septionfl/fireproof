@@ -58,7 +58,7 @@ export const VERDICT_LABELS: Record<Verdict, string> = {
   NOT_APPLICABLE: "Out of scope",
 };
 
-export const SCOPE_TEXT = "Single synthetic resource revision; selected constraint only.";
+export const SCOPE_TEXT = "Single resource revision; selected constraint only.";
 
 export const BASE_LIMITATIONS: readonly string[] = [
   "Checks cardinality and selected invariants only.",

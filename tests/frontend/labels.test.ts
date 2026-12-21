@@ -20,6 +20,7 @@ import {
   evidenceSourceLabel,
   formatTime,
   isTooLargeToImport,
+  isTooLargeToImportResources,
   isTooLargeToRevalidate,
   assessmentOptions,
   newestFirst,
@@ -27,6 +28,7 @@ import {
   questionForAgent,
   recommendedAction,
   recoveryActions,
+  resourceLineText,
   ruleText,
   specHeading,
   workItemText,
@@ -150,6 +152,26 @@ test.each([
   { name: "a text of two-byte characters whose envelope is 399,999 bytes", text: "é".repeat(199_991), tooLarge: false },
 ])("$name is too large to import: $tooLarge", ({ text, tooLarge }) => {
   expect(isTooLargeToImport(text)).toBe(tooLarge);
+});
+
+// The resources are sent as {"resourcesText": text, "against": version}. Both versions have six
+// letters, so the envelope adds 39 bytes to a text without characters that JSON escapes.
+test.each([
+  { name: "an envelope of exactly 400,000 bytes", text: "x".repeat(399_961), against: "TARGET", tooLarge: false },
+  { name: "an envelope of 400,001 bytes", text: "x".repeat(399_962), against: "SOURCE", tooLarge: true },
+  { name: "a text below the limit whose escaped form is above it", text: '"'.repeat(199_981), against: "TARGET", tooLarge: true },
+  { name: "a text of two-byte characters whose envelope is 400,001 bytes", text: "é".repeat(199_981), against: "SOURCE", tooLarge: true },
+] as const)("resources in $name are too large to import: $tooLarge", ({ text, against, tooLarge }) => {
+  expect(isTooLargeToImportResources(text, against)).toBe(tooLarge);
+});
+
+test.each([
+  { line: { position: 1, intent: "order", hasRequester: true }, text: "1. Intent order, requester present" },
+  { line: { position: 2, intent: "plan", hasRequester: false }, text: "2. Intent plan, requester missing" },
+  { line: { position: 3, intent: undefined, hasRequester: true }, text: "3. Intent missing or not a FHIR code, requester present" },
+  { line: { position: 4, intent: undefined, hasRequester: false }, text: "4. Intent missing or not a FHIR code, requester missing" },
+])("the preview line of a resource is $text", ({ line, text }) => {
+  expect(resourceLineText(line)).toBe(text);
 });
 
 const NOW = "2026-12-12T03:02:00.000Z";

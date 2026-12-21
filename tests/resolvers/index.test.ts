@@ -19,7 +19,7 @@ test("ping is no deployed function", async () => {
 
 // Every handler is a deployed function. An unknown function key is an error of @forge/resolver, so
 // an answer of the handler shows that the name is defined.
-test.each(["loadSample", "importBundle", "listAssessments", "getAssessment", "getFinding", "runCheck", "createRemediation", "resetDemo"])(
+test.each(["loadSample", "importBundle", "importResources", "listAssessments", "getAssessment", "getFinding", "runCheck", "createRemediation", "resetDemo"])(
   "%s is a deployed function",
   async (functionKey) => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);

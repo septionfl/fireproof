@@ -198,7 +198,7 @@ test.each(ROOTS)("%s reaches no file that imports a Node built-in", (root) => {
 // here before any file of the frontend or of the views imports them. The views take the label of a
 // work item from remediation-label.ts, which is apart from remediation.ts because that module
 // reaches node:crypto through InputError. Settings reads the registry and the versions from their
-// own modules.
+// own modules. The import modal previews pasted resources with resource-intake.ts.
 test.each([
   "src/engine/explain.ts",
   "src/engine/group.ts",
@@ -206,6 +206,7 @@ test.each([
   "src/app/remediation-label.ts",
   "src/engine/registry-data.ts",
   "src/engine/versions.ts",
+  "src/app/resource-intake.ts",
 ])("%s reaches no file that imports a Node built-in", (file) => {
   expect(walkFrom(REPOSITORY_ROOT, file).builtinImports).toEqual([]);
 });
