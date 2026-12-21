@@ -9,13 +9,24 @@ Use synthetic or test data only. ContextGuard doesn't detect patient data.
 
 ## When to use a bundle
 
-For FHIR R4 MedicationRequest resources that you want checked against US Core 3.1.1 → 6.1.0, use the tab `MedicationRequest resources` instead: paste the resources, and ContextGuard builds the bundle for you ([DEMO_WALKTHROUGH.md](DEMO_WALKTHROUGH.md#check-your-own-data)).
+For FHIR R4 MedicationRequest resources that you want checked against US Core 3.1.1 → 6.1.0, use the tab `MedicationRequest resources` instead: paste the resources, and ContextGuard builds the bundle for you ([DEMO_WALKTHROUGH.md](DEMO_WALKTHROUGH.md#check-your-own-data)). Use synthetic or test data only.
 
 Write a bundle when you need more than that: your own pair of specifications, several revisions of an artifact, evidence that you recorded elsewhere, or a claim that some artifacts don't need to meet.
 
+## What a bundle can't add
+
+A bundle can't add a rule. Whatever specifications it brings, ContextGuard evaluates these claims only:
+
+| Profile | Element | What is evaluated |
+| --- | --- | --- |
+| `http://hl7.org/fhir/us/core/StructureDefinition/us-core-medicationrequest` | `MedicationRequest.requester` | Cardinality, and the invariant us-core-21 |
+| `https://example.org/fhir/StructureDefinition/meridian-synthetic-medicationrequest` | `MedicationRequest.dosageInstruction` | Cardinality |
+
+An applicable mapping to any other claim gets "Insufficient context" with "This rule is outside the semantics ContextGuard evaluates. Review it manually.", for you to review by hand. A `CHECK` or an `IMPORT` for such a claim refuses the whole bundle, with "The bundle is not valid at evidence.<position>.elementId.", because ContextGuard has no check to run or to record for it.
+
 ## Try the template
 
-1. Choose `Import your data`, then the tab `Assessment bundle (JSON)`. Paste the text of [examples/bundle-template.json](../examples/bundle-template.json), and choose `Import`.
+1. Choose `Import your data`, then the tab `Assessment bundle (JSON)`. Paste the text of [examples/bundle-template.json](../examples/bundle-template.json), and choose `Import`. The template is synthetic. Use synthetic or test data only.
 2. The assessment "My first assessment" opens. Its one finding, my-order on "Dosage instructions", is "Revalidation required": the server's check against version 1.0.0, where dosage instructions are 0..*, passed without any, and that proves nothing about the 1..* of version 2.0.0.
 3. Choose `Inspect`, then `Update artifact and revalidate`. Replace the text of "Artifact revision (JSON)" with the artifact below, which adds dosage instructions, and choose `Revalidate`.
 
@@ -93,14 +104,14 @@ An `IMPORT` records a run that passed somewhere else, against the source specifi
 
 | Field | Type | Limits |
 | --- | --- | --- |
-| `artifactName` | string | The name of an artifact of the bundle. An artifact is mapped to one element once. |
+| `artifactName` | string | The name of an artifact of the bundle. The `artifactName`, `profileCanonical` and `elementId` of a mapping are unique together: an artifact is mapped to an element of a profile once. |
 | `profileCanonical` | string | The `url` of a pair's specifications. |
 | `elementId` | string | The element of the claim. Its first part is the `resourceType` of every revision of the artifact. |
 | `applicability` | `"APPLICABLE"` or `"UNRESOLVED"` | Whether the claim applies to the artifact. `"UNRESOLVED"` gives "Insufficient context". |
 
 ### Limits of the whole bundle
 
-- The pasted text is at most 400 KB.
+- The JSON payload that carries the pasted text is at most 400 KB. In it, each character that JSON escapes, such as a quotation mark or a backslash, takes two bytes or more.
 - The JSON is nested at most 25 levels deep and has at most 50,000 values.
 - A project keeps at most 10 assessments. After that, the import answers "Limit reached. Reset demo data to continue."
 
@@ -136,5 +147,5 @@ The schema has every field, type, pattern and count above, and refuses other fie
 
 - `accessedAt` is a real calendar date, and `executedAt` a valid instant; the schema checks only that each is a string.
 - A `structureDefinition` and a revision can be any JSON in the schema; the server checks them as above.
-- Names that refer to each other: an artifact, a profile or a revision that the bundle has; unique artifact names; one mapping of an element per artifact; the type of a revision against its element id; at most 10 seeds for one artifact.
-- The 400 KB of the text, and the depth and number of values of the JSON.
+- Names that refer to each other: an artifact, a profile or a revision that the bundle has; unique artifact names; one mapping for each `artifactName`, `profileCanonical` and `elementId` together; the type of a revision against its element id; at most 10 seeds for one artifact.
+- The 400 KB of the payload that carries the text, and the depth and number of values of the JSON.

@@ -22,11 +22,14 @@ test.each(DOCUMENTS)("every relative link in %s leads to a file of the repositor
   expect(broken).toEqual([]);
 });
 
+// The guides that the README lists, which the repository publishes with it.
+const GUIDES = ["DEMO_WALKTHROUGH", "SAMPLE", "BUNDLE_FORMAT", "CI_GATE", "MCP", "TEAMWORK_GRAPH", "ARCHITECTURE", "LIMITATIONS", "JUDGE_QA", "PROVENANCE", "CASE_T"].map((name) => `docs/${name}.md`);
+
 test("the README links every document that its list of documentation names", () => {
   const linked = relativeLinksOf("README.md");
 
-  for (const name of ["DEMO_WALKTHROUGH", "SAMPLE", "BUNDLE_FORMAT", "CI_GATE", "MCP", "TEAMWORK_GRAPH", "ARCHITECTURE", "LIMITATIONS", "JUDGE_QA", "PROVENANCE", "CASE_T"]) {
-    expect(linked).toContain(`docs/${name}.md`);
+  for (const guide of GUIDES) {
+    expect(linked).toContain(guide);
   }
 });
 
@@ -50,6 +53,7 @@ const SCREEN_TEXTS: Record<string, string[]> = {
     "Load sample migration (US Core 3.1.1 → 6.1.0)",
     "Release gate: blocked",
     "Inspect",
+    "Assessments",
     "Import your data",
     "Use example: Axid order",
     "Import and check",
@@ -80,20 +84,44 @@ const SCREEN_TEXTS: Record<string, string[]> = {
   ],
 };
 
+// Comments name texts that no screen draws: block comments, also those in JSX, and line comments.
+function withoutComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/\s.*$/gm, "");
+}
+
 function sourceOfTheScreens(): string {
   return readdirSync("src/frontend", { recursive: true, encoding: "utf8" })
     .filter((name) => name.endsWith(".ts") || name.endsWith(".tsx"))
-    .map((name) => readFileSync(join("src/frontend", name), "utf8"))
+    .map((name) => withoutComments(readFileSync(join("src/frontend", name), "utf8")))
     .join("\n");
 }
 
-test.each(Object.keys(SCREEN_TEXTS))("every button text that %s quotes is a text of the screens", (path) => {
+function literally(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, (character) => `\\${character}`);
+}
+
+// A text that a screen draws is the whole text of a JSX element, or a whole string, such as the label
+// of an example or the title of a message. A part of a longer text is neither.
+function isDrawnBy(source: string, text: string): boolean {
+  return new RegExp(`>\\s*${literally(text)}\\s*<`).test(source) || new RegExp(`(["'\`])${literally(text)}\\1`).test(source);
+}
+
+test.each(Object.keys(SCREEN_TEXTS))("every button text that %s quotes is a whole text that a screen draws", (path) => {
   const document = readFileSync(path, "utf8");
   const source = sourceOfTheScreens();
   const texts = SCREEN_TEXTS[path] ?? [];
 
   expect(texts.filter((text) => !document.includes(`\`${text}\``))).toEqual([]);
-  expect(texts.filter((text) => !source.includes(text))).toEqual([]);
+  expect(texts.filter((text) => !isDrawnBy(source, text))).toEqual([]);
+});
+
+test("a text that a comment names, or a part of a longer text, is not one that a screen draws", () => {
+  const source = sourceOfTheScreens();
+
+  expect(isDrawnBy(source, "Import your data")).toBe(true);
+  expect(isDrawnBy(source, "Import your")).toBe(false);
+  expect(isDrawnBy(withoutComments('// The button "Synthetic button".\n<Text>Other</Text>'), "Synthetic button")).toBe(false);
+  expect(isDrawnBy(withoutComments("{/* <Button>Synthetic button</Button> */}\n<Text>Other</Text>"), "Synthetic button")).toBe(false);
 });
 
 // The verdicts that the README quotes in backticks are the labels of the app.
@@ -103,4 +131,73 @@ test("every verdict that the README quotes in backticks is a label of the app", 
 
   expect(quoted.filter((label) => !readme.includes(`\`${label}\``))).toEqual([]);
   expect(quoted.filter((label) => !Object.values(VERDICT_LABELS).includes(label))).toEqual([]);
+});
+
+// The lines of a document outside its code blocks, without the empty ones. A paragraph and a step of
+// a list are each one line in these documents.
+function linesOfText(path: string): string[] {
+  const lines: string[] = [];
+  let inCode = false;
+  for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
+    if (line.trimStart().startsWith("```")) {
+      inCode = !inCode;
+    } else if (!inCode && line.trim() !== "") {
+      lines.push(line);
+    }
+  }
+  return lines;
+}
+
+// A line that asks the reader to import or paste data. A quoted message of the app, such as "Paste
+// one resource, …", asks nothing, so the paste is looked for outside quotes.
+const CHOOSES_IMPORT = /\b[Cc]hoose [`"]Import your data[`"]/;
+const PASTES = /\b[Pp]aste (it|the|your|FHIR|one|an)\b/;
+const SYNTHETIC_ONLY = "Use synthetic or test data only.";
+
+function asksForData(line: string): boolean {
+  return CHOOSES_IMPORT.test(line) || PASTES.test(line.replace(/"[^"]*"/g, '""'));
+}
+
+test.each(["README.md", ...GUIDES])("every line of %s that asks for data says to use synthetic or test data only, itself or in the line after it", (path) => {
+  const lines = linesOfText(path);
+
+  expect(lines.filter((line, index) => asksForData(line) && !line.includes(SYNTHETIC_ONLY) && !(lines[index + 1] ?? "").includes(SYNTHETIC_ONLY))).toEqual([]);
+});
+
+test("the documents that ask for data are the README and the guides to the walkthrough, a bundle, the CI gate and the questions", () => {
+  expect(["README.md", ...GUIDES].filter((path) => linesOfText(path).some(asksForData))).toEqual([
+    "README.md",
+    "docs/DEMO_WALKTHROUGH.md",
+    "docs/BUNDLE_FORMAT.md",
+    "docs/CI_GATE.md",
+    "docs/JUDGE_QA.md",
+  ]);
+});
+
+// The required first sentence promises to block a release. What blocks it, and evidence that holds
+// without a new check, follow it and the descriptions of the gate.
+const OPENING = "When a FHIR specification changes, ContextGuard tells you which integrations still pass — and blocks the release until a real check proves it.";
+const NEEDS_A_PIPELINE = "Blocking a release requires a CI pipeline that enforces the gate.";
+const RETAINED_EVIDENCE = "Retained evidence, including approved external evidence, can satisfy a claim without a new check.";
+
+test("the README's promise to block a release is followed by what blocks it, and by evidence that holds without a new check", () => {
+  const lines = linesOfText("README.md");
+  const gate = lines.find((line) => line.startsWith("- The release gate:")) ?? "";
+  const howItWorks = lines.find((line) => line.startsWith("Everything runs on Atlassian")) ?? "";
+  const ciGate = linesOfText("docs/CI_GATE.md").at(1) ?? "";
+
+  expect(lines.at(1)?.startsWith(`${OPENING} ${NEEDS_A_PIPELINE} ${RETAINED_EVIDENCE} `)).toBe(true);
+  expect([gate, howItWorks, ciGate].map((line) => [line.includes(NEEDS_A_PIPELINE), line.includes(RETAINED_EVIDENCE)])).toEqual([
+    [true, true],
+    [true, false],
+    [true, true],
+  ]);
+});
+
+// Forge has KVS transactions, and LIMITATIONS.md says that ContextGuard doesn't use them.
+test("no source file calls a KVS transaction, as LIMITATIONS.md says", () => {
+  const sources = readdirSync("src", { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".ts") || name.endsWith(".tsx"));
+
+  expect(readFileSync("docs/LIMITATIONS.md", "utf8")).toContain("ContextGuard does not use KVS transactions.");
+  expect(sources.filter((name) => /\.transact\(/.test(readFileSync(join("src", name), "utf8")))).toEqual([]);
 });

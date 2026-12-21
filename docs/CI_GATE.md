@@ -1,6 +1,6 @@
 # Use ContextGuard as a release gate in CI
 
-A CI pipeline can ask whether an assessment of this project passes. Only a passing check resolves a finding. The pipeline sends one GET request with the token of the project and the id of one assessment. The gate fails while a finding of that assessment is "Confirmed conflict", "Revalidation required" or "Insufficient context", and passes otherwise. A GET only reads: it stores nothing, runs no check, and does not call Jira.
+A CI pipeline can ask whether an assessment of this project passes. Only a passing check resolves a finding. The pipeline sends one GET request with the token of the project and the id of one assessment. The gate fails while a finding of that assessment is "Confirmed conflict", "Revalidation required" or "Insufficient context", and passes otherwise. Blocking a release requires a CI pipeline that enforces the gate. The gate only answers, and the example workflows end with exit 1 when it fails. Retained evidence, including approved external evidence, can satisfy a claim without a new check. A GET only reads: it stores nothing, runs no check, and does not call Jira.
 
 A pipeline can also send a new revision of one artifact of the assessment with a POST. ContextGuard checks it on the server, as "Update artifact and revalidate" does, and answers with the gate of the assessment after the checks. The pipeline sends the content of the artifact and nothing else: a verdict, evidence or any other field is refused, so only a check that ContextGuard runs itself can make a finding "Selected check passed" or "Confirmed conflict". What a POST records shows in the history of a finding as "CI pipeline". A POST does not call Jira and creates no work item. An assessment is imported in the app; a pipeline never imports.
 
@@ -63,7 +63,7 @@ The answer names no artifact, finding or project. The table holds the answers of
 
 The sample cannot make the gate pass: its finding "Insufficient context" is one that no check resolves. The demo of the gate has a bundle of its own in `examples/pipeline-demo/`, which is synthetic like the sample.
 
-1. In ContextGuard, choose `Import your data`, then the tab `Assessment bundle (JSON)`, paste the text of [examples/pipeline-demo/bundle.json](../examples/pipeline-demo/bundle.json), and choose `Import`. The assessment "Pipeline demo" opens with two findings on the same rule: stable-order is "Evidence retained", and release-order is "Revalidation required".
+1. In ContextGuard, choose `Import your data`, then the tab `Assessment bundle (JSON)`, paste the text of [examples/pipeline-demo/bundle.json](../examples/pipeline-demo/bundle.json), and choose `Import`. The assessment "Pipeline demo" opens with two findings on the same rule: stable-order is "Evidence retained", and release-order is "Revalidation required". The bundle is synthetic. Use synthetic or test data only.
 2. In Settings, copy the id of "Pipeline demo", and store it as the variable `CONTEXTGUARD_ASSESSMENT_ID`.
 3. Run the workflow. The gate answers `{"gate":"fail","blocking":["Revalidation required"]}`, and the workflow ends with exit 1.
 4. Choose `Inspect` for release-order, then `Update artifact and revalidate`. Replace the text of "Artifact revision (JSON)" with the text of [examples/pipeline-demo/release-order.fixed.json](../examples/pipeline-demo/release-order.fixed.json), then choose `Revalidate`. The verdict becomes "Selected check passed".
@@ -75,7 +75,7 @@ The pipeline can make step 4 itself. Put the text of `release-order.fixed.json` 
 
 ## Assessments of your own data
 
-An assessment that `Import your data` made from MedicationRequest resources works with the gate as any other does. Its artifacts are named medicationrequest-1, medicationrequest-2 and so on, as its table shows them; use that name as `CONTEXTGUARD_ARTIFACT_NAME` to send a new revision of one. The test "an assessment of imported MedicationRequest resources passes the gate, and a POST of the order without its requester blocks it" in `tests/docs/ci-gate.test.ts` takes the coded Axid order through the import, the GET and the POST.
+An assessment that `Import your data` made from MedicationRequest resources works with the gate as any other does. Its artifacts are named medicationrequest-1, medicationrequest-2 and so on, as its table shows them; use that name as `CONTEXTGUARD_ARTIFACT_NAME` to send a new revision of one. Use synthetic or test data only. The test "an assessment of imported MedicationRequest resources passes the gate, and a POST of the order without its requester blocks it" in `tests/docs/ci-gate.test.ts` takes the coded Axid order through the import, the GET and the POST.
 
 ## Limits of the gate
 

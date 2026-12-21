@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import { openKvsRepository } from "../../src/adapters/kvs-repo";
 import { AssessmentBundleSchema } from "../../src/app/assessment";
+import { SUPPORTED_CLAIMS } from "../../src/engine/registry-data";
 import { HANDLERS, type HandlerDeps, type RequestLike } from "../../src/resolvers/handlers";
 import { BUNDLE_SCHEMA_PATH, bundleJsonSchemaText } from "../../scripts/bundle-schema";
 import { fakeJira } from "../helpers/fake-jira";
@@ -175,10 +176,10 @@ const ArtifactShownSchema = z.looseObject({ ok: z.literal(true), data: z.looseOb
 
 type Imported = { deps: HandlerDeps; page: z.infer<typeof PageSchema>["data"] };
 
-async function imported(bundleJson: string): Promise<Imported> {
+function projectOfAJudge(): HandlerDeps {
   const kv = fakeKv();
   const newGeneration = seqGen();
-  const deps: HandlerDeps = {
+  return {
     repoFor: (projectId) => openKvsRepository(kv, projectId, newGeneration),
     resetProject: () => Promise.resolve(),
     jira: fakeJira({ permissions: ["BROWSE_PROJECTS", "ADMINISTER_PROJECTS"] }).client,
@@ -186,6 +187,10 @@ async function imported(bundleJson: string): Promise<Imported> {
     newKey: () => "000000000000",
     ci: ciDeps(kv),
   };
+}
+
+async function imported(bundleJson: string): Promise<Imported> {
+  const deps = projectOfAJudge();
   expect(await HANDLERS.importBundle(deps, request({ bundleJson }))).toMatchObject({ ok: true, data: { created: true } });
   const assessmentId = ListSchema.parse(await HANDLERS.listAssessments(deps, request({}))).data.at(0)?.id;
   const page = PageSchema.parse(await HANDLERS.getAssessment(deps, request({ assessmentId }))).data;
@@ -224,4 +229,61 @@ test("the template with dosage instructions in its revision imports as evidence 
   const { page } = await imported(JSON.stringify(withDosage));
 
   expect(page.findings.map((finding) => [finding.artifactName, finding.verdict])).toEqual([["my-order", "RETAINED"]]);
+});
+
+// A bundle brings specifications, artifacts and evidence, and no rule. The template's artifact is
+// mapped a second time, to MedicationRequest.intent, which its specifications have and the registry
+// doesn't.
+const ClaimedFindingSchema = z.looseObject({ artifactName: z.string(), elementId: z.string(), verdict: z.string(), reasonCode: z.string(), explanation: z.string() });
+
+function templateWithTheIntentMapped(): Record<string, unknown> {
+  const bundle = templateObject();
+  const mappings = z.array(z.record(z.string(), z.unknown())).parse(bundle.mappings);
+  return { ...bundle, mappings: [...mappings, ...mappings.map((mapping) => ({ ...mapping, elementId: "MedicationRequest.intent" }))] };
+}
+
+test("a mapping to a claim outside the registry gets insufficient context, for a review by hand, as BUNDLE_FORMAT.md says", async () => {
+  const { page } = await imported(JSON.stringify(templateWithTheIntentMapped()));
+
+  expect(page.findings.map((finding) => ClaimedFindingSchema.parse(finding)).map(({ elementId, verdict, reasonCode, explanation }) => [elementId, verdict, reasonCode, explanation])).toEqual([
+    ["MedicationRequest.dosageInstruction", "REVALIDATE", "EVIDENCE_INSUFFICIENT", expect.any(String)],
+    ["MedicationRequest.intent", "UNKNOWN", "UNSUPPORTED_RULE", "This rule is outside the semantics ContextGuard evaluates. Review it manually."],
+  ]);
+  expect(BUNDLE_FORMAT).toContain('gets "Insufficient context" with "This rule is outside the semantics ContextGuard evaluates. Review it manually."');
+});
+
+test.each(["CHECK", "IMPORT"])("evidence of the kind %s for a claim outside the registry refuses the whole import, as BUNDLE_FORMAT.md says", async (kind) => {
+  const bundle = templateWithTheIntentMapped();
+  const evidence = z.array(z.record(z.string(), z.unknown())).parse(bundle.evidence);
+  const seed =
+    kind === "CHECK"
+      ? { kind, artifactName: "my-order", revision: 0, against: "SOURCE", profileCanonical: evidence.at(0)?.profileCanonical, elementId: "MedicationRequest.intent" }
+      : {
+          kind,
+          artifactName: "my-order",
+          revision: 0,
+          profileCanonical: evidence.at(0)?.profileCanonical,
+          elementId: "MedicationRequest.intent",
+          result: "PASS",
+          evaluator: { name: "Synthetic validator", version: "1.0.0" },
+          executionRef: "synthetic-run-1",
+          executedAt: "2026-12-01T09:30:00Z",
+          approved: true,
+        };
+  const judge = projectOfAJudge();
+
+  expect(await HANDLERS.importBundle(judge, request({ bundleJson: JSON.stringify({ ...bundle, evidence: [...evidence, seed] }) }))).toEqual({
+    ok: false,
+    error: { code: "INPUT_INVALID", message: "The bundle is not valid at evidence.1.elementId." },
+  });
+  expect(ListSchema.parse(await HANDLERS.listAssessments(judge, request({}))).data).toEqual([]);
+  expect(BUNDLE_FORMAT).toContain('A `CHECK` or an `IMPORT` for such a claim refuses the whole bundle, with "The bundle is not valid at evidence.');
+});
+
+// The claims that the registry evaluates, each with its profile and its element, are those that
+// BUNDLE_FORMAT.md lists.
+test("BUNDLE_FORMAT.md lists every claim that ContextGuard evaluates, with its profile and its element", () => {
+  const listed = SUPPORTED_CLAIMS.filter(({ profileCanonical, elementId }) => BUNDLE_FORMAT.includes(`| \`${profileCanonical}\` | \`${elementId}\` |`));
+
+  expect(listed).toEqual(SUPPORTED_CLAIMS);
 });

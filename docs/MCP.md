@@ -16,7 +16,9 @@ Every tool answers with `ok: true` and its data, or with `ok: false` and a `mess
 
 ### check-medication-request
 
-The input `resourceJson` is the text of one MedicationRequest resource, a JSON array, a FHIR Bundle, or NDJSON containing up to eight MedicationRequest resources: the same text that "Import your data" takes. The text is at most 400 KB, and each resource has the limits of an import ([DEMO_WALKTHROUGH.md](DEMO_WALKTHROUGH.md#check-your-own-data)).
+The input `resourceJson` is the text of one MedicationRequest resource, a JSON array, a FHIR Bundle, or NDJSON containing up to eight MedicationRequest resources: the same text that "Import your data" takes. The text itself is at most 400 KB, where an import measures the JSON payload around it, and each resource has the limits of an import ([DEMO_WALKTHROUGH.md](DEMO_WALKTHROUGH.md#check-your-own-data)).
+
+The tool runs its own deterministic check of the rule against both versions, on the text that it's given. It stores nothing and reads no assessment, unlike `get-release-gate` and `get-assessment-status`, which read the newest assessment that the project has stored.
 
 ```text
 rule        claim "MedicationRequest.requester", and the rule of US Core 3.1.1 and of 6.1.0
@@ -26,7 +28,8 @@ results     one line per MedicationRequest:
               requester   "present" or "missing"
               usCore311   "passes", "fails", or "cannot decide" with a reason
               usCore610   the same, for US Core 6.1.0
-              summary     for example "Passes in US Core 3.1.1, fails in 6.1.0."
+              summary     for example "Fails in US Core 3.1.1, passes in 6.1.0." for a plan
+                          without a requester
 skipped     the number of resources of other types
 scope       "Checks one rule only: MedicationRequest.requester, with us-core-21 in US Core 6.1.0.
             It doesn't establish US Core or FHIR conformance. Nothing is stored."
@@ -45,8 +48,9 @@ gate            "pass" or "blocked"
 blocking        the verdict labels that block it, in the order "Confirmed conflict",
                 "Revalidation required", "Insufficient context"
 summary         the number of findings in each group, by the group's label
-needsAttention  up to 20 findings that block the gate, each with its artifact, claim, verdict,
-                reason and next step
+needsAttention  the findings that block the gate, each with its artifact, claim, verdict, reason
+                and next step: those of "Confirmed conflict", then "Revalidation required", then
+                "Insufficient context", 20 at most; the sample gives 4 of its 7 findings
 scope           "Each verdict covers one selected claim on one artifact revision. ContextGuard
                 doesn't establish US Core or FHIR conformance."
 ```
@@ -55,7 +59,7 @@ The artifacts of a pasted bundle are named by their place, as artifact-1, artifa
 
 ### get-assessment-status
 
-The input is the same `projectKey`. The answer holds ids, codes, numbers and identifiers only, and no text that a bundle brought: the assessment's id and origin, its specifications with their labels, the count of each group, the number of work items that are Done in Jira but not verified, and for each finding its artifact, claim, verdict, group, reason code, basis, and its work item's key and Jira status category.
+The input is the same `projectKey`. The answer holds ids, codes, numbers and identifiers only, and no text that a bundle brought: the assessment's id and origin, its specifications with their labels, the count of each group, the number of work items that are Done in Jira but not verified, and the findings that need action or context: those of the verdicts `CONFLICT`, then `REVALIDATE`, then `UNKNOWN`, 20 at most, each with its artifact, claim, verdict, group, reason code, basis, and its work item's key and Jira status category. The sample gives 4 of its 7 findings; the counts of the groups cover all of them.
 
 ### When a project can't be read
 

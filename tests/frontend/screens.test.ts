@@ -524,6 +524,42 @@ test("Home opens the newest assessment, and the Select opens another one", async
   expect(textsOf(page.doc(), "Heading")[0]).toBe("Meridian sample migration");
 }, 60_000);
 
+// "Try it in five minutes" of the README, in its order: the sample, Inspect and back with
+// Assessments, the Axid order with and without its requester, then the sample again from the list of
+// assessments to close case-t.
+test("the five-minute path of the README goes from the sample to the two imports of the Axid order and back to case-t, which its fixed artifact closes", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import your data");
+  press(page, LOAD_SAMPLE);
+  await showsSummary(page, SAMPLE_SUMMARY);
+  pressInspect(page, "order-d");
+  await showsVerdict(page, "Confirmed conflict");
+  press(page, "Assessments");
+  await showsSummary(page, SAMPLE_SUMMARY);
+
+  press(page, "Import your data");
+  press(page, AXID_EXAMPLE);
+  await shows(page, "Ready to import 1 MedicationRequest resource.");
+  press(page, IMPORT_AND_CHECK);
+  await opensItsAssessmentWith(page, "Selected check passed");
+  press(page, "Import your data");
+  press(page, AXID_EXAMPLE);
+  await shows(page, "Ready to import 1 MedicationRequest resource.");
+  typesResources(page, JSON.stringify(Object.fromEntries(Object.entries(axid).filter(([key]) => key !== "requester")), null, 2));
+  press(page, IMPORT_AND_CHECK);
+  await opensItsAssessmentWith(page, "Confirmed conflict");
+
+  expect(textsOf(page.doc(), "Label")).toContain("Assessments");
+  choose(page, "assessment-shown", `Meridian sample migration · ${shownTime("2026-12-12T03:00:00.000Z")}`);
+  await showsSummary(page, SAMPLE_SUMMARY);
+  pressInspect(page, "case-t");
+  await showsVerdict(page, "Revalidation required");
+  press(page, "Run check");
+  await showsVerdict(page, "Confirmed conflict");
+  await revalidatesWithTheFixedArtifact(page);
+  await showsVerdict(page, "Selected check passed");
+}, 60_000);
+
 // An answer with ok: false is shown as an error, with the text of the resolver. Loading the sample
 // needs ADMINISTER_PROJECTS.
 test("what the resolver refuses is shown as an error", async () => {

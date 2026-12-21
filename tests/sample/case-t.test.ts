@@ -15,8 +15,8 @@ const SYN = "https://example.org/fhir/StructureDefinition/meridian-synthetic-med
 const SOURCE = elementConstraint(CASE_T.source.structureDefinition, CASE_T.elementId);
 const TARGET = elementConstraint(CASE_T.target.structureDefinition, CASE_T.elementId);
 
-// Decided on 9 Dec (docs/CASE_T.md): no published tightening passes the filter, so Case T is the
-// synthetic pair. The one-liner and the source URLs are the project owner's, word for word.
+// No published tightening passes the filter (docs/CASE_T.md), so Case T is the synthetic pair. The
+// test holds its one-liner and its source URLs word for word.
 test("Case T is the labelled synthetic case", () => {
   expect(CASE_T).toMatchObject({
     mode: "SYNTHETIC",

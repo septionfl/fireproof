@@ -16,7 +16,7 @@ No. The requester change is a relaxation, and ContextGuard reports it as one: no
 
 ## 4. Is the demo hard-coded?
 
-No. The sample, a pasted bundle and pasted MedicationRequest resources go through the same import path. Paste the bundle in [DEMO_WALKTHROUGH.md](DEMO_WALKTHROUGH.md#the-sample-isnt-hard-coded), or your own resources, to see other verdicts. The repository's tests include 50 defined cases, F01–F50, and import that bundle and the official HL7 examples through the same handlers as the app.
+No. The sample, a pasted bundle and pasted MedicationRequest resources go through the same import path. Paste the bundle in [DEMO_WALKTHROUGH.md](DEMO_WALKTHROUGH.md#the-sample-isnt-hard-coded), or your own resources, to see other verdicts. Use synthetic or test data only. The repository's tests include 50 defined cases, F01–F50, and import that bundle and the official HL7 examples through the same handlers as the app.
 
 ## 5. How do you know old evidence is trustworthy?
 
@@ -40,7 +40,7 @@ Yes, with the optional Teamwork Graph connector. On a demo site, Rovo Search dis
 
 ## 10. Can I try it with my own data?
 
-Yes. Choose "Import your data", paste one to eight FHIR R4 MedicationRequest resources (one resource, an array, a Bundle, or NDJSON such as a Synthea export), and choose "Import and check". ContextGuard checks the requester rule of US Core 6.1.0, or records a check against 3.1.1. For other rules, write an assessment bundle ([BUNDLE_FORMAT.md](BUNDLE_FORMAT.md)). Use synthetic or test data only.
+Yes. Choose "Import your data", paste one to eight FHIR R4 MedicationRequest resources (one resource, an array, a Bundle, or NDJSON), and choose "Import and check". ContextGuard checks the requester rule of US Core 6.1.0, or records a check against 3.1.1. A bundle ([BUNDLE_FORMAT.md](BUNDLE_FORMAT.md)) brings your own specifications and evidence, but can't add a rule: other claims get "Insufficient context", for review by hand. Use synthetic or test data only.
 
 ## 11. How do agents outside Jira use it?
 

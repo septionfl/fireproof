@@ -1,19 +1,21 @@
 # ContextGuard — FHIR change assurance for Jira
 
-When a FHIR specification changes, ContextGuard tells you which integrations still pass — and blocks the release until a real check proves it. It's an Atlassian Forge app for Jira. It decides, claim by claim, whether recorded evidence still holds, and only a passing check closes a finding.
+When a FHIR specification changes, ContextGuard tells you which integrations still pass — and blocks the release until a real check proves it. Blocking a release requires a CI pipeline that enforces the gate. Retained evidence, including approved external evidence, can satisfy a claim without a new check. ContextGuard is an Atlassian Forge app for Jira. It decides, claim by claim, whether recorded evidence still holds, and only a passing check closes a finding.
 
 The sample and the examples are synthetic data or official HL7 examples, and the US Core specifications are the official HL7 files; see [docs/PROVENANCE.md](docs/PROVENANCE.md).
 
 ## Try it in five minutes
 
-[Install ContextGuard](https://developer.atlassian.com/console/install/9233083f-73c1-4b40-b4f0-ed25259b0944?signature=AYABeIr9bjuHvEB%2BxN4N8%2BR86fMAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBijLmbhMa8wr2z5vcLMnytwAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDITqKUy3LzM1lI8ZhAIBEIA7aPTGGzH3PWomqhCOa5EXwNI2xj0%2Bbu%2B6AvObVWJ6tAMxvEfkbatBxgNinpwvX53gSACV3%2BbFBUE0EpIAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgEGicFQdYUXIr9z8ccABaAxAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMUWad8YhIpTm33ibUAgEQgDvifDmDBoxc%2BWmyRyWo%2BSQYVI98mFRJGlDLOPtntqSVA96kJJLFBAWuKVXCLbMD2TF5XoGfuiUM%2BBR3EwAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEATDNDcc73LUQUv%2BY3YgsS1YAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAyh1JKZ0NXKnVLyuMECARCAO1m3T13QhaA4%2Ffs9KQyEAs%2FnDF6m%2BjsOoEChK60VuRv9QVr%2BOslM%2F3OpzYZ2Qag52eYIEH5SS345r0EGAgAAAAAMAAAQAAAAAAAAAAAAAAAAAArFgniwnMNyU%2BaAUvGSJzP%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJSWaA7BsZPLKOKT2em3ZdSTVkvqginUmRppa5I6b%2BC8nN23SMAxI7o2APXk4WBuuy%2F5qQPI4uDXFZdNGyKZxjoIPQ%3D&product=jira) — Jira only; choose your own site.
+[Install ContextGuard](https://developer.atlassian.com/console/install/9233083f-73c1-4b40-b4f0-ed25259b0944?signature=AYABeIr9bjuHvEB%2BxN4N8%2BR86fMAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBijLmbhMa8wr2z5vcLMnytwAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDITqKUy3LzM1lI8ZhAIBEIA7aPTGGzH3PWomqhCOa5EXwNI2xj0%2Bbu%2B6AvObVWJ6tAMxvEfkbatBxgNinpwvX53gSACV3%2BbFBUE0EpIAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgEGicFQdYUXIr9z8ccABaAxAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMUWad8YhIpTm33ibUAgEQgDvifDmDBoxc%2BWmyRyWo%2BSQYVI98mFRJGlDLOPtntqSVA96kJJLFBAWuKVXCLbMD2TF5XoGfuiUM%2BBR3EwAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEATDNDcc73LUQUv%2BY3YgsS1YAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAyh1JKZ0NXKnVLyuMECARCAO1m3T13QhaA4%2Ffs9KQyEAs%2FnDF6m%2BjsOoEChK60VuRv9QVr%2BOslM%2F3OpzYZ2Qag52eYIEH5SS345r0EGAgAAAAAMAAAQAAAAAAAAAAAAAAAAAArFgniwnMNyU%2BaAUvGSJzP%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJSWaA7BsZPLKOKT2em3ZdSTVkvqginUmRppa5I6b%2BC8nN23SMAxI7o2APXk4WBuuy%2F5qQPI4uDXFZdNGyKZxjoIPQ%3D&product=jira) — Jira only; choose your own site. Installing from the link needs an admin of that Jira site.
 
-1. Install it, open a Jira project in which you have the "Administer projects" permission, then choose Apps → ContextGuard. If Jira asks you to allow access for the app, allow it.
-2. **Try the sample.** Choose `Load sample migration (US Core 3.1.1 → 6.1.0)`. The assessment opens with `Release gate: blocked`, four cards that count the findings by group, and a table of seven findings, each with its verdict, why it has it, and the next step. Choose `Inspect` on a row to open a finding.
-3. **Check your own MedicationRequest.** Choose `Import your data`, then `Use example: Axid order`, then `Import and check`. The new assessment shows `Selected check passed`. Choose `Import your data` again, use the same example, remove its `requester` block from the text, and choose `Import and check`: this time the finding is `Confirmed conflict`.
-4. **Optional.** Gate your releases from a CI pipeline ([docs/CI_GATE.md](docs/CI_GATE.md)), choose `Ask the Assurance Agent` on an assessment (the site needs Rovo), or call ContextGuard's MCP tools from a Rovo agent or another client ([docs/MCP.md](docs/MCP.md)).
+Use a Jira project that has no ContextGuard data yet, because the sample is offered only in a project without an assessment. In it you need "Browse projects" and "Administer projects". A project that has data can start again with `Reset demo data` in `Settings`; read what a reset does first, in [docs/DEMO_WALKTHROUGH.md](docs/DEMO_WALKTHROUGH.md#the-sample-step-by-step).
 
-To close a finding of the sample, open case-t with `Inspect`, choose `Run check` (it becomes `Confirmed conflict`), then `Update artifact and revalidate`. Replace the text with this fixed artifact, which is `src/sample/fixtures/case-t.fixed.json`, and choose `Revalidate`:
+1. Install it, open that project, then choose Apps → ContextGuard. If Jira asks you to allow access for the app, allow it.
+2. **Try the sample.** Choose `Load sample migration (US Core 3.1.1 → 6.1.0)`. The assessment "Meridian sample migration" opens with `Release gate: blocked`, four cards that count the findings by group, and a table of seven findings, each with its verdict, why it has it, and the next step. Choose `Inspect` on a row to open a finding, then `Assessments` to go back to the assessment.
+3. **Check your own MedicationRequest.** Use synthetic or test data only. Choose `Import your data`, then `Use example: Axid order`, then `Import and check`. The new assessment shows `Selected check passed`. Choose `Import your data` again, use the same example, remove its `requester` block from the text, and choose `Import and check`: this time the finding is `Confirmed conflict`.
+4. **Optional.** Gate your releases from a CI pipeline ([docs/CI_GATE.md](docs/CI_GATE.md)), choose `Ask the Assurance Agent` on an assessment (the site needs Rovo), or call ContextGuard's MCP tools from a Rovo agent or another client ([docs/MCP.md](docs/MCP.md)). A pipeline and the MCP tools take data of your own too: use synthetic or test data only.
+
+To close a finding of the sample, go back to it first: in the list `Assessments` above the assessment, choose the entry that begins with "Meridian sample migration". Then open case-t with `Inspect`, choose `Run check` (it becomes `Confirmed conflict`), then `Update artifact and revalidate`. Replace the text with this fixed artifact, which is `src/sample/fixtures/case-t.fixed.json`, and choose `Revalidate`:
 
 ```json
 {
@@ -29,15 +31,15 @@ To close a finding of the sample, open case-t with `Inspect`, choose `Run check`
 
 The verdict becomes `Selected check passed`. Every screen of the demo, step by step, is in [docs/DEMO_WALKTHROUGH.md](docs/DEMO_WALKTHROUGH.md).
 
-Permissions inside the app follow the Jira project. Reading needs "Browse projects". Loading the sample, importing, running a check, revalidating and resetting need "Administer projects". Creating a work item needs "Browse projects" and "Create issues".
+Permissions inside the app follow the Jira project. Reading needs "Browse projects". Loading the sample, importing, running a check, revalidating and resetting need "Administer projects". Creating a work item needs "Browse projects" and "Create issues", and the project's create screen must have the field Labels. The walkthrough also moves a work item to Done in Jira, which needs Jira's "Transition issues".
 
 ## What it does
 
 An integration team has verification evidence for its FHIR artifacts: check results, partner test runs, sign-offs. When the specification is upgraded (the sample is US Core 3.1.1 → 6.1.0), ContextGuard decides for each selected claim on each artifact revision whether that evidence still proves the target rule.
 
 - It compares the source and the target specification, lists the change events, and gives every claim a verdict with its reason and the basis of its evidence.
-- Import your own data: paste FHIR R4 MedicationRequest resources, and ContextGuard checks them against US Core right away. Or paste an assessment bundle with your own specifications, artifacts and evidence ([docs/BUNDLE_FORMAT.md](docs/BUNDLE_FORMAT.md)).
-- The release gate: an assessment passes only when no finding needs action or context. The app shows it on the assessment, a CI pipeline asks it with a token, and an agent asks it through MCP.
+- Import your own data: paste FHIR R4 MedicationRequest resources, and ContextGuard checks them against US Core right away. Or paste an assessment bundle with your own specifications, artifacts and evidence for the claims that ContextGuard evaluates; a bundle can't add a rule ([docs/BUNDLE_FORMAT.md](docs/BUNDLE_FORMAT.md)). Use synthetic or test data only.
+- The release gate: an assessment passes only when no finding needs action or context. The app shows it on the assessment, a CI pipeline asks it with a token, and an agent asks it through MCP. Blocking a release requires a CI pipeline that enforces the gate. Retained evidence, including approved external evidence, can satisfy a claim without a new check.
 - On request, it runs the selected check of a finding, and creates a Jira work item for it.
 - Only a passing check resolves a finding. A work item that's moved to Done doesn't: the assessment counts it under "Done in Jira, not verified", and ContextGuard doesn't change the work item's status in Jira.
 - On a work item that ContextGuard created, the ContextGuard panel shows the finding: its verdict, whether the work item is Done in Jira but not verified, and when a passing check resolved it.
@@ -82,15 +84,15 @@ src/rovo/       the agent's action and the MCP tools, all read-only
 src/connector/  the optional Teamwork Graph connector
 ```
 
-Everything runs on Atlassian: Forge functions, Forge storage, and Jira's REST API. There's no external backend and no egress. The CI gate is a Forge web trigger whose answers are fixed in the manifest. Verdicts come from deterministic code, and no AI decides them: the agent and the MCP tools only read and report them. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Everything runs on Atlassian: Forge functions, Forge storage, and Jira's REST API. There's no external backend and no egress. The CI gate is a Forge web trigger whose answers are fixed in the manifest. Blocking a release requires a CI pipeline that enforces the gate. Verdicts come from deterministic code, and no AI decides them: the agent and the MCP tools only read and report them. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Deploy it yourself
 
-You need Node.js 22 or later, the Forge CLI (`npm install -g @forge/cli`), an Atlassian account, and a developer site.
+You need Node.js 24 LTS, the Forge CLI (`npm install -g @forge/cli`), an Atlassian account with an API token, and a developer site. The tests, the typecheck and the lint need Node.js 22.13 or a later 22, or Node.js 24, as ESLint, Vite and Vitest state in `package-lock.json`. The Forge CLI states its own versions: 16.2 takes Node.js 24 from 24.22.1. How to create the API token is in Atlassian's [Forge getting started guide](https://developer.atlassian.com/platform/forge/getting-started/).
 
-1. `git clone` this repository, and open its folder.
+1. `git clone https://github.com/septionfl/contextguard.git`, then `cd contextguard`.
 2. `npm ci`
-3. `forge login`. Run it yourself in your own terminal; it asks for your API token.
+3. `forge login`. Run it yourself in your own terminal; it asks for the e-mail address of your Atlassian account and the API token.
 4. `forge register`. It replaces `app.id` in `manifest.yml` with an app of your own.
 5. `forge deploy -e development`
 6. `forge install --product jira --site <your-site>.atlassian.net -e development`
