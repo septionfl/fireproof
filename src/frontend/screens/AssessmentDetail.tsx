@@ -96,7 +96,7 @@ function PageOfAssessment({ page, onInspect }: { page: AssessmentPage; onInspect
           <Lozenge>{SPEC_LOZENGES[spec.label]}</Lozenge>
         </Inline>
       ))}
-      <GateStatus findings={page.findings} />
+      <GateStatus mappings={page.assessment.mappings} findings={page.findings} />
       {/* The number stands before its label, so that a card is read as
       "3 Evidence still valid". The hint says what the group counts. */}
       <Inline space="space.150" shouldWrap>
@@ -141,7 +141,17 @@ function PageOfAssessment({ page, onInspect }: { page: AssessmentPage; onInspect
 
 // What the CI gate answers for this assessment, by the rule of the gate. A blocked gate names its
 // verdicts in the order of the gate.
-function GateStatus({ findings }: { findings: AssessmentPage["findings"] }) {
+function GateStatus({ mappings, findings }: { mappings: AssessmentPage["assessment"]["mappings"]; findings: AssessmentPage["findings"] }) {
+  // The page leaves out a mapping whose finding couldn't be read, and the CI gate refuses such an
+  // assessment (stored-data-unreadable). So the line doesn't judge the findings that are left.
+  const shown = new Set(findings.map((finding) => finding.id));
+  if (mappings.some((mapping) => !shown.has(mapping.findingId))) {
+    return (
+      <SectionMessage appearance="error" title="Release gate: unavailable">
+        <Text>{"Some findings of this assessment couldn't be read, so the gate can't be evaluated. A project admin can reset the demo data in Settings."}</Text>
+      </SectionMessage>
+    );
+  }
   const blocking = blockingVerdicts(findings.map((finding) => finding.verdict));
   if (blocking.length === 0) {
     return (

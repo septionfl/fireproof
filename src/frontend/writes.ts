@@ -117,6 +117,8 @@ export type WriteModal = {
   close: (session: number) => void;
   // Whether this is the open modal, on a mounted component.
   isOpen: (session: number) => boolean;
+  // Whether send would send this modal's write now: the modal is open and no app write is under way.
+  maySend: (session: number) => boolean;
   // A refusal of the screen itself, which sends nothing.
   refuse: (session: number, failure: string) => void;
   // The modal shows something else than what was refused, so the refusal goes.
@@ -150,6 +152,10 @@ export function useWriteModal(writes: Writes): WriteModal {
 
   function isOpen(session: number): boolean {
     return isThere() && now.current.session === session;
+  }
+
+  function maySend(session: number): boolean {
+    return isOpen(session) && writes.underWay === undefined;
   }
 
   // The button that opens the modal waits for every app write. A click that arrives while the modal
@@ -189,7 +195,7 @@ export function useWriteModal(writes: Writes): WriteModal {
     whenDone: (data: T) => void,
     holdsWhatWasSent: () => boolean = () => true,
   ): void {
-    if (!isOpen(session) || writes.underWay !== undefined) {
+    if (!maySend(session)) {
       return;
     }
     become({ session, failure: undefined });
@@ -217,5 +223,5 @@ export function useWriteModal(writes: Writes): WriteModal {
     });
   }
 
-  return { drawn, open, close, isOpen, refuse, clearFailure, send };
+  return { drawn, open, close, isOpen, maySend, refuse, clearFailure, send };
 }

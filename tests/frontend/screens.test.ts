@@ -8,8 +8,12 @@ import { z } from "zod";
 import { JiraError, type Permission } from "../../src/adapters/jira";
 import type { KvLike } from "../../src/adapters/kv-types";
 import { openKvsRepository, resetKvsRepository } from "../../src/adapters/kvs-repo";
+import { importBundle as importAssessmentBundle } from "../../src/app/assessment";
 import { CI_ACTOR_ID } from "../../src/app/ci-actor";
+import { KEYS } from "../../src/app/repository";
 import { runCheck } from "../../src/app/revalidate";
+import { answerGate } from "../../src/ci/gate";
+import { createToken } from "../../src/ci/tokens";
 import { hashJson } from "../../src/engine/canonical";
 import { App } from "../../src/frontend/App";
 import { GATE_WORKFLOW } from "../../src/frontend/ci-workflow";
@@ -29,6 +33,7 @@ import { fakeJira, type FakeJira } from "../helpers/fake-jira";
 import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
 import { kvWithSetHook } from "../helpers/observed-kv";
+import { PIPELINE_DEMO } from "../helpers/pipeline-demo";
 
 // The screens run as they do in Jira, on the reconciler of @forge/react, and talk to the page that
 // hosts them over globalThis.__bridge. Here the host is this file: it keeps the document that the
@@ -58,6 +63,8 @@ type Page = {
   invoked: string[];
   // The storage of the site, for what another writer than the page stores, such as the CI gate.
   kv: KvLike;
+  // What the storage holds, by key, for a test that takes a record out of it.
+  store: Map<string, unknown>;
   jira: FakeJira;
   setNow: (now: string) => void;
   // The next write to a key that isKey picks fails, as a crash between two steps of the repository does.
@@ -117,7 +124,8 @@ function rejectingWith(reason: unknown): { then: (resolved: unknown, rejected: (
 function openApp(permissions: Permission[], rejection?: { reason: unknown }, rovoOfHost: HostOfRovo = WITHOUT_ROVO): Page {
   rootsOfEarlierApps.add(rootOfThisApp);
   let failsNext: (key: string) => boolean = () => false;
-  const kv = kvWithSetHook(fakeKv(), (key) => {
+  const store = new Map<string, unknown>();
+  const kv = kvWithSetHook(fakeKv(store), (key) => {
     if (!failsNext(key)) {
       return Promise.resolve();
     }
@@ -178,6 +186,7 @@ function openApp(permissions: Permission[], rejection?: { reason: unknown }, rov
     doc: () => ForgeDocSchema.parse(sent),
     invoked,
     kv,
+    store,
     asked,
     rovoChats,
     jira,
@@ -1197,6 +1206,147 @@ test("an import modal that is opened again starts on the tab of resources, witho
   expect(resourcesFieldOf(page).props.defaultValue).toBe("");
   expect(elementsOf(modalOf(page), "ListItem")).toEqual([]);
   expect(buttonOf(page, IMPORT_AND_CHECK).props.isDisabled).toBe(true);
+});
+
+const LIMIT_REACHED = "Limit reached. Reset demo data to continue.";
+
+// The project then holds as many assessments as it may, so the import of new resources is refused.
+async function fillsTheProject(page: Page): Promise<void> {
+  const repo = await openKvsRepository(page.kv, "10000", seqGen());
+  for (let count = 1; count <= 10; count += 1) {
+    const bundle: unknown = JSON.parse(tighteningBundle(`Synthetic tightening ${String(count)}`));
+    await importAssessmentBundle({ repo, now: () => "2026-12-12T02:00:00.000Z" }, bundle, { accountId: "synthetic-account-1" }, "CUSTOM");
+  }
+}
+
+function picksAgainst(page: Page, value: "SOURCE" | "TARGET"): void {
+  propFunctionOf(radioGroupOf(page), "onChange")({ target: { value } });
+}
+
+// The Axid order sent against 3.1.1, into a project that is full, and refused while its answer is
+// held. The handler has answered when this returns, and the app has not seen the answer yet.
+async function sendsTheAxidOrderAgainstTheOldVersion(page: Page): Promise<{ release: () => void }> {
+  await fillsTheProject(page);
+  await opensTheResourcesTab(page);
+  press(page, AXID_EXAMPLE);
+  await shows(page, "Ready to import 1 MedicationRequest resource.");
+  picksAgainst(page, "SOURCE");
+  await vi.waitFor(() => {
+    expect(radioGroupOf(page).props.value).toBe("SOURCE");
+  });
+  const importing = holdNextAnswer("importResources");
+  press(page, IMPORT_AND_CHECK);
+  await vi.waitFor(() => {
+    expect(importing.isAnswered()).toBe(true);
+  });
+  return importing;
+}
+
+// The choice is sent with the resources, so a refusal of the other choice is about nothing that the
+// modal shows.
+test("a refusal that arrives after Check against was changed does not show", async () => {
+  const page = openApp(ADMIN);
+  const importing = await sendsTheAxidOrderAgainstTheOldVersion(page);
+
+  picksAgainst(page, "TARGET");
+  await vi.waitFor(() => {
+    expect(radioGroupOf(page).props.value).toBe("TARGET");
+  });
+  await receivesTheHeldAnswer(page, importing);
+
+  expect(errorsIn(modalOf(page))).toEqual([]);
+});
+
+// Only a change of the choice changes what would be sent.
+test("a refusal stays while the choice that was sent is picked again, and goes when the other one is picked", async () => {
+  const page = openApp(ADMIN);
+  const importing = await sendsTheAxidOrderAgainstTheOldVersion(page);
+
+  picksAgainst(page, "SOURCE");
+  await receivesTheHeldAnswer(page, importing);
+  await vi.waitFor(() => {
+    expect(errorsIn(modalOf(page))).toEqual([LIMIT_REACHED]);
+  });
+  picksAgainst(page, "SOURCE");
+  await callsOfThisTurnAreSent();
+  expect(errorsIn(modalOf(page))).toEqual([LIMIT_REACHED]);
+
+  picksAgainst(page, "TARGET");
+  await vi.waitFor(() => {
+    expect(errorsIn(modalOf(page))).toEqual([]);
+  });
+});
+
+// A button of an earlier document can be handed over while the write of the other tab is under way.
+// The write lock turns it away, so the refusal of that write stays with the tab that sent it.
+test("Import and check of an earlier document, handed over while a bundle is imported, leaves the bundle's refusal on its tab", async () => {
+  const page = openApp(ADMIN);
+  await opensTheResourcesTab(page);
+  press(page, AXID_EXAMPLE);
+  await shows(page, "Ready to import 1 MedicationRequest resource.");
+  const importAndCheckOfThen = propFunctionOf(buttonOf(page, IMPORT_AND_CHECK), "onClick");
+  propFunctionOf(tabsOf(page), "onChange")(1);
+  await vi.waitFor(() => {
+    expect(tabsOf(page).props.selected).toBe(1);
+  });
+  propFunctionOf(bundleFieldOf(page), "onChange")({ target: { value: "{" } });
+  const importing = holdNextAnswer("importBundle");
+  press(page, "Import");
+  await vi.waitFor(() => {
+    expect(importing.isAnswered()).toBe(true);
+  });
+  propFunctionOf(tabsOf(page), "onChange")(0);
+  await vi.waitFor(() => {
+    expect(tabsOf(page).props.selected).toBe(0);
+  });
+
+  importAndCheckOfThen();
+  await receivesTheHeldAnswer(page, importing);
+
+  expect(page.invoked.filter((handler) => handler === "importResources" || handler === "importBundle")).toEqual(["importBundle"]);
+  expect(errorsIn(modalOf(page))).toEqual([]);
+  await shows(page, "Ready to import 1 MedicationRequest resource.");
+  propFunctionOf(tabsOf(page), "onChange")(1);
+  await vi.waitFor(() => {
+    expect(errorsIn(modalOf(page))).toEqual([BUNDLE_REFUSED]);
+  });
+});
+
+// A click that sends nothing, here one on a text that is no JSON, is no sender either, so a refusal
+// that waits on the other tab still waits there.
+test("Import and check of an earlier document on a text that is no JSON leaves a waiting refusal on its tab", async () => {
+  const page = openApp(ADMIN);
+  await opensTheResourcesTab(page);
+  press(page, AXID_EXAMPLE);
+  await shows(page, "Ready to import 1 MedicationRequest resource.");
+  const importAndCheckOfThen = propFunctionOf(buttonOf(page, IMPORT_AND_CHECK), "onClick");
+  typesResources(page, '{ "resourceType": ');
+  await shows(page, NOT_JSON);
+  propFunctionOf(tabsOf(page), "onChange")(1);
+  await vi.waitFor(() => {
+    expect(tabsOf(page).props.selected).toBe(1);
+  });
+  propFunctionOf(bundleFieldOf(page), "onChange")({ target: { value: "{" } });
+  const importing = holdNextAnswer("importBundle");
+  press(page, "Import");
+  await vi.waitFor(() => {
+    expect(importing.isAnswered()).toBe(true);
+  });
+  propFunctionOf(tabsOf(page), "onChange")(0);
+  await vi.waitFor(() => {
+    expect(tabsOf(page).props.selected).toBe(0);
+  });
+  await receivesTheHeldAnswer(page, importing);
+  expect(errorsIn(modalOf(page))).toEqual([]);
+
+  importAndCheckOfThen();
+  await callsOfThisTurnAreSent();
+
+  expect(errorsIn(modalOf(page))).toEqual([]);
+  propFunctionOf(tabsOf(page), "onChange")(1);
+  await vi.waitFor(() => {
+    expect(errorsIn(modalOf(page))).toEqual([BUNDLE_REFUSED]);
+  });
 });
 
 // Every document that the app sends from now on, as JSON when it is sent. The reconciler changes a
@@ -5118,6 +5268,8 @@ test("an admin sees the URL of the gate, that there is no token, Create token, a
   await shows(page, "No token.");
   expect(textsOf(page.doc(), "Text")).toEqual(expect.arrayContaining([CI_GATE_INTRO, "No token.", SAMPLE_LABEL]));
   expect(textsOf(page.doc(), "Text")).not.toContain("Ask a project admin to create a token.");
+  expect(textsOf(page.doc(), "Text")).not.toContain(NO_ASSESSMENT_YET);
+  expect(textsOf(page.doc(), "ListItem")).toEqual(SECRETS_OF_AN_ADMIN);
   expect(textsOf(page.doc(), "Code")).toEqual([SYNTHETIC_GATE_URL, sampleId]);
   expect(buttonOf(page, "Create token").props.appearance).toBe("primary");
   expect(textsOf(page.doc(), "Button")).not.toContain("Revoke token");
@@ -5186,7 +5338,7 @@ test("Revoke token asks first, Cancel keeps the token, and a confirmed revocatio
 });
 
 // The URL of the gate is for those who may manage the token.
-test("a user who cannot administer the project sees whether there is a token, is told to ask a project admin, and sees the assessments without the URL and without a button of the token", async () => {
+test("a user who cannot administer the project sees whether there is a token, is told to ask a project admin, who can copy the URL here, and sees the assessments without the URL and without a button of the token", async () => {
   const permissions: Permission[] = [...ADMIN];
   const page = openApp(permissions);
   await shows(page, "Import your data");
@@ -5197,6 +5349,7 @@ test("a user who cannot administer the project sees whether there is a token, is
 
   await shows(page, "No token.");
   expect(textsOf(page.doc(), "Text")).toContain("Ask a project admin to create a token.");
+  expect(textsOf(page.doc(), "ListItem")).toEqual(["CONTEXTGUARD_GATE_URL: the gate URL, which a project admin can copy here.", "CONTEXTGUARD_TOKEN: the token from step 1."]);
   expect(textsOf(page.doc(), "Text")).toContain(SAMPLE_LABEL);
   expect(textsOf(page.doc(), "Code")).toEqual([sampleId]);
   expect(textsOf(page.doc(), "Button").filter((text) => text.includes("token"))).toEqual([]);
@@ -5548,12 +5701,58 @@ test("an imported Axid order that passes 6.1.0 passes the release gate, and a fi
   expect(textsOf(page.doc())).toContain("No findings match this filter.");
 });
 
+const GATE_TOKEN = `cg1_${"S".repeat(43)}`;
+
+// The scenario of the CI gate's test. An import writes the findings before the assessment, so no
+// write of the app leaves a mapping without its finding. This takes the finding of release-order,
+// which is to revalidate, out of the storage. The page then shows stable-order alone, whose
+// evidence is still valid, and the CI gate refuses the assessment, so the page doesn't say that
+// the gate passes.
+test("an assessment that names a finding which can't be read says that its release gate is unavailable, where the CI gate refuses it", async () => {
+  const page = openApp(ADMIN);
+  await shows(page, "Import your data");
+  await importFromThePage(page, JSON.stringify(PIPELINE_DEMO));
+  await opens(page, "Pipeline demo");
+  expect(sectionMessagesTitled(page, "Release gate").map((message) => message.props.title)).toEqual(["Release gate: blocked"]);
+
+  const assessment = (await (await openKvsRepository(page.kv, "10000", seqGen())).listAssessments()).at(0);
+  const releaseOrder = assessment?.mappings.find((candidate) => candidate.artifactName === "release-order")?.findingId ?? "";
+  const keys = [...page.store.keys()].filter((key) => key.includes(`:${KEYS.finding(releaseOrder)}:`));
+  expect(keys.length).toBeGreaterThan(0);
+  for (const key of keys) {
+    page.store.delete(key);
+  }
+  press(page, "Settings");
+  await vi.waitFor(() => {
+    expect(textsOf(page.doc(), "Heading")).toEqual(SETTINGS_HEADINGS);
+  });
+  press(page, "Assessments");
+  await opens(page, "Pipeline demo");
+
+  expect(rowsOf(page).map((cells) => cells.slice(0, 3))).toEqual([["stable-order", DOSAGE_CELL, "Evidence retained"]]);
+  expect(sectionMessagesTitled(page, "Release gate").map((message) => [message.props.appearance, message.props.title, everyText(message)])).toEqual([
+    [
+      "error",
+      "Release gate: unavailable",
+      "Some findings of this assessment couldn't be read, so the gate can't be evaluated. A project admin can reset the demo data in Settings.",
+    ],
+  ]);
+  await createToken(page.kv, "10000", GATE_TOKEN, "2026-12-12T03:00:00.000Z");
+  const gateRequest = { method: "GET", body: "", path: "/", headers: { authorization: [`Bearer ${GATE_TOKEN}`] }, queryParameters: { assessmentId: [assessment?.id ?? ""] } };
+  expect(await answerGate({ kv: page.kv, now: () => "2026-12-12T03:00:00.000Z", log: () => undefined }, gateRequest)).toEqual({ outputKey: "stored-data-unreadable" });
+});
+
+const NO_ASSESSMENT_YET = "Load the sample or import your data first. Each assessment then appears here with its id.";
+const SECRETS_OF_AN_ADMIN = ["CONTEXTGUARD_GATE_URL: the gate URL below.", "CONTEXTGUARD_TOKEN: the token from step 1."];
+
+// The texts of a project that has no assessment yet.
 const CI_STEP_TEXTS = [
   "Let a CI pipeline ask ContextGuard whether a release can go ahead. The build passes only when no finding needs action or context. A pipeline can also send a changed artifact, which ContextGuard checks before it answers.",
   "No token.",
   "ContextGuard shows a token once. Store it as a secret in your CI system.",
   "Treat both as secrets. Don't paste them into chats, files, or screenshots.",
   "Set the repository variable CONTEXTGUARD_ASSESSMENT_ID to one of these assessment ids, then add this workflow under .github/workflows/.",
+  NO_ASSESSMENT_YET,
   "Exit 0: the gate passes. Exit 1: it's blocked, and the answer names the verdicts that block it. Exit 2: ContextGuard couldn't evaluate it.",
   "To send a changed artifact from the pipeline, use the second example workflow in the repository.",
 ];
@@ -5570,6 +5769,7 @@ test("Settings shows the CI gate in three steps with the workflow, then what Con
   const page = openApp(ADMIN);
   await showsSettings(page);
   await shows(page, "Reset demo data starts a fresh dataset for this project. Jira work items stay.");
+  await shows(page, NO_ASSESSMENT_YET);
 
   const doc = page.doc();
   expect(elementsOf(doc, "Heading").map((heading) => [heading.props.size, ownText(heading)])).toEqual([
@@ -5587,7 +5787,7 @@ test("Settings shows the CI gate in three steps with the workflow, then what Con
     "Engine 0.1.0 · Evaluator 1.0.0 · Normalization 1.0.0 · Registry 1.0.0",
     "Reset demo data starts a fresh dataset for this project. Jira work items stay.",
   ]);
-  expect(textsOf(doc, "ListItem")).toEqual(["CONTEXTGUARD_GATE_URL: the gate URL below.", "CONTEXTGUARD_TOKEN: the token from step 1."]);
+  expect(textsOf(doc, "ListItem")).toEqual(SECRETS_OF_AN_ADMIN);
   expect(textsOf(doc, "Code")).toEqual([SYNTHETIC_GATE_URL]);
   expect(elementsOf(doc, "CodeBlock").map((block) => [block.props.language, block.props.text])).toEqual([["yaml", GATE_WORKFLOW]]);
   expect(typesIn(doc, ["Heading", "Button", "List", "Code", "CodeBlock"])).toEqual([

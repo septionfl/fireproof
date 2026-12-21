@@ -63,6 +63,8 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesE
   const revoke = useWriteModal(writes);
   const gate = currentOf(reading, tokenWritesEnded);
   const list = currentOf(listReading, datasetWritesEnded);
+  // Only who may create a token sees where to send it, and step 2 says below only when it is there.
+  const shownUrl = gate.status === "loaded" && gate.data.canManage ? gate.data.url : undefined;
 
   function gateNow(): Loaded<CiGateView> {
     return currentOf(readingNow.current, writes.tokenWritesEnded);
@@ -174,11 +176,10 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesE
       )}
       <Heading size="xsmall">2. Add two secrets</Heading>
       <List type="unordered">
-        <ListItem>CONTEXTGUARD_GATE_URL: the gate URL below.</ListItem>
+        <ListItem>{shownUrl !== undefined ? "CONTEXTGUARD_GATE_URL: the gate URL below." : "CONTEXTGUARD_GATE_URL: the gate URL, which a project admin can copy here."}</ListItem>
         <ListItem>CONTEXTGUARD_TOKEN: the token from step 1.</ListItem>
       </List>
-      {/* Only who may create a token sees where to send it. */}
-      {gate.status === "loaded" && gate.data.canManage && <Code>{gate.data.url}</Code>}
+      {shownUrl !== undefined && <Code>{shownUrl}</Code>}
       <Text color="color.text.subtle">Treat both as secrets. Don't paste them into chats, files, or screenshots.</Text>
       <Heading size="xsmall">3. Add the workflow</Heading>
       <Text>Set the repository variable CONTEXTGUARD_ASSESSMENT_ID to one of these assessment ids, then add this workflow under .github/workflows/.</Text>
@@ -187,6 +188,7 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesE
           <Text>{list.message}</Text>
         </SectionMessage>
       )}
+      {list.status === "loaded" && list.data.length === 0 && <Text>Load the sample or import your data first. Each assessment then appears here with its id.</Text>}
       {list.status === "loaded" &&
         assessmentOptions(list.data).map(({ label, value }) => (
           <Inline key={value} space="space.100" alignBlock="center">

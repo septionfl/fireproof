@@ -245,16 +245,21 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
   }
 
   // The tab that sends, and whether it holds the same text when the answer comes. A change of tab
-  // alone changes no text, so the refusal waits on its tab.
+  // alone changes no text, so the refusal waits on its tab. Only a click that sends, or that the
+  // modal refuses itself, becomes the sender, so it is called once the modal may send.
   function sendsFrom(tab: number): () => boolean {
     refusedOn.current = tab;
     const sent = revisions.current[tab];
     return () => revisions.current[tab] === sent;
   }
 
+  // The host can hand over a button of an earlier document while a write is under way. The write
+  // lock turns such a click away, so it changes nothing, not even which tab sent last.
   function importResources(): void {
+    if (!modal.maySend(session)) {
+      return;
+    }
     const { resourcesText, against: chosen } = typed.current;
-    const holdsWhatWasSent = sendsFrom(0);
     const readiness = readinessOf(resourcesText, chosen);
     if (readiness.kind === "UNREADABLE") {
       setPreview("");
@@ -264,6 +269,7 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
     if (readiness.kind === "REFUSED") {
       return;
     }
+    const holdsWhatWasSent = sendsFrom(0);
     if (readiness.kind === "TOO_LARGE") {
       modal.refuse(session, TOO_LARGE);
       return;
@@ -282,6 +288,9 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
   }
 
   function importBundle(): void {
+    if (!modal.maySend(session)) {
+      return;
+    }
     const { bundleJson } = typed.current;
     const holdsWhatWasSent = sendsFrom(1);
     // A bundle above the limit is not sent.
@@ -392,9 +401,12 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
                   value={against}
                   onChange={(event) => {
                     const value: unknown = event.target.value;
-                    if (isCheckAgainst(value) && modal.isOpen(session)) {
+                    if (isCheckAgainst(value) && modal.isOpen(session) && value !== typed.current.against) {
                       typed.current.against = value;
                       setAgainst(value);
+                      // The choice is sent with the resources, so a new choice is a change of what
+                      // they would send, as an edit of the text is.
+                      changesTextOn(0);
                     }
                   }}
                 />

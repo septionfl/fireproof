@@ -2080,8 +2080,10 @@ test(
 // the order in which typing, examples, changes of tab and the buttons of earlier documents are
 // handed over, an import sends the text and the tab that the modal showed last. The reconciler gives
 // every element that it creates a key of its own, so a field is told apart from the one that
-// replaced it. An uncontrolled field shows its first text and then what was typed into it. The calls
-// are never answered, so a run sends at most one import.
+// replaced it. An uncontrolled field shows its first text and then what was typed into it. The
+// first call is answered after the last step, with a refusal, and the others never are, so a run
+// sends at most one import. The refusal shows on the tab that sent, while that tab is shown and its
+// text is the one that was sent, whatever the buttons of earlier documents did in the meantime.
 function ImportOnItsOwn(): ReactElement {
   const { writes, underWay } = useWrites();
   return createElement(ImportBundle, { writes, writeUnderWay: underWay, onOpened: () => undefined });
@@ -2124,8 +2126,21 @@ const IMPORT_REACHES = [
   "resources were sent",
   "resources of an example were sent",
   "a bundle was sent",
+  "Import and check was handed over while a bundle was imported",
+  "Import was handed over while resources were imported",
+  "a refusal came while the tab that sent was shown",
+  "a refusal came while the other tab was shown",
+  "a refusal came after the text that was sent had changed",
 ] as const;
 type ImportReach = (typeof IMPORT_REACHES)[number];
+
+const REFUSAL = "The input failed validation.";
+
+function errorsIn(doc: ForgeDoc): string[] {
+  return elementsOf(doc, "SectionMessage")
+    .filter((message) => message.props.appearance === "error")
+    .map((message) => textsOf(message, "Text").join(" | "));
+}
 
 function fieldIn(doc: ForgeDoc, fieldId: string): ForgeDoc | undefined {
   return elementsOf(doc, "TextArea").find((element) => String(element.props.id).endsWith(`-${fieldId}`));
@@ -2147,7 +2162,10 @@ async function settles(): Promise<void> {
   }
 }
 
-type Mismatch = { step: number; sent: unknown[]; expected: unknown[] };
+type Mismatch = { step: number; sent: unknown[]; expected: unknown[] } | { refusal: "WHEN_IT_CAME" | "ON_THE_TAB_THAT_SENT"; shown: string[]; expected: string[] };
+
+// The tab of the import that was sent, and whether its text changed after the send.
+type Sender = { tab: number; changed: boolean };
 
 async function importRunOf(steps: readonly ImportStep[]): Promise<{ mismatches: Mismatch[]; reached: Set<ImportReach> }> {
   rootsOfEarlierRuns.add(rootOfThisRun);
@@ -2157,6 +2175,9 @@ async function importRunOf(steps: readonly ImportStep[]): Promise<{ mismatches: 
   const calls: unknown[] = [];
   const mismatches: Mismatch[] = [];
   const reached = new Set<ImportReach>();
+  let sender: Sender | undefined = undefined;
+  // The answer to the first call, which comes after the last step.
+  const held: { refuses?: () => void } = {};
   host.command = (name, data) => {
     if (name === "reconcile") {
       const { forgeDoc } = z.looseObject({ forgeDoc: z.unknown() }).parse(data);
@@ -2177,7 +2198,14 @@ async function importRunOf(steps: readonly ImportStep[]): Promise<{ mismatches: 
       throw new Error(`the host has no answer to ${name}`);
     }
     calls.push(data);
-    return new Promise(() => undefined);
+    if (calls.length > 1) {
+      return new Promise(() => undefined);
+    }
+    return new Promise((resolve) => {
+      held.refuses = () => {
+        resolve({ ok: false, error: { code: "INPUT_INVALID", message: REFUSAL } });
+      };
+    });
   };
 
   ForgeReconciler.render(createElement(StrictMode, null, createElement(ImportOnItsOwn)));
@@ -2217,6 +2245,9 @@ async function importRunOf(steps: readonly ImportStep[]): Promise<{ mismatches: 
         }
         if (key === resourcesNow || key === bundleNow) {
           shown.set(key, step.text);
+          if (sender !== undefined && sender.tab === (key === resourcesNow ? 0 : 1)) {
+            sender.changed = true;
+          }
         } else if (step.do === "TYPE_RESOURCES") {
           reached.add("a change of a field that an example replaced was handed over");
         }
@@ -2227,6 +2258,9 @@ async function importRunOf(steps: readonly ImportStep[]): Promise<{ mismatches: 
         const clicks = callbackOf(pick((doc) => buttonIn(doc, step.label)) ?? latest, "onClick");
         if (clicks !== undefined && tabNow === 1) {
           reached.add("an example was handed over while the bundle tab is shown");
+        }
+        if (clicks !== undefined && tabNow === 0 && sender?.tab === 0) {
+          sender.changed = true;
         }
         clicks?.();
         break;
@@ -2244,8 +2278,12 @@ async function importRunOf(steps: readonly ImportStep[]): Promise<{ mismatches: 
         if (tabNow === 1) {
           reached.add("Import and check was handed over while the bundle tab is shown");
         }
+        if (tabNow === 0 && sender?.tab === 1) {
+          reached.add("Import and check was handed over while a bundle was imported");
+        }
         if (tabNow === 0 && sentBefore === 0 && READY_TEXTS.has(resourcesText)) {
           expected.push({ functionKey: "importResources", payload: { resourcesText, against: "TARGET" } });
+          sender = { tab: 0, changed: false };
           reached.add("resources were sent");
           if (!RESOURCES_TEXTS.includes(resourcesText)) {
             reached.add("resources of an example were sent");
@@ -2262,8 +2300,12 @@ async function importRunOf(steps: readonly ImportStep[]): Promise<{ mismatches: 
         if (tabNow === 0) {
           reached.add("Import was handed over while the tab of resources is shown");
         }
+        if (tabNow === 1 && sender?.tab === 0) {
+          reached.add("Import was handed over while resources were imported");
+        }
         if (tabNow === 1 && sentBefore === 0) {
           expected.push({ functionKey: "importBundle", payload: { bundleJson: bundleNow === undefined ? "" : (shown.get(bundleNow) ?? "") } });
+          sender = { tab: 1, changed: false };
           reached.add("a bundle was sent");
         }
         clicks();
@@ -2279,11 +2321,48 @@ async function importRunOf(steps: readonly ImportStep[]): Promise<{ mismatches: 
       mismatches.push({ step: index, sent, expected });
     }
   }
+  if (sender !== undefined && held.refuses !== undefined) {
+    mismatches.push(...(await mismatchesOfTheRefusal(docs, sender, held.refuses, reached)));
+  }
   return { mismatches, reached };
 }
 
-// Half of the runs of the seed that reach each (21 Dec: 98, 130, 51, 150, 140, 101 and 166, in the
-// order below), so that a change that takes the runs away from them shows.
+// The refusal comes after the last step, and then the tab that sent is picked.
+async function mismatchesOfTheRefusal(docs: ForgeDoc[], sender: Sender, refuses: () => void, reached: Set<ImportReach>): Promise<Mismatch[]> {
+  const isShownOnItsTab = !sender.changed;
+  reached.add(sender.changed ? "a refusal came after the text that was sent had changed" : sender.tab === tabShownIn(docs) ? "a refusal came while the tab that sent was shown" : "a refusal came while the other tab was shown");
+  refuses();
+  await settles();
+  const mismatches: Mismatch[] = [];
+  const whenItCame = { shown: errorsIn(lastOf(docs)), expected: isShownOnItsTab && tabShownIn(docs) === sender.tab ? [REFUSAL] : [] };
+  if (JSON.stringify(whenItCame.shown) !== JSON.stringify(whenItCame.expected)) {
+    mismatches.push({ refusal: "WHEN_IT_CAME", ...whenItCame });
+  }
+  if (tabShownIn(docs) !== sender.tab) {
+    callbackOf(elementsOf(lastOf(docs), "Tabs").at(0) ?? lastOf(docs), "onChange")?.(sender.tab);
+    await settles();
+    const onItsTab = { shown: errorsIn(lastOf(docs)), expected: isShownOnItsTab ? [REFUSAL] : [] };
+    if (JSON.stringify(onItsTab.shown) !== JSON.stringify(onItsTab.expected)) {
+      mismatches.push({ refusal: "ON_THE_TAB_THAT_SENT", ...onItsTab });
+    }
+  }
+  return mismatches;
+}
+
+function lastOf(docs: ForgeDoc[]): ForgeDoc {
+  const latest = docs.at(-1);
+  if (latest === undefined) {
+    throw new Error("the modal drew nothing");
+  }
+  return latest;
+}
+
+function tabShownIn(docs: ForgeDoc[]): unknown {
+  return elementsOf(lastOf(docs), "Tabs").at(0)?.props.selected;
+}
+
+// Half of the runs of the seed that reach each (21 Dec: 98, 130, 51, 150, 140, 101, 166, 11, 11, 140, 46
+// and 120, in the order below), so that a change that takes the runs away from them shows.
 const IMPORT_RUNS = { numRuns: 800, seed: 20261221 };
 const IMPORT_RUNS_THAT_REACH_AT_LEAST: Record<ImportReach, number> = {
   "a change of a field that an example replaced was handed over": 49,
@@ -2293,6 +2372,11 @@ const IMPORT_RUNS_THAT_REACH_AT_LEAST: Record<ImportReach, number> = {
   "resources were sent": 70,
   "resources of an example were sent": 50,
   "a bundle was sent": 83,
+  "Import and check was handed over while a bundle was imported": 5,
+  "Import was handed over while resources were imported": 5,
+  "a refusal came while the tab that sent was shown": 70,
+  "a refusal came while the other tab was shown": 23,
+  "a refusal came after the text that was sent had changed": 60,
 };
 
 test("an import sends the text and the tab that the modal showed last, for every order of typing, examples, changes of tab and buttons of earlier documents", async () => {
