@@ -4205,7 +4205,7 @@ test("when the host answers whether Rovo is enabled with the text \"false\", the
   expect(logged).not.toHaveBeenCalled();
 });
 
-// Points 1 and 2: beside "Import assessment bundle", and with the default appearance.
+// Beside "Import assessment bundle", and with the default appearance.
 test("where Rovo is enabled the page of an assessment has the button of the agent beside the one of the import, and it is no primary button", async () => {
   const page = openApp(ADMIN, undefined, { isEnabled: true, context: CONTEXT_OF_DEMO, opens: true });
   await loadsTheSample(page);

@@ -227,7 +227,7 @@ test("the panel of a work item that is open shows the verdict, the claim, the as
   expectsAPanelThatOnlyReads(panel);
 });
 
-// Done in Jira is no verdict.
+// On the issue itself: Done in Jira is no verdict.
 test("the panel of a work item that is Done in Jira while no check passed warns that the finding is not resolved", async () => {
   const at = site();
   await withWorkItemOfCaseT(at);

@@ -142,7 +142,7 @@ test("the agent has three conversation starters, and each is a text", () => {
   expect(STARTERS).toHaveLength(3);
 });
 
-// Rovo.open takes an agent of the same app, by the key and the name of its module. The
+// rovo.open takes an agent of the same app, by the key and the name of its module. The
 // page of the assessment has them from src/frontend/labels.ts.
 test("the agent that the page of an assessment opens is the one of the manifest", () => {
   expect(lines).toContain(`    - key: ${ASSURANCE_AGENT.agentKey}`);
