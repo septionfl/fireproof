@@ -1,13 +1,15 @@
 {
-  "name": "jira-project-page-ui-kit",
-  "version": "1.1.55-next.8",
+  "name": "contextguard",
+  "version": "1.0.0",
+  "description": "FHIR change assurance for Jira, built on Atlassian Forge.",
   "main": "index.js",
   "license": "MIT",
   "private": true,
   "scripts": {
     "lint": "eslint .",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "schema:bundle": "tsx scripts/bundle-schema.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
