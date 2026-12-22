@@ -124,7 +124,7 @@ const STARTERS = [
   "Summarize this project's Fireproof assessment.",
 ];
 
-// The starters name no project, because a judge has another one than MHI.
+// The starters name no project, because every site has projects of its own.
 // Forge takes at most 30 characters for the name of an agent and 85 for a starter.
 test("the conversation starters name no project, and the name and the starters are within the lengths that Forge takes", () => {
   expect(lines.filter((line) => /^ {8}- "/.test(line))).toEqual(STARTERS.map((starter) => `        - "${starter}"`));

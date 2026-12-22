@@ -22,8 +22,8 @@ const lines = manifest.split("\n");
 
 // A native module with the title "Fireproof" and no display conditions, whose resolver and
 // resource are its own. Forge needs a label beside the title (manifest reference, "Jira issue
-// context"). The head of the folded panel read "Fireproof Fireproof" on the tenant, so the
-// label is "Finding status".
+// context"). With the title as the label too, the head of the folded panel showed the app's name
+// twice, so the label is "Finding status".
 test("the manifest has the panel of an issue, with a resolver and a resource of its own and no display conditions", () => {
   expect(manifest).toContain(
     [

@@ -4,7 +4,7 @@ import type { Constraint, Proven, ReasonCode, ReconcileResult, Verdict } from ".
 // The frontend takes the labels and the explanations from this module. So it imports only types and
 // registry-data.ts, which imports nothing.
 
-// These texts are shown in the UI and in the video, so they are kept word for word.
+// These texts are shown in the UI and quoted in the docs, so they are kept word for word.
 export const EXPLANATIONS: Record<ReasonCode, string> = {
   EVIDENCE_ENTAILS_TARGET:
     "Earlier evidence still proves the target rule for this selected claim and artifact revision. No retest required.",

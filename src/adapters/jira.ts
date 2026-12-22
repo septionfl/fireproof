@@ -293,8 +293,9 @@ export function createJiraClient(requestJira: RequestJira): JiraClient {
       return statusOf((await readWhenOk(response, IssueSchema, "an issue")).fields.status);
     },
 
-    // One page of 100 issues, a limit that the README names. A next page is not followed: the list
-    // is for an assessment page, and findIssuesByLabel is what guards against a second work item.
+    // One page of 100 issues, a limit that docs/LIMITATIONS.md names. A next page is not followed:
+    // the list is for an assessment page, and findIssuesByLabel is what guards against a second
+    // work item.
     async listRemediationIssues(projectId) {
       assertProjectId(projectId);
       const search = { jql: `project = ${projectId} AND labels = "contextguard"`, fields: ["labels", "status"], properties: ["contextguard"], maxResults: 100 };
