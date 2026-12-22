@@ -86,7 +86,7 @@ src/connector/  the optional Teamwork Graph connector
 
 Everything runs on Atlassian: Forge functions, Forge storage, and Jira's REST API. There's no external backend and no egress. The CI gate is a Forge web trigger whose answers are fixed in the manifest. Verdicts come from deterministic code, and no AI decides them: the agent and the MCP tools only read and report them. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-The production version, 3.5.0, is eligible for Atlassian's Runs on Atlassian program.
+The production version, 3.6.0, is eligible for Atlassian's Runs on Atlassian program.
 
 ## Deploy it yourself
 

@@ -20,7 +20,7 @@ No. The sample, a pasted bundle and pasted MedicationRequest resources go throug
 
 ## 5. How do you know old evidence is trustworthy?
 
-Only checks run by Fireproof's current evaluator can confirm or refute a rule. External results count only when a project admin attests them with an execution reference, and they are labelled "admin-attested, not independently verified". For supported, applicable claims, no evidence gives "Revalidation required". If evidence exists but none of it is trusted and complete, the result is "Insufficient context". Imported external results need an execution reference.
+Only checks run by Fireproof's current evaluator can confirm or refute a rule. External results count only when a project admin attests them with an execution reference, and they are labelled "Admin-attested external evidence". When a verdict rests on them, its explanation says that they are not independently verified by Fireproof. For supported, applicable claims, no evidence gives "Revalidation required". If evidence exists but none of it is trusted and complete, the result is "Insufficient context". Imported external results need an execution reference.
 
 ## 6. Does AI decide compliance?
 
