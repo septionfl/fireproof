@@ -375,7 +375,7 @@ function RevalidationModal({ view, guard }: PageProps) {
 
 // The two texts are for a known work item of a finding whose evidence is valid again.
 // closedByCheckAfterWorkItem exists for such a work item and no other. The check resolves the
-// finding. ContextGuard changes no status in Jira, and the text says so.
+// finding. Fireproof changes no status in Jira, and the text says so.
 function resolutionText(view: FindingView): string | undefined {
   if (view.closedByCheckAfterWorkItem === undefined || verdictGroup(view.row.verdict) !== "STILL_VALID") {
     return undefined;

@@ -229,7 +229,7 @@ export async function runCheck(deps: AppDeps, findingId: string, actor: Actor, n
   // revision still becomes the artifact's revision; without one there is nothing to do.
   const constraint = resolveConstraint(target, mapping.elementId);
   if (constraint.kind !== "ELEMENT" && newRevision === undefined) {
-    throw new InputError("This rule is not supported, so ContextGuard cannot check it.");
+    throw new InputError("This rule is not supported, so Fireproof cannot check it.");
   }
   const checked = constraint.kind === "ELEMENT" ? checkOf(claim, target, constraint, revision, stamp) : undefined;
   // Evidence whose id is stored is used as it is.

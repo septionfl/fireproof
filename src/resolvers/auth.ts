@@ -11,7 +11,7 @@ const PROJECT_ID = /^\d+$/;
 
 // One message stands for every unusable context. An issue's panel uses it for a context that names
 // no issue.
-export const CONTEXT_CANNOT_BE_USED = "Open ContextGuard from a Jira project.";
+export const CONTEXT_CANNOT_BE_USED = "Open Fireproof from a Jira project.";
 
 // The project and the account come from the Forge context, never from the payload. The permissions
 // are the ones Jira gives this user in that project. The history and the check runs identify the CI

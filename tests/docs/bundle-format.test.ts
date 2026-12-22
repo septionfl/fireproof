@@ -247,9 +247,9 @@ test("a mapping to a claim outside the registry gets insufficient context, for a
 
   expect(page.findings.map((finding) => ClaimedFindingSchema.parse(finding)).map(({ elementId, verdict, reasonCode, explanation }) => [elementId, verdict, reasonCode, explanation])).toEqual([
     ["MedicationRequest.dosageInstruction", "REVALIDATE", "EVIDENCE_INSUFFICIENT", expect.any(String)],
-    ["MedicationRequest.intent", "UNKNOWN", "UNSUPPORTED_RULE", "This rule is outside the semantics ContextGuard evaluates. Review it manually."],
+    ["MedicationRequest.intent", "UNKNOWN", "UNSUPPORTED_RULE", "This rule is outside the semantics Fireproof evaluates. Review it manually."],
   ]);
-  expect(BUNDLE_FORMAT).toContain('gets "Insufficient context" with "This rule is outside the semantics ContextGuard evaluates. Review it manually."');
+  expect(BUNDLE_FORMAT).toContain('gets "Insufficient context" with "This rule is outside the semantics Fireproof evaluates. Review it manually."');
 });
 
 test.each(["CHECK", "IMPORT"])("evidence of the kind %s for a claim outside the registry refuses the whole import, as BUNDLE_FORMAT.md says", async (kind) => {
@@ -282,7 +282,7 @@ test.each(["CHECK", "IMPORT"])("evidence of the kind %s for a claim outside the 
 
 // The claims that the registry evaluates, each with its profile and its element, are those that
 // BUNDLE_FORMAT.md lists.
-test("BUNDLE_FORMAT.md lists every claim that ContextGuard evaluates, with its profile and its element", () => {
+test("BUNDLE_FORMAT.md lists every claim that Fireproof evaluates, with its profile and its element", () => {
   const listed = SUPPORTED_CLAIMS.filter(({ profileCanonical, elementId }) => BUNDLE_FORMAT.includes(`| \`${profileCanonical}\` | \`${elementId}\` |`));
 
   expect(listed).toEqual(SUPPORTED_CLAIMS);

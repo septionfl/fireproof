@@ -25,9 +25,9 @@ const RULE = {
 const SCOPE = "Checks one rule only: MedicationRequest.requester, with us-core-21 in US Core 6.1.0. It doesn't establish US Core or FHIR conformance. Nothing is stored.";
 const NO_INPUT = { ok: false, message: "Give one or more MedicationRequest resources as JSON text in resourceJson." };
 const INTENT_UNDECIDED = "cannot decide: the intent is missing or not a FHIR code";
-const SHAPE_UNDECIDED = "cannot decide: the requester has a shape ContextGuard can't evaluate";
+const SHAPE_UNDECIDED = "cannot decide: the requester has a shape Fireproof can't evaluate";
 const NOT_A_CODE = "missing or not a FHIR code";
-const UNDECIDED_SUMMARY = "ContextGuard can't decide for at least one version. See the result of each version.";
+const UNDECIDED_SUMMARY = "Fireproof can't decide for at least one version. See the result of each version.";
 
 function without(resource: Record<string, unknown>, ...keys: string[]): Record<string, unknown> {
   return Object.fromEntries(Object.entries(resource).filter(([key]) => !keys.includes(key)));

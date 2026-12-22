@@ -28,14 +28,14 @@ afterEach(() => {
 
 const NOW = "2026-12-21T03:00:00.000Z";
 const TOKEN = `cg1_${"Q".repeat(43)}`;
-const SCOPE = "Each verdict covers one selected claim on one artifact revision. ContextGuard doesn't establish US Core or FHIR conformance.";
+const SCOPE = "Each verdict covers one selected claim on one artifact revision. Fireproof doesn't establish US Core or FHIR conformance.";
 const REQUESTER_NAME = "Who requested the medication";
 const DOSAGE_NAME = "Dosage instructions";
 
 const NOT_ACCESSIBLE = { ok: false, message: "Project not found or not accessible." };
-const NO_ASSESSMENT = { ok: false, message: "No ContextGuard assessment in this project yet. Open ContextGuard in the project to load or import one." };
+const NO_ASSESSMENT = { ok: false, message: "No Fireproof assessment in this project yet. Open Fireproof in the project to load or import one." };
 const PROJECT_NEEDED = { ok: false, message: "No Jira project is known for this request. Ask the user for the Jira project key." };
-const COULD_NOT_COMPLETE = { ok: false, message: "ContextGuard could not complete this request. Try again." };
+const COULD_NOT_COMPLETE = { ok: false, message: "Fireproof could not complete this request. Try again." };
 
 // One Jira site: the project MHI (id 10000), one storage, the handlers that fill it and the tool
 // that reads it. A test can give the tool another view of the storage, or another Jira.
@@ -107,7 +107,7 @@ test("the sample is blocked, names the three blocking verdicts, and lists what n
           claim: REQUESTER_NAME,
           verdict: "Insufficient context",
           reason: EXPLANATIONS.APPLICABILITY_UNRESOLVED,
-          nextStep: "ContextGuard cannot decide this claim. Confirm with the integration owner whether it applies.",
+          nextStep: "Fireproof cannot decide this claim. Confirm with the integration owner whether it applies.",
         },
       ],
       scope: SCOPE,

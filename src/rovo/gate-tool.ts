@@ -35,7 +35,7 @@ export type GateToolResult =
     }
   | { ok: false; message: string };
 
-const SCOPE = "Each verdict covers one selected claim on one artifact revision. ContextGuard doesn't establish US Core or FHIR conformance.";
+const SCOPE = "Each verdict covers one selected claim on one artifact revision. Fireproof doesn't establish US Core or FHIR conformance.";
 const MAX_NEEDS_ATTENTION = 20;
 const KNOWN_CLAIMS: ReadonlySet<string> = new Set(SUPPORTED_CLAIMS.map((claim) => claim.elementId));
 

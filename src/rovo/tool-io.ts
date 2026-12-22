@@ -20,7 +20,7 @@ export function isNotGiven(value: unknown): boolean {
 
 // The resolver's text for a failure without its own text. The resolver's module reaches Jira and
 // the storage, so the text is here as well, and a test holds the two to one text.
-export const COULD_NOT_COMPLETE_TEXT = "ContextGuard could not complete this request. Try again.";
+export const COULD_NOT_COMPLETE_TEXT = "Fireproof could not complete this request. Try again.";
 
 // logFailure in the resolver names the resolver's handlers and the agent's action. A tool writes the
 // same line under its own name, so a failure is logged once and holds no payload.

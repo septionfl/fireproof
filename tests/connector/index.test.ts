@@ -143,7 +143,7 @@ test("the first run of the scheduled task sends the findings of the site to Team
   const sent = z.object({ entities: z.array(z.object({ id: z.string(), url: z.string(), displayName: z.string() })) }).parse(entities.body).entities;
   expect(sent).toHaveLength(7);
   expect(new Set(sent.map((document) => document.url))).toEqual(new Set(["https://example.atlassian.net"]));
-  expect(sent.map((document) => document.displayName)).toContain("ContextGuard: Dosage instructions — Revalidation required");
+  expect(sent.map((document) => document.displayName)).toContain("Fireproof: Dosage instructions — Revalidation required");
   // The connector stores the connection, its TaskInfo, the key of the scan and the number of the
   // run.
   expect(new Set(runtime.storedKeys().filter((key) => key.startsWith("v1:twg:")).map((key) => key.split(":")[2]))).toEqual(new Set(["connection", "runsequence", "scan", "task"]));
@@ -283,7 +283,7 @@ test("a site that neither the gateway nor Jira names sends nothing and is logged
 
   expect(await taskRunner({ connectionId: "connection-1", taskId: scheduledTaskId(runtime), scanId: "scan-1", taskExecutionId: "execution-1" })).toEqual({
     success: false,
-    message: "ContextGuard could not complete this request. Try again.",
+    message: "Fireproof could not complete this request. Try again.",
   });
 
   expect(runtime.toGateway.map((sent) => sent.path)).toEqual([
@@ -319,7 +319,7 @@ test.each([
 
   expect(await taskRunner({ connectionId: "connection-1", taskId: scheduledTaskId(runtime), scanId: "scan-1", taskExecutionId: "execution-1" })).toEqual({
     success: false,
-    message: "ContextGuard could not complete this request. Try again.",
+    message: "Fireproof could not complete this request. Try again.",
   });
 
   expect(runtime.toGateway.at(-1)).toMatchObject({

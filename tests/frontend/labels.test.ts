@@ -72,7 +72,7 @@ test("every class of change has its label", () => {
     MAPPED_SUPPORTED: "Supported changes on mapped claims",
     MAPPED_UNRESOLVED: "On mapped claims that need context",
     SUPPORTED_UNMAPPED: "Supported, but no claim is mapped",
-    NOT_EVALUATED: "Not evaluated by ContextGuard",
+    NOT_EVALUATED: "Not evaluated by Fireproof",
   });
 });
 
@@ -299,7 +299,7 @@ function evidenceFrom(provenance: EvidenceProvenance): EvidenceRecord {
     specHash: "2".repeat(64),
     constraintHash: "3".repeat(64),
     proven: { kind: "EXACT", count: 0 },
-    evaluator: { name: "contextguard-cardinality", version: "1.0.0" },
+    evaluator: { name: "fireproof-cardinality", version: "1.0.0" },
     provenance,
     createdAt: "2026-12-12T03:00:00.000Z",
     createdBy: "synthetic-account-1",
@@ -447,7 +447,7 @@ test.each<{ name: string; finding: Parameters<typeof recommendedAction>[0]; acti
     name: "a finding without enough context",
     finding: { verdict: "UNKNOWN", workItem: "NONE", hasRecovery: false, offersCreate: false, offersCheck: true },
     action: undefined,
-    text: "ContextGuard cannot decide this claim. Confirm with the integration owner whether it applies.",
+    text: "Fireproof cannot decide this claim. Confirm with the integration owner whether it applies.",
   },
   { name: "a check that passed", finding: { verdict: "VERIFIED", workItem: DONE_WORK_ITEM, hasRecovery: false, offersCreate: false, offersCheck: true }, action: undefined, text: "No action needed." },
   { name: "evidence that is retained", finding: { verdict: "RETAINED", workItem: "NONE", hasRecovery: false, offersCreate: false, offersCheck: true }, action: undefined, text: "No action needed." },
@@ -585,11 +585,11 @@ test("claimHeading names a claim in its artifact by its name, or by its path whe
 // The question that the button of the assessment page hands to the agent, word for word, and the
 // agent that it opens.
 test("the question for the agent names the Jira project by its key", () => {
-  expect(questionForAgent("MHI")).toBe("Summarize the ContextGuard assessment for Jira project MHI: which claims need action, and which work items are Done in Jira but not verified.");
+  expect(questionForAgent("MHI")).toBe("Summarize the Fireproof assessment for Jira project MHI: which claims need action, and which work items are Done in Jira but not verified.");
 });
 
 test("the agent that the page opens has the key and the name of the agent module", () => {
-  expect(ASSURANCE_AGENT).toStrictEqual({ agentKey: "contextguard-assistant", agentName: "ContextGuard Assurance Agent" });
+  expect(ASSURANCE_AGENT).toStrictEqual({ agentKey: "contextguard-assistant", agentName: "Fireproof Assurance Agent" });
 });
 
 const EVERY_VERDICT: readonly Verdict[] = ["RETAINED", "VERIFIED", "REVALIDATE", "CONFLICT", "UNKNOWN", "NOT_APPLICABLE"];
@@ -628,7 +628,7 @@ test("every group of verdicts has its hint", () => {
   expect(GROUP_HINTS).toEqual({
     STILL_VALID: "Earlier evidence or a new check proves the new rule.",
     NEEDS_ACTION: "A check failed, or the evidence must be checked again.",
-    NEEDS_CONTEXT: "ContextGuard can't decide without more information.",
+    NEEDS_CONTEXT: "Fireproof can't decide without more information.",
     EXCLUDED: "An approved scope record leaves these out.",
   });
 });

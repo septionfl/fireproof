@@ -39,7 +39,7 @@ Forge modules:
 
 Storage is Forge KVS (`@forge/kvs`). The scopes, and why the app needs each, are in the [README](../README.md#deploy-it-yourself). The app calls no service outside Atlassian: the CI gate answers whoever calls its URL with one of its fixed answers, and the app stores data only in Forge storage. The connector asks Atlassian’s GraphQL gateway for the host name of the site, and asks Jira as the app for its base URL only if the gateway gives none; it reads nothing else from Jira.
 
-The sample, a pasted bundle and pasted MedicationRequest resources go through the same path: import, comparison of the two specifications, then reconciliation of the evidence. A verdict "Selected check passed" or "Confirmed conflict" comes only from a check that ContextGuard ran itself against the target rule.
+The sample, a pasted bundle and pasted MedicationRequest resources go through the same path: import, comparison of the two specifications, then reconciliation of the evidence. A verdict "Selected check passed" or "Confirmed conflict" comes only from a check that Fireproof ran itself against the target rule.
 
 ## Where to start reading the code
 

@@ -4,7 +4,7 @@ The sample shows two kinds of specification change. The change of `MedicationReq
 
 ## What was searched for
 
-A tightening that ContextGuard could show on official files: an element of a US Core profile that is optional in 3.1.1 and required in 6.1.0, of a kind that a claim of ContextGuard can hold. The element had to be:
+A tightening that Fireproof could show on official files: an element of a US Core profile that is optional in 3.1.1 and required in 6.1.0, of a kind that a claim of Fireproof can hold. The element had to be:
 
 - made required: its `min` goes from 0 to 1 or more;
 - at the root of its resource, such as `Observation.category`, not nested deeper and not a slice;
@@ -12,7 +12,7 @@ A tightening that ContextGuard could show on official files: an element of a US 
 - without slicing and without a condition, in both versions;
 - of the same types in both versions, and either only primitive types or only complex types.
 
-These are the conditions of ContextGuard's registry of claims, applied to both versions of the element.
+These are the conditions of Fireproof's registry of claims, applied to both versions of the element.
 
 ## How it was searched
 
@@ -40,7 +40,7 @@ The 3.1.1 package has 30 `StructureDefinition-*.json` files and the 6.1.0 packag
 | `us-core-smokingstatus` | `Observation.category` | CodeableConcept | 0..* → 1..* | sliced in 6.1.0 |
 | `us-core-smokingstatus` | `Observation.effective[x]` | dateTime, Period, Timing, instant → dateTime | 0..1 → 1..1 | a choice element; sliced in 6.1.0; its types differ |
 
-The two closest are both in the Smoking Status profile. In 6.1.0, `Observation.category` is required through a new slice that is bound to one terminology code, and `Observation.effective[x]` is required through a slice of one type. ContextGuard doesn't evaluate slicing, choice elements or terminology bindings, so neither can be shown without new engine rules.
+The two closest are both in the Smoking Status profile. In 6.1.0, `Observation.category` is required through a new slice that is bound to one terminology code, and `Observation.effective[x]` is required through a slice of one type. Fireproof doesn't evaluate slicing, choice elements or terminology bindings, so neither can be shown without new engine rules.
 
 HL7's published comparison of the two versions, <https://www.hl7.org/fhir/us/core/STU6.1/comparison-v3.1.1/index.html>, lists the same five raised minimums.
 
@@ -63,10 +63,10 @@ case-t starts as `src/sample/fixtures/case-t.missing.json`, an order without dos
 
 ## What case-t proves, and what it doesn't
 
-It proves that ContextGuard handles a tightening from end to end, on a specification that it evaluates:
+It proves that Fireproof handles a tightening from end to end, on a specification that it evaluates:
 
 - evidence that passed under 1.0.0 doesn't prove the rule of 2.0.0, so the finding is "Revalidation required";
 - the check against 2.0.0 fails, so the finding becomes "Confirmed conflict". The failure comes from the upgrade: the same artifact passes 1.0.0;
 - the fixed artifact passes 2.0.0, and the finding becomes "Selected check passed".
 
-It doesn't prove that US Core 6.1.0 tightens anything that ContextGuard evaluates, and it doesn't show ContextGuard catching a published tightening. The official US Core change in the sample is the relaxation of `MedicationRequest.requester`, from 1..1 to 0..1 with the invariant us-core-21.
+It doesn't prove that US Core 6.1.0 tightens anything that Fireproof evaluates, and it doesn't show Fireproof catching a published tightening. The official US Core change in the sample is the relaxation of `MedicationRequest.requester`, from 1..1 to 0..1 with the invariant us-core-21.

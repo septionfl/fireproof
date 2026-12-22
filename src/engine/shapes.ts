@@ -1,5 +1,5 @@
 // One validator per complex type in the registry, instead of one general rule for all complex
-// types. A value counts only in the synthetic form that ContextGuard supports. Another FHIR form is
+// types. A value counts only in the synthetic form that Fireproof supports. Another FHIR form is
 // not called wrong; it is just not counted. Each validator returns the INVALID_SHAPE observation's
 // detail for a value that does not count, and undefined for one that does.
 

@@ -20,12 +20,12 @@ function textOf(path: string): string {
 // right form, and each such call costs a read of app storage. The id of an assessment is no secret.
 // The example holds no token.
 test("the example workflow takes the URL and the token from secrets, and the id of the assessment from variables", () => {
-  const workflow = textOf("examples/github-actions/contextguard-gate.yml");
+  const workflow = textOf("examples/github-actions/fireproof-gate.yml");
 
   expect(workflow.match(/\$\{\{ *(?:secrets|vars)\.[A-Za-z_]+ *\}\}/g)).toEqual([
-    "${{ secrets.CONTEXTGUARD_GATE_URL }}",
-    "${{ vars.CONTEXTGUARD_ASSESSMENT_ID }}",
-    "${{ secrets.CONTEXTGUARD_TOKEN }}",
+    "${{ secrets.FIREPROOF_GATE_URL }}",
+    "${{ vars.FIREPROOF_ASSESSMENT_ID }}",
+    "${{ secrets.FIREPROOF_TOKEN }}",
   ]);
   expect(workflow).not.toContain("cg1_");
 });
@@ -35,21 +35,21 @@ test("the example workflow takes the URL and the token from secrets, and the id 
 // answer to it is its result, with the exits of the read-only gate's workflow: a GET after it
 // would answer for whatever another pipeline or a revalidation in the app stored in between.
 test("the example workflow of the artifact gate takes the URL and the token from secrets, posts one artifact, and ends with the answer to it", () => {
-  const workflow = textOf("examples/github-actions/contextguard-gate-with-artifact.yml");
-  const gate = textOf("examples/github-actions/contextguard-gate.yml");
+  const workflow = textOf("examples/github-actions/fireproof-gate-with-artifact.yml");
+  const gate = textOf("examples/github-actions/fireproof-gate.yml");
   const lastLines = (text: string): string[] => text.trimEnd().split(/\r?\n/).slice(-2);
 
   expect([...new Set(workflow.match(/\$\{\{ *(?:secrets|vars)\.[A-Za-z_]+ *\}\}/g))]).toEqual([
-    "${{ secrets.CONTEXTGUARD_GATE_URL }}",
-    "${{ vars.CONTEXTGUARD_ASSESSMENT_ID }}",
-    "${{ vars.CONTEXTGUARD_ARTIFACT_NAME }}",
-    "${{ vars.CONTEXTGUARD_ARTIFACT_FILE }}",
-    "${{ secrets.CONTEXTGUARD_TOKEN }}",
+    "${{ secrets.FIREPROOF_GATE_URL }}",
+    "${{ vars.FIREPROOF_ASSESSMENT_ID }}",
+    "${{ vars.FIREPROOF_ARTIFACT_NAME }}",
+    "${{ vars.FIREPROOF_ARTIFACT_FILE }}",
+    "${{ secrets.FIREPROOF_TOKEN }}",
   ]);
   expect(workflow).not.toContain("cg1_");
   expect(workflow).toContain("artifacts: [{name: $name, resource: $artifact[0]}]");
   expect(workflow).toContain("-X POST");
-  expect(workflow).not.toContain("Ask ContextGuard");
+  expect(workflow).not.toContain("Ask Fireproof");
   expect(lastLines(workflow)).toEqual(lastLines(gate));
   expect(lastLines(gate)).toEqual([`          [ "$answer" = '{"gate":"pass"}' ] && exit 0`, "          exit 1"]);
 });
@@ -68,22 +68,22 @@ function stepsThatCallTheGate(workflow: string): string[][] {
 // several values, and the step ends with exit 2 before the POST, with a text that holds nothing of
 // the file.
 test("the workflow of the artifact gate builds the body only from an artifact file of exactly one JSON value, and ends with exit 2 before the POST otherwise", () => {
-  const [lines = []] = stepsThatCallTheGate(textOf("examples/github-actions/contextguard-gate-with-artifact.yml"));
-  const body = lines.findIndex((line) => line.endsWith("> body.json || { echo \"ContextGuard could not check the artifact.\"; exit 2; }"));
+  const [lines = []] = stepsThatCallTheGate(textOf("examples/github-actions/fireproof-gate-with-artifact.yml"));
+  const body = lines.findIndex((line) => line.endsWith("> body.json || { echo \"Fireproof could not check the artifact.\"; exit 2; }"));
   const post = lines.findIndex((line) => line.includes("curl ") && line.includes("-X POST"));
 
   expect(lines[body]).toBe(
-    `jq -en --arg id "$ASSESSMENT_ID" --arg name "$ARTIFACT_NAME" --slurpfile artifact "$ARTIFACT_FILE" 'select(($artifact | length) == 1) | {assessmentId: $id, artifacts: [{name: $name, resource: $artifact[0]}]}' > body.json || { echo "ContextGuard could not check the artifact."; exit 2; }`,
+    `jq -en --arg id "$ASSESSMENT_ID" --arg name "$ARTIFACT_NAME" --slurpfile artifact "$ARTIFACT_FILE" 'select(($artifact | length) == 1) | {assessmentId: $id, artifacts: [{name: $name, resource: $artifact[0]}]}' > body.json || { echo "Fireproof could not check the artifact."; exit 2; }`,
   );
   expect(post).toBeGreaterThan(body);
 });
 
 // A step checks the status before anything reads or prints the answer: a status that is not 200
-// may come from Forge or a proxy before the handler, with a body that ContextGuard never wrote. It
+// may come from Forge or a proxy before the handler, with a body that Fireproof never wrote. It
 // prints an answer of 200 only after jq has found it to be one of the answers of the gate, and
 // otherwise a text of its own. curl -s, without -S: an error of curl can name the host of the URL,
 // which is a secret.
-test.each(["contextguard-gate.yml", "contextguard-gate-with-artifact.yml"])("each step of %s that calls the gate checks the status before it reads or prints the answer, and prints only an answer that it has checked", (name) => {
+test.each(["fireproof-gate.yml", "fireproof-gate-with-artifact.yml"])("each step of %s that calls the gate checks the status before it reads or prints the answer, and prints only an answer that it has checked", (name) => {
   const steps = stepsThatCallTheGate(textOf(`examples/github-actions/${name}`));
 
   expect(steps).toHaveLength(1);
@@ -100,7 +100,7 @@ test.each(["contextguard-gate.yml", "contextguard-gate-with-artifact.yml"])("eac
     expect(prints.filter((line) => !line.includes('echo "$answer"') && /echo "[^"]*\$(?!status\b)/.test(line))).toEqual([]);
     const shown = lines.findIndex((line) => line === 'echo "$answer"');
     expect(shown).toBeGreaterThan(statusCheck);
-    expect(lines[shown - 1]).toMatch(/^\[ -n "\$answer" \] \|\| \{ echo "ContextGuard could not [a-z ]+\."; exit 2; \}$/);
+    expect(lines[shown - 1]).toMatch(/^\[ -n "\$answer" \] \|\| \{ echo "Fireproof could not [a-z ]+\."; exit 2; \}$/);
     expect(lines.find((line) => line.startsWith("answer=$(jq -cs "))).toContain('select(. == {gate: "pass"} or ');
   }
 });
@@ -128,7 +128,7 @@ test("the CI gate guide says that the table holds the answers of the handler onl
   const guide = textOf("docs/CI_GATE.md");
 
   expect(guide).toContain("The table holds the answers of the handler of the gate only.");
-  expect(guide).toContain('the example workflows print only "ContextGuard could not evaluate the gate (HTTP <status>)."');
+  expect(guide).toContain('the example workflows print only "Fireproof could not evaluate the gate (HTTP <status>)."');
   expect(guide).not.toContain("Forge sends only the answers of this table");
 });
 
@@ -137,7 +137,7 @@ test("the CI gate guide says that the table holds the answers of the handler onl
 // sent, which nothing does, so it is a limit and not a step to repeat.
 test("the CI gate guide makes the answer to the POST the result of the build, and a gate over several artifacts of one build a limit", () => {
   const guide = textOf("docs/CI_GATE.md");
-  const workflow = textOf("examples/github-actions/contextguard-gate-with-artifact.yml");
+  const workflow = textOf("examples/github-actions/fireproof-gate-with-artifact.yml");
 
   expect(guide).not.toContain("To send several artifacts, send one POST for each, then ask the gate.");
   expect(workflow).not.toContain("For more artifacts, repeat");
@@ -228,5 +228,5 @@ test("the CI gate guide follows the three steps of Settings, and names the examp
   expect(guide).toContain('Under "1. Create a token"');
   expect(guide).toContain('Under "2. Add two secrets"');
   expect(guide).toContain('Under "3. Add the workflow"');
-  expect(guide).toContain("It's the same file as [examples/github-actions/contextguard-gate.yml](../examples/github-actions/contextguard-gate.yml)");
+  expect(guide).toContain("It's the same file as [examples/github-actions/fireproof-gate.yml](../examples/github-actions/fireproof-gate.yml)");
 });

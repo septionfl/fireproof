@@ -292,14 +292,14 @@ test("a sync of one connection leaves the documents of another", async () => {
 test("a verdict that changed without a new stored time replaces the document at the next sync", async () => {
   const site = siteWith(findingsForGraph(1));
   await syncFindings(site.deps, CONNECTION_1);
-  expect(site.graph.documentOf("connection-1", documentId(0))).toMatchObject({ displayName: "ContextGuard: Who requested the medication — Confirmed conflict", updateSequenceNumber: 1797552000000 });
+  expect(site.graph.documentOf("connection-1", documentId(0))).toMatchObject({ displayName: "Fireproof: Who requested the medication — Confirmed conflict", updateSequenceNumber: 1797552000000 });
   site.holds(findingsForGraph(1).map((given) => ({ ...given, verdict: "UNKNOWN" })));
 
   site.at(FIVE_PAST);
   await syncFindings(site.deps, CONNECTION_1);
 
   expect(site.graph.documentOf("connection-1", documentId(0))).toMatchObject({
-    displayName: "ContextGuard: Who requested the medication — Insufficient context",
+    displayName: "Fireproof: Who requested the medication — Insufficient context",
     lastUpdatedAt: "2026-12-10T01:00:00.000Z",
     updateSequenceNumber: 1797552300000,
   });
@@ -334,7 +334,7 @@ test("a finding that changed is sent again under the same id, with its new conte
   await syncFindings(site.deps, CONNECTION_1);
 
   expect(site.graph.documentOf("connection-1", documentId(0))).toMatchObject({
-    displayName: "ContextGuard: Who requested the medication — Selected check passed",
+    displayName: "Fireproof: Who requested the medication — Selected check passed",
     lastUpdatedAt: "2026-12-12T00:00:00.000Z",
   });
 });
@@ -367,7 +367,7 @@ test.each([
   await syncFindings(site.deps, CONNECTION_1);
 
   expect(site.graph.documentOf("connection-1", documentId(0))).toMatchObject({
-    displayName: "ContextGuard: Who requested the medication — Insufficient context",
+    displayName: "Fireproof: Who requested the medication — Insufficient context",
     updateSequenceNumber: 1797552000001,
   });
   expect(site.graph.documentOf("connection-1", documentId(1))).toMatchObject({ updateSequenceNumber: 1797552000001 });

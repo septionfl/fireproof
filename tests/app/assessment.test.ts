@@ -815,7 +815,7 @@ test("F48: every finding of an assessment whose registry version is 0.9.0 is UNK
     ["case-t", "UNKNOWN", "VERSION_INCOMPATIBLE", null, []],
   ]);
   expect(new Set(view.findings.map((state) => state.live.explanation))).toEqual(
-    new Set(["This assessment was created with an earlier version of ContextGuard's rules. Re-import it to evaluate."]),
+    new Set(["This assessment was created with an earlier version of Fireproof's rules. Re-import it to evaluate."]),
   );
   expect(view.summary).toEqual({ STILL_VALID: 0, NEEDS_ACTION: 0, NEEDS_CONTEXT: 7, EXCLUDED: 0 });
 });

@@ -171,7 +171,7 @@ function Assessments({ openId, imports, onNavigate, onOpenSettings, onImported, 
         <ImportBundle writes={writes} writeUnderWay={writeUnderWay} onOpened={onImported} />
         {agent.ask !== undefined && <Button onClick={agent.ask}>Ask the Assurance Agent</Button>}
       </Inline>
-      {agent.couldNotOpen && <Text>Rovo Chat could not open from this page. Open Rovo Chat from the top bar and choose ContextGuard Assurance Agent.</Text>}
+      {agent.couldNotOpen && <Text>Rovo Chat could not open from this page. Open Rovo Chat from the top bar and choose Fireproof Assurance Agent.</Text>}
       {options.length > 1 && (
         <Stack space="space.050">
           <Label labelFor="assessment-shown">Assessments</Label>

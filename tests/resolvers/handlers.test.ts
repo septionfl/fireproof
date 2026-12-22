@@ -30,13 +30,13 @@ const NOT_AN_ADMIN: Permission[] = ["BROWSE_PROJECTS", "CREATE_ISSUES"];
 const SAMPLE_SUMMARY = { STILL_VALID: 3, NEEDS_ACTION: 3, NEEDS_CONTEXT: 1, EXCLUDED: 0 };
 
 // The texts that a user can be shown.
-const NO_PROJECT = "Open ContextGuard from a Jira project.";
+const NO_PROJECT = "Open Fireproof from a Jira project.";
 const TOO_LARGE_TO_IMPORT = "Too large to import. The limit is 400 KB.";
 const TOO_LARGE_TO_CHECK = "Too large. The limit is 100 KB.";
 const SAVED_AT_THE_SAME_TIME = "Another change was saved at the same time. Refresh and try again.";
 const RECORD_DOES_NOT_MATCH = "A saved record does not match what was expected. Refresh and try again.";
 const STORED_DATA_UNREADABLE = "Stored data could not be read. A project admin can reset the demo data in Settings.";
-const COULD_NOT_COMPLETE = "ContextGuard could not complete this request. Try again.";
+const COULD_NOT_COMPLETE = "Fireproof could not complete this request. Try again.";
 // A zod message and the message of JSON.parse can quote the input.
 const INPUT_FAILED = "The input failed validation.";
 const NOT_FOUND = "This item could not be found.";
@@ -632,7 +632,7 @@ const DONE = { statusName: "Done", category: "done" };
 const FIRST_WORK_ITEM = { key: "MHI-1", status: TO_DO, forCurrentRevision: true };
 const LABEL = "cg-000000000000";
 
-const stillWaiting = (retryNotBefore: string): string => `ContextGuard is still waiting for Jira search to catch up. Check again after ${retryNotBefore}.`;
+const stillWaiting = (retryNotBefore: string): string => `Fireproof is still waiting for Jira search to catch up. Check again after ${retryNotBefore}.`;
 const notConfirmed = (retryNotBefore: string): string => `We could not confirm whether a work item was created. Check again after ${retryNotBefore}.`;
 
 // The sample has seven findings, and the one of case-t is the last.

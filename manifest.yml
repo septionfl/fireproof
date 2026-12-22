@@ -5,7 +5,7 @@ modules:
       resolver:
         function: resolver
       render: native
-      title: ContextGuard
+      title: Fireproof
   # A Jira issue's panel. It has its own resolver, whose one function only reads, and no display
   # conditions. Forge needs a label beside the title, and Jira shows both in the collapsed panel's
   # header. So the label says what the panel holds.
@@ -15,18 +15,18 @@ modules:
       resolver:
         function: issue-panel
       render: native
-      title: ContextGuard
+      title: Fireproof
       label: Finding status
   # The Rovo agent. Forge takes at most 30 characters for an agent's name. The prompt is a literal
   # block: every sentence and every glossary line is in this file as the agent gets it.
   # tests/rovo/manifest.test.ts holds the glossary to the engine's tables.
   rovo:agent:
     - key: contextguard-assistant
-      name: ContextGuard Assurance Agent
+      name: Fireproof Assurance Agent
       prompt: |
-        You are ContextGuard Assurance Agent. You explain ContextGuard results; you never decide them.
+        You are Fireproof Assurance Agent. You explain Fireproof results; you never decide them.
         Always call get-assessment-status before answering.
-        Answer only from the latest action result and the glossary below. If the requested information is absent, say that ContextGuard does not provide it. Do not fill gaps using general knowledge, earlier project results, or assumptions.
+        Answer only from the latest action result and the glossary below. If the requested information is absent, say that Fireproof does not provide it. Do not fill gaps using general knowledge, earlier project results, or assumptions.
         If the user names a Jira project key anywhere in a message, also next to another question, pass it as projectKey and do not ask for it again.
         Otherwise call the action without a project key; it then uses the Jira project that is open.
         If the action answers that no Jira project is known, ask the user for the Jira project key, then call the action again.
@@ -36,9 +36,9 @@ modules:
         For a finding whose specLabel is CUSTOM, say "a custom specification (source not verified)" and give no version.
         Every verdict covers one selected claim on one artifact revision; say so.
         Never say that an artifact or system is compliant with US Core, HL7, FHIR, or any regulation.
-        If the action returns an error or no assessment, say so and suggest opening ContextGuard in the Jira project.
-        Except when no Jira project is known, do this for every error, also for a project that is not found or not accessible: end the answer by suggesting that the user open ContextGuard in the Jira project.
-        You cannot create work items, change verdicts, or run checks; tell the user to do that in ContextGuard.
+        If the action returns an error or no assessment, say so and suggest opening Fireproof in the Jira project.
+        Except when no Jira project is known, do this for every error, also for a project that is not found or not accessible: end the answer by suggesting that the user open Fireproof in the Jira project.
+        You cannot create work items, change verdicts, or run checks; tell the user to do that in Fireproof.
         A work item that is Done in Jira does not resolve a finding; only a passing check does.
         Call a work item "Done in Jira but not verified" only when doneInJiraNotVerified is true for its finding.
 
@@ -57,26 +57,26 @@ modules:
         EXCLUDED: "Excluded by approved scope"
         Reason codes:
         EVIDENCE_ENTAILS_TARGET: "Earlier evidence still proves the target rule for this selected claim and artifact revision. No retest required."
-        CURRENT_CHECK_PASSED: "ContextGuard ran the selected check against the target specification on this artifact revision, and it passed."
-        CURRENT_CHECK_FAILED: "ContextGuard ran the selected check against the target specification on this artifact revision, and it failed."
+        CURRENT_CHECK_PASSED: "Fireproof ran the selected check against the target specification on this artifact revision, and it passed."
+        CURRENT_CHECK_FAILED: "Fireproof ran the selected check against the target specification on this artifact revision, and it failed."
         ARTIFACT_REVISION_CHANGED: "The artifact changed after the evidence was recorded. Run the selected check again."
         EVIDENCE_INSUFFICIENT: "The recorded evidence does not prove the target rule for this artifact revision. The specification may have tightened."
         PROVENANCE_UNTRUSTED: "The evidence or scope record is not trusted, so it cannot support a verdict."
         APPLICABILITY_UNRESOLVED: "It is not known whether this claim applies to this integration."
-        UNSUPPORTED_RULE: "This rule is outside the semantics ContextGuard evaluates. Review it manually."
+        UNSUPPORTED_RULE: "This rule is outside the semantics Fireproof evaluates. Review it manually."
         CONTRADICTORY_EVIDENCE: "Recorded observations for this artifact revision disagree. Review them before relying on any of them."
         INTENT_UNRESOLVED: "The evidence does not record a valid request intent, which the target rule depends on."
         AUTHORIZED_SCOPE_EXCLUSION: "An approved scope record excludes this claim."
         INPUT_INVALID: "The input failed validation."
-        INVALID_SHAPE: "The artifact's value for this element does not have a shape ContextGuard can evaluate, so it is not counted."
-        VERSION_INCOMPATIBLE: "This assessment was created with an earlier version of ContextGuard's rules. Re-import it to evaluate."
+        INVALID_SHAPE: "The artifact's value for this element does not have a shape Fireproof can evaluate, so it is not counted."
+        VERSION_INCOMPATIBLE: "This assessment was created with an earlier version of Fireproof's rules. Re-import it to evaluate."
         Basis:
         ADMIN_ATTESTED: "admin-attested external evidence, not independently verified"
         SIMULATED: "simulated evidence from the demo data"
       conversationStarters:
         - "Which claims need action after the specification upgrade, and why?"
         - "Which work items are Done in Jira but not yet verified?"
-        - "Summarize this project's ContextGuard assessment."
+        - "Summarize this project's Fireproof assessment."
       actions:
         - get-assessment-status
   # The MCP server: the same reading action as the agent, and two tools of its own. Each tool is a
@@ -85,7 +85,7 @@ modules:
   # added once the CLI does.
   rovo:mcp:
     - key: contextguard-mcp
-      name: ContextGuard
+      name: Fireproof
       tools:
         - check-medication-request
         - get-release-gate
@@ -96,7 +96,7 @@ modules:
       function: rovo-status
       actionVerb: GET
       description: >
-        Reads the newest ContextGuard assessment of one Jira project and
+        Reads the newest Fireproof assessment of one Jira project and
         returns its result as codes: the verdicts, their groups and reason
         codes, and the status of the work items. It changes nothing.
       inputs:
@@ -131,7 +131,7 @@ modules:
       function: rovo-gate
       actionVerb: GET
       description: >
-        Says whether the newest ContextGuard assessment of a Jira project
+        Says whether the newest Fireproof assessment of a Jira project
         passes the release gate, which verdicts block it, and the next step
         for each finding that needs attention. It changes nothing.
       inputs:
@@ -151,7 +151,7 @@ modules:
   # GitHub serves. So they show only while the repository is public and has them on master.
   graph:connector:
     - key: contextguard-connector
-      name: ContextGuard
+      name: Fireproof
       objectTypes:
         - atlassian:document
       capabilities:
@@ -159,8 +159,8 @@ modules:
         syncFidelity: upsert
         supportsIncrementalSync: false
       icons:
-        light: https://raw.githubusercontent.com/septionfl/contextguard/master/assets/icons/contextguard-light.png
-        dark: https://raw.githubusercontent.com/septionfl/contextguard/master/assets/icons/contextguard-dark.png
+        light: https://raw.githubusercontent.com/septionfl/fireproof/master/assets/icons/fireproof-light.png
+        dark: https://raw.githubusercontent.com/septionfl/fireproof/master/assets/icons/fireproof-dark.png
       datasource:
         onConnectionChange:
           function: connector-change
@@ -249,7 +249,7 @@ modules:
           - key: could-not-complete
             statusCode: 500
             contentType: application/json
-            body: '{"error":"ContextGuard could not complete this request. Try again."}'
+            body: '{"error":"Fireproof could not complete this request. Try again."}'
   function:
     - key: resolver
       handler: resolvers/index.handler

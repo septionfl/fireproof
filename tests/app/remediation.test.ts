@@ -39,10 +39,10 @@ const NEEDS_NO_ACTION = "Only findings that need action can get a work item.";
 const OTHER_RULES = "Re-import this assessment to use the current rules.";
 // For the log only; the resolver answers CONFLICT with its own text.
 const NO_WORK_ITEM_TO_CHECK = "This finding has no work item to check again.";
-const stillWaiting = (retryNotBefore: string): string => `ContextGuard is still waiting for Jira search to catch up. Check again after ${retryNotBefore}.`;
+const stillWaiting = (retryNotBefore: string): string => `Fireproof is still waiting for Jira search to catch up. Check again after ${retryNotBefore}.`;
 const notConfirmed = (retryNotBefore: string): string => `We could not confirm whether a work item was created. Check again after ${retryNotBefore}.`;
 const createdButNotLinked = (label: string, retryNotBefore: string): string =>
-  `A work item with label ${label} was created, but ContextGuard could not save the link yet. Choose Check again after ${retryNotBefore}.`;
+  `A work item with label ${label} was created, but Fireproof could not save the link yet. Choose Check again after ${retryNotBefore}.`;
 const noneFound = (label: string): string => `No work item with label ${label} was found. If you are sure none was created, choose Create anyway.`;
 const moreThanOne = (label: string): string => `More than one work item has label ${label}. Delete the duplicates in Jira, then choose Check again.`;
 

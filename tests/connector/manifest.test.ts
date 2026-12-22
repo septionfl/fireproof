@@ -9,8 +9,8 @@ const manifest = readFileSync(new URL("../../manifest.yml", import.meta.url), "u
 const lines = manifest.split("\n");
 
 // The icons are files of the repository, named by their raw URL on GitHub.
-const RAW = "https://raw.githubusercontent.com/septionfl/contextguard/master/";
-const ICONS = ["assets/icons/contextguard-light.png", "assets/icons/contextguard-dark.png"] as const;
+const RAW = "https://raw.githubusercontent.com/septionfl/fireproof/master/";
+const ICONS = ["assets/icons/fireproof-light.png", "assets/icons/fireproof-dark.png"] as const;
 
 // A module of the manifest without its comments: the lines from its name to the next line that
 // is not deeper than the name.
@@ -24,7 +24,7 @@ function linesOfTheModule(name: string): string[] {
 test("the connector is one graph:connector module, without a form and without a validation of the connection", () => {
   expect(linesOfTheModule("graph:connector")).toEqual([
     "    - key: contextguard-connector",
-    "      name: ContextGuard",
+    "      name: Fireproof",
     "      objectTypes:",
     "        - atlassian:document",
     "      capabilities:",

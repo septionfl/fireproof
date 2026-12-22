@@ -9,7 +9,7 @@ import { claimName } from "../../src/frontend/labels";
 import { checkRun, finding } from "../helpers/app-records";
 
 // The sentence that every object ends with, word for word.
-const SENTENCE = "Only a passing check resolves a finding; ContextGuard doesn't change the work item's status in Jira.";
+const SENTENCE = "Only a passing check resolves a finding; Fireproof doesn't change the work item's status in Jira.";
 
 const SITE = "https://example.atlassian.net";
 
@@ -48,7 +48,7 @@ test("a finding with a work item and a check is one document, with the values of
     schemaVersion: "1.0",
     id: "10000-f_1",
     // The key of the work item ends the title.
-    displayName: "ContextGuard: Who requested the medication — Confirmed conflict (CG-7)",
+    displayName: "Fireproof: Who requested the medication — Confirmed conflict (CG-7)",
     url: "https://example.atlassian.net/browse/CG-7",
     createdAt: "2026-12-10T01:00:00.000Z",
     lastUpdatedAt: "2026-12-12T04:05:06.007Z",
@@ -90,20 +90,20 @@ test.each([
 ] satisfies { verdict: Verdict; label: string; status: string }[])("the verdict $verdict is named $label, in the title and in the text", ({ verdict, label, status }) => {
   const object = documentOf(input({ verdict }));
 
-  expect(object.displayName).toBe(`ContextGuard: Who requested the medication — ${label}`);
+  expect(object.displayName).toBe(`Fireproof: Who requested the medication — ${label}`);
   expect(textOf(object).slice(0, 2)).toEqual([`Status: ${status}`, `Verdict: ${label}`]);
 });
 
 test("the verdict that is given is the one that is named, and not the one that the finding recorded", () => {
   const object = documentOf(input({ verdict: "VERIFIED" }));
 
-  expect(object.displayName).toBe("ContextGuard: Who requested the medication — Selected check passed");
+  expect(object.displayName).toBe("Fireproof: Who requested the medication — Selected check passed");
 });
 
 test("the second claim of the registry has its name and its path", () => {
   const object = documentOf(input({ finding: finding("f_1", { elementId: "MedicationRequest.dosageInstruction" }) }));
 
-  expect(object.displayName).toBe("ContextGuard: Dosage instructions — Confirmed conflict");
+  expect(object.displayName).toBe("Fireproof: Dosage instructions — Confirmed conflict");
   expect(textOf(object)).toContain("Claim: Dosage instructions (MedicationRequest.dosageInstruction)");
 });
 
@@ -116,7 +116,7 @@ test("every claim of the registry has a name", () => {
 test("a claim that the registry does not have is named without its path", () => {
   const object = documentOf(input({ finding: finding("f_1", { elementId: "MedicationRequest.note" }) }));
 
-  expect(object.displayName).toBe("ContextGuard: Custom claim — Confirmed conflict");
+  expect(object.displayName).toBe("Fireproof: Custom claim — Confirmed conflict");
   expect(textOf(object)).toContain("Claim: Custom claim");
   expect(JSON.stringify(object)).not.toContain("MedicationRequest.note");
 });
@@ -131,7 +131,7 @@ test.each([
   const object = documentOf(input({ finding: finding("f_1", { remediation }) }));
 
   expect(textOf(object).filter((line) => line.startsWith("Work item"))).toEqual([]);
-  expect(object.displayName).toBe("ContextGuard: Who requested the medication — Confirmed conflict");
+  expect(object.displayName).toBe("Fireproof: Who requested the medication — Confirmed conflict");
   expect(object.url).toBe(SITE);
   // The time before which a retry is not offered is no fact of the past.
   expect(object.lastUpdatedAt).toBe("2026-12-11T02:00:00.000Z");
@@ -141,7 +141,7 @@ test.each(["cg-7", "CG-07", "CG-7/../../x", "CG-7 and more", "-7", "C-7"])("a st
   const object = documentOf(input({ finding: finding("f_1", { remediation: created(issueKey) }) }));
 
   expect(textOf(object).filter((line) => line.startsWith("Work item"))).toEqual([]);
-  expect(object.displayName).toBe("ContextGuard: Who requested the medication — Confirmed conflict");
+  expect(object.displayName).toBe("Fireproof: Who requested the medication — Confirmed conflict");
   expect(object.url).toBe(SITE);
 });
 
@@ -150,7 +150,7 @@ test.each(["cg-7", "CG-07", "CG-7/../../x", "CG-7 and more", "-7", "C-7"])("a st
 test("two findings of one claim with one verdict and a work item each have two titles", () => {
   const titles = ["CG-7", "CG-8"].map((issueKey) => documentOf(input({ finding: finding("f_1", { remediation: created(issueKey) }) })).displayName);
 
-  expect(titles).toEqual(["ContextGuard: Who requested the medication — Confirmed conflict (CG-7)", "ContextGuard: Who requested the medication — Confirmed conflict (CG-8)"]);
+  expect(titles).toEqual(["Fireproof: Who requested the medication — Confirmed conflict (CG-7)", "Fireproof: Who requested the medication — Confirmed conflict (CG-8)"]);
 });
 
 test("the last check is the latest run, in whatever order the runs are given", () => {
@@ -181,8 +181,8 @@ test("a verdict that changes without a new stored time changes the title, and th
 
   expect([first.lastUpdatedAt, second.lastUpdatedAt]).toEqual(["2026-12-12T04:05:06.007Z", "2026-12-12T04:05:06.007Z"]);
   expect([first.displayName, second.displayName]).toEqual([
-    "ContextGuard: Who requested the medication — Confirmed conflict",
-    "ContextGuard: Who requested the medication — Insufficient context",
+    "Fireproof: Who requested the medication — Confirmed conflict",
+    "Fireproof: Who requested the medication — Insufficient context",
   ]);
 });
 
@@ -256,7 +256,7 @@ const LINES_OF_THE_SPEC = [
   /^Claim: (Who requested the medication \(MedicationRequest\.requester\)|Dosage instructions \(MedicationRequest\.dosageInstruction\)|Custom claim)$/,
   /^Work item: [A-Z][A-Z0-9_]{1,9}-[1-9][0-9]*$/,
   new RegExp(`^Last check: ${ISO}$`),
-  /^Only a passing check resolves a finding; ContextGuard doesn't change the work item's status in Jira\.$/,
+  /^Only a passing check resolves a finding; Fireproof doesn't change the work item's status in Jira\.$/,
 ];
 
 test("a document has the fields of the allowlist and no other, whatever the finding holds", () => {

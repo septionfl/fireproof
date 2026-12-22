@@ -42,6 +42,7 @@ export type AdfDoc = { type: "doc"; version: 1; content: unknown[] };
 
 // A label can be added to any issue in the Jira UI. So an issue is bound to its finding by the
 // issue property "contextguard", which holds these three values.
+// The stored name keeps its first form, so that what is already stored stays readable.
 export type IssueBinding = { findingId: string; correlationKey: string; artifactHash: string };
 
 // binding is undefined for an issue that has the label and no property that createIssue writes.

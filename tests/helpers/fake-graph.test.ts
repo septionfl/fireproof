@@ -30,7 +30,7 @@ async function heldAfter(sent: GraphDocument[]): Promise<{ title: unknown; accep
 test("an object with a greater sequence number replaces the one that is held", async () => {
   const held = await heldAfter([documentAt("2026-12-18T00:00:00.000Z", "CONFLICT"), documentAt("2026-12-18T00:05:00.000Z", "UNKNOWN")]);
 
-  expect(held.title).toMatchObject({ displayName: "ContextGuard: Who requested the medication — Insufficient context" });
+  expect(held.title).toMatchObject({ displayName: "Fireproof: Who requested the medication — Insufficient context" });
   expect(held).toMatchObject({ accepted: [1, 1], rejected: [0, 0] });
 });
 
@@ -40,6 +40,6 @@ test.each([
 ])("an object with $name is accepted, and the one that is held stays", async ({ second }) => {
   const held = await heldAfter([documentAt("2026-12-18T00:00:00.000Z", "CONFLICT"), documentAt(second, "UNKNOWN")]);
 
-  expect(held.title).toMatchObject({ displayName: "ContextGuard: Who requested the medication — Confirmed conflict" });
+  expect(held.title).toMatchObject({ displayName: "Fireproof: Who requested the medication — Confirmed conflict" });
   expect(held).toMatchObject({ accepted: [1, 1], rejected: [0, 0] });
 });

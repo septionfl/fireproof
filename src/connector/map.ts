@@ -32,7 +32,7 @@ export type GraphDocument = {
   };
 };
 
-const RESOLVED_ONLY_BY_A_CHECK = "Only a passing check resolves a finding; ContextGuard doesn't change the work item's status in Jira.";
+const RESOLVED_ONLY_BY_A_CHECK = "Only a passing check resolves a finding; Fireproof doesn't change the work item's status in Jira.";
 
 // A path is sent only with a registry claim's name. Any other path is text written by a custom
 // bundle's author.
@@ -94,7 +94,7 @@ export function findingToGraphContent({ projectId, siteUrl, assessmentCreatedAt,
     id: graphObjectId(projectId, finding.id),
     // Artifact names are not sent, so the work item's key tells apart the findings of one claim
     // with one verdict.
-    displayName: `ContextGuard: ${claim.title} — ${VERDICT_LABELS[verdict]}${workItemKey === undefined ? "" : ` (${workItemKey})`}`,
+    displayName: `Fireproof: ${claim.title} — ${VERDICT_LABELS[verdict]}${workItemKey === undefined ? "" : ` (${workItemKey})`}`,
     url: workItemKey === undefined ? siteUrl : `${siteUrl}/browse/${workItemKey}`,
     createdAt: earliestOf(assessmentCreatedAt, facts),
     lastUpdatedAt,

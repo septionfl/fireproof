@@ -23,7 +23,7 @@ const UNKNOWN_ASSESSMENT = `a_${"0".repeat(32)}`;
 const ALREADY_ACTIVE = "A token is already active. Revoke it before you create a new one.";
 const NEEDS_ADMIN = "You need the ADMINISTER_PROJECTS permission in this project.";
 const INPUT_FAILED = "The input failed validation.";
-const COULD_NOT_COMPLETE = "ContextGuard could not complete this request. Try again.";
+const COULD_NOT_COMPLETE = "Fireproof could not complete this request. Try again.";
 // A project record without its token record.
 const NOT_STORED_COMPLETELY = "The last token was not stored completely. Revoke it before you create a new one.";
 // A record of the token that this version does not write.

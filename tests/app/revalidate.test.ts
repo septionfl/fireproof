@@ -398,7 +398,7 @@ test("a check without a new revision on a claim whose rule is not supported is r
   const rejection = await rejectionOf(runCheck({ repo: observed.repo, now: deps.now }, findingOf("x"), ACTOR));
 
   expect(rejection).toBeInstanceOf(InputError);
-  expect(rejection).toHaveProperty("message", "This rule is not supported, so ContextGuard cannot check it.");
+  expect(rejection).toHaveProperty("message", "This rule is not supported, so Fireproof cannot check it.");
   expect(observed.writes).toEqual([]);
   expect(await repo.listEvidence(assessmentId, "x")).toEqual([]);
   expect(await repo.listCheckRuns(findingOf("x"))).toEqual([]);

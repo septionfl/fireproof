@@ -184,7 +184,7 @@ test("a pipeline that sends the artifact before the fix and then the fix fails o
   ]);
 });
 
-const WORKFLOW_WITH_THE_ARTIFACT = readFileSync(new URL("../../examples/github-actions/contextguard-gate-with-artifact.yml", import.meta.url), "utf8");
+const WORKFLOW_WITH_THE_ARTIFACT = readFileSync(new URL("../../examples/github-actions/fireproof-gate-with-artifact.yml", import.meta.url), "utf8");
 const MANIFEST = readFileSync(new URL("../../manifest.yml", import.meta.url), "utf8");
 
 // The body that the manifest gives to an answer of the gate.

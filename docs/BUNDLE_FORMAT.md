@@ -2,27 +2,27 @@
 
 An assessment bundle is one JSON document that holds a specification change, your artifacts, the evidence that you already have for them, and the claims to assess. Paste it under `Import your data`, on the tab `Assessment bundle (JSON)`, and choose `Import`.
 
-Use synthetic or test data only. ContextGuard doesn't detect patient data.
+Use synthetic or test data only. Fireproof doesn't detect patient data.
 
 - [assessment-bundle.schema.json](assessment-bundle.schema.json) is the JSON Schema of a bundle, generated from the schema that the server uses (`npm run schema:bundle`).
 - [examples/bundle-template.json](../examples/bundle-template.json) is a small bundle to start from.
 
 ## When to use a bundle
 
-For FHIR R4 MedicationRequest resources that you want checked against US Core 3.1.1 → 6.1.0, use the tab `MedicationRequest resources` instead: paste the resources, and ContextGuard builds the bundle for you ([DEMO_WALKTHROUGH.md](DEMO_WALKTHROUGH.md#check-your-own-data)). Use synthetic or test data only.
+For FHIR R4 MedicationRequest resources that you want checked against US Core 3.1.1 → 6.1.0, use the tab `MedicationRequest resources` instead: paste the resources, and Fireproof builds the bundle for you ([DEMO_WALKTHROUGH.md](DEMO_WALKTHROUGH.md#check-your-own-data)). Use synthetic or test data only.
 
 Write a bundle when you need more than that: your own pair of specifications, several revisions of an artifact, evidence that you recorded elsewhere, or a claim that some artifacts don't need to meet.
 
 ## What a bundle can't add
 
-A bundle can't add a rule. Whatever specifications it brings, ContextGuard evaluates these claims only:
+A bundle can't add a rule. Whatever specifications it brings, Fireproof evaluates these claims only:
 
 | Profile | Element | What is evaluated |
 | --- | --- | --- |
 | `http://hl7.org/fhir/us/core/StructureDefinition/us-core-medicationrequest` | `MedicationRequest.requester` | Cardinality, and the invariant us-core-21 |
 | `https://example.org/fhir/StructureDefinition/meridian-synthetic-medicationrequest` | `MedicationRequest.dosageInstruction` | Cardinality |
 
-An applicable mapping to any other claim gets "Insufficient context" with "This rule is outside the semantics ContextGuard evaluates. Review it manually.", for you to review by hand. A `CHECK` or an `IMPORT` for such a claim refuses the whole bundle, with "The bundle is not valid at evidence.<position>.elementId.", because ContextGuard has no check to run or to record for it.
+An applicable mapping to any other claim gets "Insufficient context" with "This rule is outside the semantics Fireproof evaluates. Review it manually.", for you to review by hand. A `CHECK` or an `IMPORT` for such a claim refuses the whole bundle, with "The bundle is not valid at evidence.<position>.elementId.", because Fireproof has no check to run or to record for it.
 
 ## Try the template
 
@@ -119,15 +119,15 @@ A bundle that breaks a rule is refused as a whole, with a message that names the
 
 ## CHECK and IMPORT
 
-A `CHECK` is evidence that ContextGuard makes itself: the server runs the selected check on the named revision against the source or the target specification. Its source is shown as "Server check".
+A `CHECK` is evidence that Fireproof makes itself: the server runs the selected check on the named revision against the source or the target specification. Its source is shown as "Server check".
 
-An `IMPORT` is a claim that a run passed elsewhere. ContextGuard doesn't run it again. It counts only when `approved` is true: the admin who imports the bundle approves it, and it's shown as "Admin-attested external evidence", which ContextGuard doesn't verify independently. With `approved` false it's shown as "Unapproved external evidence" and isn't trusted, so it can't support a verdict. An import can't be recorded against a conditional rule, such as us-core-21, because a run that says "passed" doesn't say which intent it saw.
+An `IMPORT` is a claim that a run passed elsewhere. Fireproof doesn't run it again. It counts only when `approved` is true: the admin who imports the bundle approves it, and it's shown as "Admin-attested external evidence", which Fireproof doesn't verify independently. With `approved` false it's shown as "Unapproved external evidence" and isn't trusted, so it can't support a verdict. An import can't be recorded against a conditional rule, such as us-core-21, because a run that says "passed" doesn't say which intent it saw.
 
-Only a check that ContextGuard runs can make a finding "Selected check passed" or "Confirmed conflict". The finding shows each piece of its evidence with its source, and the basis of its verdict.
+Only a check that Fireproof runs can make a finding "Selected check passed" or "Confirmed conflict". The finding shows each piece of its evidence with its source, and the basis of its verdict.
 
 ## Specification labels
 
-The specifications of a pasted bundle are always labelled "Custom specification (source not verified)", whatever `synthetic` says. The resources that you import on the tab `MedicationRequest resources` are checked against the US Core files that ContextGuard carries, labelled "Published HL7 US Core".
+The specifications of a pasted bundle are always labelled "Custom specification (source not verified)", whatever `synthetic` says. The resources that you import on the tab `MedicationRequest resources` are checked against the US Core files that Fireproof carries, labelled "Published HL7 US Core".
 
 ## What the server builds from MedicationRequest resources
 

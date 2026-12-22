@@ -118,7 +118,7 @@ test.each([
   expect(observeElement(mr({ requester }), R610)).toEqual({ kind: "EXACT", count: 1 });
 });
 
-// Forms that FHIR has and ContextGuard does not evaluate. F39 and F40 have the first two values.
+// Forms that FHIR has and Fireproof does not evaluate. F39 and F40 have the first two values.
 // The third is a logical reference.
 test.each([
   { name: "an identifier only", requester: { identifier: {} } },

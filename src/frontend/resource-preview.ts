@@ -4,7 +4,7 @@ import { isTooLargeToImportResources, resourceLineText } from "./labels";
 // The parser answers every text. Should it throw all the same, the error would escape the field's
 // onChange or the button's onClick and break the modal. The modal shows this text instead, and
 // Import and check stays off.
-const UNREADABLE = "ContextGuard couldn't read this text. Check that it's FHIR JSON.";
+const UNREADABLE = "Fireproof couldn't read this text. Check that it's FHIR JSON.";
 
 function readySentence(count: number, skipped: number): string {
   const ready = `Ready to import ${String(count)} MedicationRequest ${count === 1 ? "resource" : "resources"}.`;

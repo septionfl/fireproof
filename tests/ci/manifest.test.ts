@@ -31,7 +31,7 @@ const OUTPUTS: { key: string; statusCode: number; body: string }[] = [
   { key: "too-large", statusCode: 413, body: '{"error":"Too large. The limit is 100 KB."}' },
   { key: "limit-reached", statusCode: 422, body: '{"error":"Limit reached. Reset demo data to continue."}' },
   { key: "stored-data-unreadable", statusCode: 500, body: '{"error":"Stored data could not be read. A project admin can reset the demo data in Settings."}' },
-  { key: "could-not-complete", statusCode: 500, body: '{"error":"ContextGuard could not complete this request. Try again."}' },
+  { key: "could-not-complete", statusCode: 500, body: '{"error":"Fireproof could not complete this request. Try again."}' },
 ];
 
 // A module of the manifest without its comments: the lines from its name to the next line that

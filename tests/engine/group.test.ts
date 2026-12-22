@@ -54,24 +54,24 @@ const EXPLANATION_ROWS: { code: ReasonCode; text: string }[] = [
   { code: "EVIDENCE_ENTAILS_TARGET",
     text: "Earlier evidence still proves the target rule for this selected claim and artifact revision. No retest required." },
   { code: "CURRENT_CHECK_PASSED",
-    text: "ContextGuard ran the selected check against the target specification on this artifact revision, and it passed." },
+    text: "Fireproof ran the selected check against the target specification on this artifact revision, and it passed." },
   { code: "CURRENT_CHECK_FAILED",
-    text: "ContextGuard ran the selected check against the target specification on this artifact revision, and it failed." },
+    text: "Fireproof ran the selected check against the target specification on this artifact revision, and it failed." },
   { code: "ARTIFACT_REVISION_CHANGED", text: "The artifact changed after the evidence was recorded. Run the selected check again." },
   { code: "EVIDENCE_INSUFFICIENT",
     text: "The recorded evidence does not prove the target rule for this artifact revision. The specification may have tightened." },
   { code: "PROVENANCE_UNTRUSTED", text: "The evidence or scope record is not trusted, so it cannot support a verdict." },
   { code: "APPLICABILITY_UNRESOLVED", text: "It is not known whether this claim applies to this integration." },
-  { code: "UNSUPPORTED_RULE", text: "This rule is outside the semantics ContextGuard evaluates. Review it manually." },
+  { code: "UNSUPPORTED_RULE", text: "This rule is outside the semantics Fireproof evaluates. Review it manually." },
   { code: "CONTRADICTORY_EVIDENCE",
     text: "Recorded observations for this artifact revision disagree. Review them before relying on any of them." },
   { code: "INTENT_UNRESOLVED", text: "The evidence does not record a valid request intent, which the target rule depends on." },
   { code: "AUTHORIZED_SCOPE_EXCLUSION", text: "An approved scope record excludes this claim." },
   { code: "INPUT_INVALID", text: "The input failed validation." },
   { code: "INVALID_SHAPE",
-    text: "The artifact's value for this element does not have a shape ContextGuard can evaluate, so it is not counted." },
+    text: "The artifact's value for this element does not have a shape Fireproof can evaluate, so it is not counted." },
   { code: "VERSION_INCOMPATIBLE",
-    text: "This assessment was created with an earlier version of ContextGuard's rules. Re-import it to evaluate." },
+    text: "This assessment was created with an earlier version of Fireproof's rules. Re-import it to evaluate." },
 ];
 
 test.each(EXPLANATION_ROWS)("explain($code) is its fixed text", ({ code, text }) => {
@@ -83,7 +83,7 @@ test("every reason code has an explanation", () => {
   expect(EXPLANATIONS).toStrictEqual(Object.fromEntries(EXPLANATION_ROWS.map((row) => [row.code, row.text])));
 });
 
-const ADMIN_NOTE = "Based on admin-attested external evidence — not independently verified by ContextGuard.";
+const ADMIN_NOTE = "Based on admin-attested external evidence — not independently verified by Fireproof.";
 const SIMULATED_NOTE = "Based on simulated evidence included with the demo data.";
 
 test("the basis notes have their fixed text", () => {
@@ -109,7 +109,7 @@ test.each<{ basis: EvidenceOrigin | null; text: string }>([
 
 const RETAINED_ON_EXTERNAL_EVIDENCE =
   "Earlier external evidence still covers the target rule for this selected claim and artifact revision. " +
-  "Retained under the external evidence attestation policy; ContextGuard did not run this check.";
+  "Retained under the external evidence attestation policy; Fireproof did not run this check.";
 
 // "No retest required." is only for a retention that rests on a server check.
 test.each<{ basis: EvidenceOrigin; text: string }>([

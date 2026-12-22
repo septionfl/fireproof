@@ -35,7 +35,7 @@ export type SiteSources = {
 type Found = { url: string } | { failure: SourceFailure };
 
 // The variable is not null, which fits the argument whether the schema has it as [ID!] or [ID!]!.
-const SITE_QUERY = "query ContextGuardSite($cloudIds: [ID!]!) { tenantContexts(cloudIds: $cloudIds) { hostName } }";
+const SITE_QUERY = "query FireproofSite($cloudIds: [ID!]!) { tenantContexts(cloudIds: $cloudIds) { hostName } }";
 
 // The site begins every link, so only a host name is taken, or https and a host name with nothing
 // after it.

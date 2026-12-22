@@ -177,15 +177,15 @@ function shownTime(iso: string): string {
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
 }
 
-const NOT_LINKED = "This work item is not linked to a ContextGuard finding.";
+const NOT_LINKED = "This work item is not linked to a Fireproof finding.";
 // The claim has a name, and its path stands below the line that names it.
 const CLAIM_OF_CASE_T = "Dosage instructions in case-t";
 const PATH_OF_CASE_T = "MedicationRequest.dosageInstruction";
 const ASSESSMENT_OF_CASE_T = "Assessment: Meridian sample migration";
-const OPEN_CONTEXTGUARD = "Open ContextGuard on the project page to act on it.";
+const OPEN_FIREPROOF = "Open Fireproof on the project page to act on it.";
 const DONE_NOT_VERIFIED =
   "No passing check has been recorded for the current artifact revision. Moving the work item to Done does not resolve this finding.";
-const COULD_NOT_COMPLETE = "ContextGuard could not complete this request. Try again.";
+const COULD_NOT_COMPLETE = "Fireproof could not complete this request. Try again.";
 
 test("the panel of an issue that is the work item of no finding says so", async () => {
   const at = site();
@@ -204,7 +204,7 @@ test("the panel of a work item that is open shows the verdict, the claim, the as
   await withWorkItemOfCaseT(at);
 
   const panel = openPanel(at.deps, "10000");
-  await shows(panel, OPEN_CONTEXTGUARD);
+  await shows(panel, OPEN_FIREPROOF);
 
   expect(lozengesOf(panel)).toEqual([{ appearance: "removed", text: "Confirmed conflict" }]);
   expect(textsOf(panel.doc(), "Text")).toEqual([
@@ -212,7 +212,7 @@ test("the panel of a work item that is open shows the verdict, the claim, the as
     PATH_OF_CASE_T,
     ASSESSMENT_OF_CASE_T,
     "Next step: Update the artifact with the fix, then revalidate.",
-    OPEN_CONTEXTGUARD,
+    OPEN_FIREPROOF,
   ]);
   // The path is small and subtle, below the line that names the claim.
   expect(
@@ -253,7 +253,7 @@ test("the panel of a work item whose finding a check resolved says when, and tha
     ok: true,
     data: { verdict: "VERIFIED" },
   });
-  const resolved = `Finding resolved by a check run on ${shownTime("2026-12-12T03:40:00.000Z")}. ContextGuard doesn’t change the work item’s status in Jira.`;
+  const resolved = `Finding resolved by a check run on ${shownTime("2026-12-12T03:40:00.000Z")}. Fireproof doesn’t change the work item’s status in Jira.`;
 
   const panel = openPanel(at.deps, "10000");
   await shows(panel, resolved);
@@ -273,7 +273,7 @@ test("the panel says that the Jira status is unavailable when Jira does not answ
   at.jira.failNext("listRemediationIssues", new JiraError(503, "Jira answered with status 503."));
 
   const panel = openPanel(at.deps, "10000");
-  await shows(panel, OPEN_CONTEXTGUARD);
+  await shows(panel, OPEN_FIREPROOF);
 
   expect(textsOf(panel.doc(), "Text")).toEqual([
     CLAIM_OF_CASE_T,
@@ -281,7 +281,7 @@ test("the panel says that the Jira status is unavailable when Jira does not answ
     ASSESSMENT_OF_CASE_T,
     "Jira status unavailable",
     "Next step: Update the artifact with the fix, then revalidate.",
-    OPEN_CONTEXTGUARD,
+    OPEN_FIREPROOF,
   ]);
   expect(messagesOf(panel)).toEqual([]);
   expectsAPanelThatOnlyReads(panel);
@@ -334,7 +334,7 @@ test("the panel of a finding whose claim has no name shows the path in its first
   );
 
   const panel = openPanel(at.deps, "10005");
-  await shows(panel, OPEN_CONTEXTGUARD);
+  await shows(panel, OPEN_FIREPROOF);
 
   expect(textsOf(panel.doc(), "Text").slice(0, 2)).toEqual(["MedicationRequest.intent in x", "Assessment: Synthetic unsupported claim"]);
   expect(elementsOf(panel.doc(), "Text").filter((text) => text.props.size === "small")).toEqual([]);

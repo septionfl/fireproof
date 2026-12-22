@@ -13,7 +13,7 @@ import { seqGen } from "../helpers/generation-ids";
 const SITE = "https://example.atlassian.net";
 const IMPORTED_AT = "2026-12-20T12:00:00.000Z";
 const NOW = "2026-12-21T03:00:00.000Z";
-const RESOLVED_ONLY_BY_A_CHECK = "Only a passing check resolves a finding; ContextGuard doesn't change the work item's status in Jira.";
+const RESOLVED_ONLY_BY_A_CHECK = "Only a passing check resolves a finding; Fireproof doesn't change the work item's status in Jira.";
 
 const AXID_WITHOUT_REQUESTER = Object.fromEntries(Object.entries(axid).filter(([key]) => key !== "requester"));
 
@@ -32,9 +32,9 @@ test("the documents of an import of resources hold the claim and the verdict, an
   const failed = ["Status: Needs action", "Verdict: Confirmed conflict", "Claim: Who requested the medication (MedicationRequest.requester)", RESOLVED_ONLY_BY_A_CHECK];
   expect(documents.map((document) => [document.displayName, document.url, document["atlassian:document"].content.text]).sort()).toEqual(
     [
-      ["ContextGuard: Who requested the medication — Confirmed conflict", SITE, failed.join("\n")],
-      ["ContextGuard: Who requested the medication — Selected check passed", SITE, passed.join("\n")],
-      ["ContextGuard: Who requested the medication — Selected check passed", SITE, passed.join("\n")],
+      ["Fireproof: Who requested the medication — Confirmed conflict", SITE, failed.join("\n")],
+      ["Fireproof: Who requested the medication — Selected check passed", SITE, passed.join("\n")],
+      ["Fireproof: Who requested the medication — Selected check passed", SITE, passed.join("\n")],
     ].sort(),
   );
   const sent = JSON.stringify(documents);

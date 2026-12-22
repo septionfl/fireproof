@@ -9,21 +9,21 @@ export const EXPLANATIONS: Record<ReasonCode, string> = {
   EVIDENCE_ENTAILS_TARGET:
     "Earlier evidence still proves the target rule for this selected claim and artifact revision. No retest required.",
   CURRENT_CHECK_PASSED:
-    "ContextGuard ran the selected check against the target specification on this artifact revision, and it passed.",
+    "Fireproof ran the selected check against the target specification on this artifact revision, and it passed.",
   CURRENT_CHECK_FAILED:
-    "ContextGuard ran the selected check against the target specification on this artifact revision, and it failed.",
+    "Fireproof ran the selected check against the target specification on this artifact revision, and it failed.",
   ARTIFACT_REVISION_CHANGED: "The artifact changed after the evidence was recorded. Run the selected check again.",
   EVIDENCE_INSUFFICIENT:
     "The recorded evidence does not prove the target rule for this artifact revision. The specification may have tightened.",
   PROVENANCE_UNTRUSTED: "The evidence or scope record is not trusted, so it cannot support a verdict.",
   APPLICABILITY_UNRESOLVED: "It is not known whether this claim applies to this integration.",
-  UNSUPPORTED_RULE: "This rule is outside the semantics ContextGuard evaluates. Review it manually.",
+  UNSUPPORTED_RULE: "This rule is outside the semantics Fireproof evaluates. Review it manually.",
   CONTRADICTORY_EVIDENCE: "Recorded observations for this artifact revision disagree. Review them before relying on any of them.",
   INTENT_UNRESOLVED: "The evidence does not record a valid request intent, which the target rule depends on.",
   AUTHORIZED_SCOPE_EXCLUSION: "An approved scope record excludes this claim.",
   INPUT_INVALID: "The input failed validation.",
-  INVALID_SHAPE: "The artifact's value for this element does not have a shape ContextGuard can evaluate, so it is not counted.",
-  VERSION_INCOMPATIBLE: "This assessment was created with an earlier version of ContextGuard's rules. Re-import it to evaluate.",
+  INVALID_SHAPE: "The artifact's value for this element does not have a shape Fireproof can evaluate, so it is not counted.",
+  VERSION_INCOMPATIBLE: "This assessment was created with an earlier version of Fireproof's rules. Re-import it to evaluate.",
 };
 
 export function explain(code: ReasonCode): string {
@@ -31,7 +31,7 @@ export function explain(code: ReasonCode): string {
 }
 
 export const BASIS_NOTES: Record<"ADMIN_ATTESTED" | "SIMULATED", string> = {
-  ADMIN_ATTESTED: "Based on admin-attested external evidence — not independently verified by ContextGuard.",
+  ADMIN_ATTESTED: "Based on admin-attested external evidence — not independently verified by Fireproof.",
   SIMULATED: "Based on simulated evidence included with the demo data.",
 };
 
@@ -39,7 +39,7 @@ export const BASIS_NOTES: Record<"ADMIN_ATTESTED" | "SIMULATED", string> = {
 // rests on external evidence gets this text in place of the one in EXPLANATIONS.
 const RETAINED_ON_EXTERNAL_EVIDENCE =
   "Earlier external evidence still covers the target rule for this selected claim and artifact revision. " +
-  "Retained under the external evidence attestation policy; ContextGuard did not run this check.";
+  "Retained under the external evidence attestation policy; Fireproof did not run this check.";
 
 // The basis note follows the explanation when the basis is neither a server check nor null. One
 // space separates the two texts.

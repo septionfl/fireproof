@@ -83,7 +83,7 @@ const SAVED_AT_THE_SAME_TIME = "Another change was saved at the same time. Refre
 const RECORD_DOES_NOT_MATCH = "A saved record does not match what was expected. Refresh and try again.";
 const STORED_DATA_UNREADABLE = "Stored data could not be read. A project admin can reset the demo data in Settings.";
 // The Rovo agent's action answers with this text too.
-export const COULD_NOT_COMPLETE = "ContextGuard could not complete this request. Try again.";
+export const COULD_NOT_COMPLETE = "Fireproof could not complete this request. Try again.";
 // Zod and JSON.parse messages can quote the input, so a payload that fails its schema and text that
 // is not JSON get this text. InputError, LimitError, SpecValidationError and CheckInputError
 // messages hold nothing of the input, so they are passed on.

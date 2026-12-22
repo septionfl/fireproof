@@ -173,14 +173,14 @@ test("the documents that ask for data are the README and the guides to the walkt
   ]);
 });
 
-// The README opens with what ContextGuard decides. It says once, where it describes the release
+// The README opens with what Fireproof decides. It says once, where it describes the release
 // gate, what blocks a release and that retained evidence needs no new check. The guide to the CI
 // gate says both in its first paragraph.
-const OPENING = "ContextGuard is an Atlassian Forge app for Jira. When a FHIR specification changes, it decides, claim by claim, whether the evidence you recorded still proves the new rule, and shows which findings need action before a release. Its release gate passes only when no finding needs action or context, and a CI pipeline that asks the gate can block the release.";
+const OPENING = "Fireproof is an Atlassian Forge app for Jira. When a FHIR specification changes, it decides, claim by claim, whether the evidence you recorded still proves the new rule, and shows which findings need action before a release. Its release gate passes only when no finding needs action or context, and a CI pipeline that asks the gate can block the release.";
 const NEEDS_A_PIPELINE = "Blocking a release requires a CI pipeline that enforces the gate.";
 const RETAINED_EVIDENCE = "Retained evidence, including approved external evidence, can satisfy a claim without a new check.";
 
-test("the README opens with what ContextGuard decides, and says once what blocks a release and that retained evidence needs no new check", () => {
+test("the README opens with what Fireproof decides, and says once what blocks a release and that retained evidence needs no new check", () => {
   const readme = readFileSync("README.md", "utf8");
   const lines = linesOfText("README.md");
   const gate = lines.find((line) => line.startsWith("- The release gate:")) ?? "";
@@ -194,10 +194,10 @@ test("the README opens with what ContextGuard decides, and says once what blocks
   ]);
 });
 
-// Forge has KVS transactions, and LIMITATIONS.md says that ContextGuard doesn't use them.
+// Forge has KVS transactions, and LIMITATIONS.md says that Fireproof doesn't use them.
 test("no source file calls a KVS transaction, as LIMITATIONS.md says", () => {
   const sources = readdirSync("src", { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".ts") || name.endsWith(".tsx"));
 
-  expect(readFileSync("docs/LIMITATIONS.md", "utf8")).toContain("ContextGuard does not use KVS transactions.");
+  expect(readFileSync("docs/LIMITATIONS.md", "utf8")).toContain("Fireproof does not use KVS transactions.");
   expect(sources.filter((name) => /\.transact\(/.test(readFileSync(join("src", name), "utf8")))).toEqual([]);
 });

@@ -1,10 +1,10 @@
 # Judge Q&A
 
-Short answers to the questions a judge is likely to ask about ContextGuard. The app is described in the [README](../README.md), its limits in [LIMITATIONS.md](LIMITATIONS.md), and the walkthrough in [DEMO_WALKTHROUGH.md](DEMO_WALKTHROUGH.md).
+Short answers to the questions a judge is likely to ask about Fireproof. The app is described in the [README](../README.md), its limits in [LIMITATIONS.md](LIMITATIONS.md), and the walkthrough in [DEMO_WALKTHROUGH.md](DEMO_WALKTHROUGH.md).
 
 ## 1. Why not just rerun the FHIR Validator or Inferno?
 
-When a check is cheap, rerun it; ContextGuard's selected check is one click. The hard cases are evidence that is expensive or not re-runnable (partner test runs, manual QA sign-off, certification sessions), and knowing which Jira work an upgrade touches. A validator reports the current state of a resource; it does not say which prior sign-offs still hold, it does not open or track remediation, and it does not stop "Done" from being read as "verified".
+When a check is cheap, rerun it; Fireproof's selected check is one click. The hard cases are evidence that is expensive or not re-runnable (partner test runs, manual QA sign-off, certification sessions), and knowing which Jira work an upgrade touches. A validator reports the current state of a resource; it does not say which prior sign-offs still hold, it does not open or track remediation, and it does not stop "Done" from being read as "verified".
 
 ## 2. What is new compared with traceability tools?
 
@@ -12,7 +12,7 @@ Traceability, baselines and suspect links already exist. The difference is decid
 
 ## 3. Did the official change cause a regression?
 
-No. The requester change is a relaxation, and ContextGuard reports it as one. The tightening in the sample is synthetic and labelled as such.
+No. The requester change is a relaxation, and Fireproof reports it as one. The tightening in the sample is synthetic and labelled as such.
 
 ## 4. Is the demo hard-coded?
 
@@ -20,7 +20,7 @@ No. The sample, a pasted bundle and pasted MedicationRequest resources go throug
 
 ## 5. How do you know old evidence is trustworthy?
 
-Only checks run by ContextGuard's current evaluator can confirm or refute a rule. External results count only when a project admin attests them with an execution reference, and they are labelled "admin-attested, not independently verified". For supported, applicable claims, no evidence gives "Revalidation required". If evidence exists but none of it is trusted and complete, the result is "Insufficient context". Imported external results need an execution reference.
+Only checks run by Fireproof's current evaluator can confirm or refute a rule. External results count only when a project admin attests them with an execution reference, and they are labelled "admin-attested, not independently verified". For supported, applicable claims, no evidence gives "Revalidation required". If evidence exists but none of it is trusted and complete, the result is "Insufficient context". Imported external results need an execution reference.
 
 ## 6. Does AI decide compliance?
 
@@ -28,7 +28,7 @@ No. Verdicts are deterministic; the Rovo agent only translates the codes.
 
 ## 7. How much time does it save?
 
-That hasn't been measured, so no figure is claimed. ContextGuard shows which evidence still holds and which claims need a new check, and it keeps a finding open until a check passes.
+That hasn't been measured, so no figure is claimed. Fireproof shows which evidence still holds and which claims need a new check, and it keeps a finding open until a check passes.
 
 ## 8. Does it handle patient data?
 
@@ -40,8 +40,8 @@ Yes, with the optional Teamwork Graph connector. On a demo site, Rovo Search dis
 
 ## 10. Can I try it with my own data?
 
-Yes. Choose "Import your data", paste one to eight FHIR R4 MedicationRequest resources (one resource, an array, a Bundle, or NDJSON), and choose "Import and check". ContextGuard checks the requester rule of US Core 6.1.0, or records a check against 3.1.1. A bundle ([BUNDLE_FORMAT.md](BUNDLE_FORMAT.md)) brings your own specifications and evidence, but can't add a rule: other claims get "Insufficient context", for review by hand. Use synthetic or test data only.
+Yes. Choose "Import your data", paste one to eight FHIR R4 MedicationRequest resources (one resource, an array, a Bundle, or NDJSON), and choose "Import and check". Fireproof checks the requester rule of US Core 6.1.0, or records a check against 3.1.1. A bundle ([BUNDLE_FORMAT.md](BUNDLE_FORMAT.md)) brings your own specifications and evidence, but can't add a rule: other claims get "Insufficient context", for review by hand. Use synthetic or test data only.
 
 ## 11. How do agents outside Jira use it?
 
-Through ContextGuard's MCP server. Its tools check MedicationRequest resources against both US Core versions, give a project's release gate, and read an assessment's status; all of them only read. A Rovo Studio agent can add them, and an admin can let a client outside Atlassian connect (Preview). See [MCP.md](MCP.md).
+Through Fireproof's MCP server. Its tools check MedicationRequest resources against both US Core versions, give a project's release gate, and read an assessment's status; all of them only read. A Rovo Studio agent can add them, and an admin can let a client outside Atlassian connect (Preview). See [MCP.md](MCP.md).

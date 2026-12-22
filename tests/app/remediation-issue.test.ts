@@ -55,7 +55,7 @@ const ACCEPTANCE_CRITERIA = [
   paragraph("Acceptance criteria", [{ type: "strong" }]),
   bulletList(
     "Update the artifact so it satisfies the target rule.",
-    "Run the selected check in ContextGuard.",
+    "Run the selected check in Fireproof.",
     "This finding resolves only when a passing check is recorded for the current artifact revision. Moving this work item to Done does not resolve it.",
   ),
 ];
@@ -79,7 +79,7 @@ test("the description of a work item is one document, with the claim, the revisi
     type: "doc",
     version: 1,
     content: [
-      paragraph("Created by ContextGuard from a migration assessment (US Core 3.1.1 → 6.1.0)."),
+      paragraph("Created by Fireproof from a migration assessment (US Core 3.1.1 → 6.1.0)."),
       bulletList(
         "Claim: MedicationRequest.dosageInstruction on artifact case-t",
         "Artifact revision: 0123456789ab",
@@ -131,9 +131,9 @@ test("the summary names the element by its id after the first point", async () =
 });
 
 test.each<{ label: SpecLabel; text: string }>([
-  { label: "PUBLISHED", text: "Created by ContextGuard from a migration assessment (US Core 3.1.1 → 6.1.0)." },
-  { label: "SYNTHETIC", text: "Created by ContextGuard from a migration assessment (Synthetic specification 3.1.1 → 6.1.0)." },
-  { label: "CUSTOM", text: "Created by ContextGuard from a migration assessment (Custom specification 3.1.1 → 6.1.0 (source not verified))." },
+  { label: "PUBLISHED", text: "Created by Fireproof from a migration assessment (US Core 3.1.1 → 6.1.0)." },
+  { label: "SYNTHETIC", text: "Created by Fireproof from a migration assessment (Synthetic specification 3.1.1 → 6.1.0)." },
+  { label: "CUSTOM", text: "Created by Fireproof from a migration assessment (Custom specification 3.1.1 → 6.1.0 (source not verified))." },
 ])("the description names a $label specification with its label and its versions", async ({ label, text }) => {
   const state = await caseTInConflict();
   const issue = buildRemediationIssue(state, { spec: { label, sourceVersion: "3.1.1", targetVersion: "6.1.0" } }, KEY);

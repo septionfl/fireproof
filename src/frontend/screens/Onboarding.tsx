@@ -85,7 +85,7 @@ export function Onboarding({ writes, writeUnderWay, onOpened, onOpenSettings }: 
       <Stack space="space.200">
         <Heading size="large">See which evidence still holds after a FHIR upgrade</Heading>
         <Text>
-          When a FHIR specification changes, ContextGuard shows which recorded evidence still holds, which claims need a new check, and which are in
+          When a FHIR specification changes, Fireproof shows which recorded evidence still holds, which claims need a new check, and which are in
           conflict. Only a passing check resolves a finding; moving its Jira work item to Done doesn't.
         </Text>
         <Heading size="small">Get started in three steps</Heading>
@@ -106,7 +106,7 @@ export function Onboarding({ writes, writeUnderWay, onOpened, onOpenSettings }: 
             <Stack space="space.100" alignInline="start">
               <Heading size="xsmall">2. Check your own MedicationRequest</Heading>
               <Text>
-                Paste resources from your test system, a Synthea export, or an official HL7 example. ContextGuard checks them against US Core 6.1.0 right
+                Paste resources from your test system, a Synthea export, or an official HL7 example. Fireproof checks them against US Core 6.1.0 right
                 away.
               </Text>
               <ImportBundle writes={writes} writeUnderWay={writeUnderWay} onOpened={onOpened} />
@@ -341,7 +341,7 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
             <TabPanel>
               <Stack space="space.100">
                 <Text>
-                  Paste FHIR R4 MedicationRequest resources. ContextGuard turns them into an assessment for US Core 3.1.1 → 6.1.0 and checks them right
+                  Paste FHIR R4 MedicationRequest resources. Fireproof turns them into an assessment for US Core 3.1.1 → 6.1.0 and checks them right
                   away.
                 </Text>
                 <Inline space="space.100">
@@ -411,11 +411,11 @@ function ImportModal({ session, failure, modal, writeUnderWay, onOpened }: Impor
                   }}
                 />
                 <Text color="color.text.subtle">
-                  ContextGuard checks one rule here: who requested the medication (MedicationRequest.requester, with us-core-21). It doesn't check the other
+                  Fireproof checks one rule here: who requested the medication (MedicationRequest.requester, with us-core-21). It doesn't check the other
                   changes in US Core 6.1.0.
                 </Text>
                 <SectionMessage appearance="warning">
-                  <Text>Use synthetic or test data only. Don't paste patient data. ContextGuard doesn't detect patient data.</Text>
+                  <Text>Use synthetic or test data only. Don't paste patient data. Fireproof doesn't detect patient data.</Text>
                 </SectionMessage>
               </Stack>
             </TabPanel>

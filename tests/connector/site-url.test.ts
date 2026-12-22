@@ -40,7 +40,7 @@ test("the site is the host name of the tenant of the cloud id, over https, and J
   expect(await siteUrlOf(reached.sources, "synthetic-cloud-id")).toBe("https://example.atlassian.net");
 
   expect(reached.askedOfTheGateway).toEqual([
-    { query: "query ContextGuardSite($cloudIds: [ID!]!) { tenantContexts(cloudIds: $cloudIds) { hostName } }", variables: { cloudIds: ["synthetic-cloud-id"] } },
+    { query: "query FireproofSite($cloudIds: [ID!]!) { tenantContexts(cloudIds: $cloudIds) { hostName } }", variables: { cloudIds: ["synthetic-cloud-id"] } },
   ]);
   expect(reached.askedOfJira).toBe(0);
   expect(reached.gatewayFailures).toEqual([]);

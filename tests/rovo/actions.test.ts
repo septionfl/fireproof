@@ -27,10 +27,10 @@ const REQUESTER = "MedicationRequest.requester";
 // The two fixed texts, and the one for a call that names no project, after which the agent asks for
 // one.
 const NOT_ACCESSIBLE = { ok: false, message: "Project not found or not accessible." };
-const NO_ASSESSMENT = { ok: false, message: "No ContextGuard assessment in this project yet. Open ContextGuard in the project to load or import one." };
+const NO_ASSESSMENT = { ok: false, message: "No Fireproof assessment in this project yet. Open Fireproof in the project to load or import one." };
 const PROJECT_NEEDED = { ok: false, message: "No Jira project is known for this request. Ask the user for the Jira project key." };
 // The text for every failure that has none of its own. It is the catch-all of the resolver.
-const COULD_NOT_COMPLETE = { ok: false, message: "ContextGuard could not complete this request. Try again." };
+const COULD_NOT_COMPLETE = { ok: false, message: "Fireproof could not complete this request. Try again." };
 
 // One Jira site: the project MHI (id 10000) of the fake Jira, one KVS whose calls are noted, and
 // the two ways into it: the handlers of the resolver, which fill it, and the action, which reads.

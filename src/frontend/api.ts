@@ -17,7 +17,7 @@ export type Settled<T> = { status: "loaded"; data: T } | { status: "failed"; mes
 
 // The text for a failed request that has no user-facing text of its own. The resolver gives the
 // same one for an error it does not map.
-const COULD_NOT_COMPLETE = "ContextGuard could not complete this request. Try again.";
+const COULD_NOT_COMPLETE = "Fireproof could not complete this request. Try again.";
 
 export function load<T>(name: string, payload: object | undefined, onSettled: (settled: Settled<T>) => void): void {
   call<T>(name, payload).then(

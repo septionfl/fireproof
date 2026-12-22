@@ -134,8 +134,8 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesE
     <Stack space="space.100">
       <Heading size="small">CI gate</Heading>
       <Text>
-        Let a CI pipeline ask ContextGuard whether a release can go ahead. The build passes only when no finding needs action or context. A pipeline can also
-        send a changed artifact, which ContextGuard checks before it answers.
+        Let a CI pipeline ask Fireproof whether a release can go ahead. The build passes only when no finding needs action or context. A pipeline can also
+        send a changed artifact, which Fireproof checks before it answers.
       </Text>
       <Heading size="xsmall">1. Create a token</Heading>
       {gate.status === "loading" && <Spinner label="Loading" />}
@@ -165,7 +165,7 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesE
               )}
             </Inline>
           )}
-          <Text color="color.text.subtle">ContextGuard shows a token once. Store it as a secret in your CI system.</Text>
+          <Text color="color.text.subtle">Fireproof shows a token once. Store it as a secret in your CI system.</Text>
           {!gate.data.canManage && <Text>Ask a project admin to create a token.</Text>}
         </>
       )}
@@ -176,15 +176,15 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesE
       )}
       <Heading size="xsmall">2. Add two secrets</Heading>
       <List type="unordered">
-        <ListItem>{shownUrl !== undefined ? "CONTEXTGUARD_GATE_URL: the gate URL below." : "CONTEXTGUARD_GATE_URL: the gate URL, which a project admin can copy here."}</ListItem>
-        <ListItem>CONTEXTGUARD_TOKEN: the token from step 1.</ListItem>
+        <ListItem>{shownUrl !== undefined ? "FIREPROOF_GATE_URL: the gate URL below." : "FIREPROOF_GATE_URL: the gate URL, which a project admin can copy here."}</ListItem>
+        <ListItem>FIREPROOF_TOKEN: the token from step 1.</ListItem>
       </List>
       {shownUrl !== undefined && <Code>{shownUrl}</Code>}
       <Text color="color.text.subtle">Treat both as secrets. Don't paste them into chats, files, or screenshots.</Text>
       <Heading size="xsmall">3. Add the workflow</Heading>
       {/* The sentence asks for one of the ids listed below it, so it shows only when one is. */}
       {list.status === "loaded" && list.data.length > 0 && (
-        <Text>Set the repository variable CONTEXTGUARD_ASSESSMENT_ID to one of these assessment ids, then add this workflow under .github/workflows/.</Text>
+        <Text>Set the repository variable FIREPROOF_ASSESSMENT_ID to one of these assessment ids, then add this workflow under .github/workflows/.</Text>
       )}
       {list.status === "failed" && (
         <SectionMessage appearance="error">
@@ -200,7 +200,7 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesE
           </Inline>
         ))}
       <CodeBlock language="yaml" text={GATE_WORKFLOW} />
-      <Text>Exit 0: the gate passes. Exit 1: it's blocked, and the answer names the verdicts that block it. Exit 2: ContextGuard couldn't evaluate it.</Text>
+      <Text>Exit 0: the gate passes. Exit 1: it's blocked, and the answer names the verdicts that block it. Exit 2: Fireproof couldn't evaluate it.</Text>
       <Text color="color.text.subtle">To send a changed artifact from the pipeline, use the second example workflow in the repository.</Text>
       <ModalTransition>
         {shownToken !== undefined && (
@@ -215,7 +215,7 @@ export function CiGate({ writes, writeUnderWay, tokenWritesEnded, datasetWritesE
             <ModalBody>
               <Stack space="space.100">
                 <SectionMessage appearance="warning">
-                  <Text>ContextGuard shows this token only once.</Text>
+                  <Text>Fireproof shows this token only once.</Text>
                 </SectionMessage>
                 <Code>{shownToken.token}</Code>
               </Stack>

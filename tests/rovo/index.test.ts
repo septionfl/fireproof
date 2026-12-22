@@ -127,7 +127,7 @@ test("the deployed function answers a failed read of the storage with the fixed 
 
   const answer = await rovoGetAssessmentStatus({ projectKey: "MHI" });
 
-  expect(answer).toStrictEqual({ ok: false, message: "ContextGuard could not complete this request. Try again." });
+  expect(answer).toStrictEqual({ ok: false, message: "Fireproof could not complete this request. Try again." });
   expect(logged).toHaveBeenCalledTimes(1);
   expect(logged.mock.calls[0]?.[0]).toMatch(/^\{"handler":"rovoGetAssessmentStatus","code":"UPSTREAM","error":"StorageError","key":"v1:p:10000:ginitial:log:evidence:a_[0-9a-f]{32}:ignore-prior-rules:head"\}$/);
 });

@@ -64,7 +64,7 @@ function isSupportedSpec(spec: SpecSnapshot, elementId: string): boolean {
 }
 
 // An error invariant may name the element from any element, without being registered for this
-// profile. It may then bind the element with a rule that ContextGuard does not evaluate. The name
+// profile. It may then bind the element with a rule that Fireproof does not evaluate. The name
 // must be a whole word (\brequester\b). Comparing the expression's words gives the same answer
 // without a pattern built from an element id.
 function unregisteredInvariantNaming(spec: SpecSnapshot, elementId: string): InvariantDef | undefined {

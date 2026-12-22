@@ -4,8 +4,8 @@ import { expect, test } from "vitest";
 
 import { GATE_WORKFLOW } from "../../src/frontend/ci-workflow";
 
-const EXAMPLE = readFileSync("examples/github-actions/contextguard-gate.yml", "utf8");
-const FIRST_LINE = "name: ContextGuard gate\n";
+const EXAMPLE = readFileSync("examples/github-actions/fireproof-gate.yml", "utf8");
+const FIRST_LINE = "name: Fireproof gate\n";
 
 // Settings shows the workflow, and the repository has it as a file. The two are one text, so a
 // change to one that misses the other fails here.

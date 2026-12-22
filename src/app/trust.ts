@@ -2,6 +2,7 @@ import { ProvenSchema, type EvidenceView } from "../engine/types";
 import { EVALUATOR_VERSION } from "../engine/versions";
 import type { EvidenceRecord } from "./types";
 
+// The stored name keeps its first form, so that what is already stored stays readable.
 export const KNOWN_EVALUATOR = { name: "contextguard-targeted-check", version: EVALUATOR_VERSION } as const;
 
 function isFilled(text: string | undefined): boolean {

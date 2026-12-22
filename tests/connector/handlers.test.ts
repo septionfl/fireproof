@@ -13,7 +13,7 @@ import { gate, type Gate } from "../helpers/gate";
 import { documentId, findingsForGraph } from "../helpers/graph-findings";
 
 // The text of a failure that has no text of its own.
-const COULD_NOT_COMPLETE = { success: false, message: "ContextGuard could not complete this request. Try again." };
+const COULD_NOT_COMPLETE = { success: false, message: "Fireproof could not complete this request. Try again." };
 
 const TASK_1 = "00000000-0000-4000-8000-000000000001";
 const TASK_2 = "00000000-0000-4000-8000-000000000002";
@@ -2881,7 +2881,7 @@ test.each([
   },
   {
     name: "a task id that is no UUID",
-    request: run("scan-1", "execution-1", "contextguard:sync"),
+    request: run("scan-1", "execution-1", "fireproof:sync"),
     line: { fields: ["taskId"], request: "object", topLevelFields: FIELDS_OF_A_RUN, connectionId: textOf(12) },
   },
   {
@@ -3106,7 +3106,7 @@ test("a connection id and a scan id with a character of two surrogates are taken
 });
 
 // Teamwork Graph accepted B, and the storage failed after that. If A were sent again with the
-// number that A was accepted with, Teamwork Graph would keep B, which ContextGuard no longer shows.
+// number that A was accepted with, Teamwork Graph would keep B, which Fireproof no longer shows.
 // Every run stores one number above the number of the run before, before it sends its first batch,
 // and sends every document with it.
 test("A, then B that Teamwork Graph accepts before the storage fails, then A again: Teamwork Graph holds A, with a greater number than B", async () => {
@@ -3136,13 +3136,13 @@ test("A, then B that Teamwork Graph accepts before the storage fails, then A aga
   connector.at("2026-12-18T00:20:00.000Z");
   expect(await taskRunner(storageFailsAfterTheBatch, run("scan-2", "execution-2"))).toEqual(COULD_NOT_COMPLETE);
   const numberOfB = connector.graph.requests.setObjects.at(-1)?.objects[0]?.updateSequenceNumber ?? Number.POSITIVE_INFINITY;
-  expect(connector.graph.documentOf("connection-1", documentId(0))).toMatchObject({ displayName: "ContextGuard: Who requested the medication — Insufficient context", updateSequenceNumber: numberOfB });
+  expect(connector.graph.documentOf("connection-1", documentId(0))).toMatchObject({ displayName: "Fireproof: Who requested the medication — Insufficient context", updateSequenceNumber: numberOfB });
 
   connector.holds(findingsForGraph(1));
   connector.at("2026-12-18T00:40:00.000Z");
   expect(await taskRunner(connector.deps, run("scan-3", "execution-3"))).toEqual({ success: true });
 
   const numberOfA = connector.graph.requests.setObjects.at(-1)?.objects[0]?.updateSequenceNumber ?? Number.NEGATIVE_INFINITY;
-  expect(connector.graph.documentOf("connection-1", documentId(0))).toMatchObject({ displayName: "ContextGuard: Who requested the medication — Confirmed conflict", updateSequenceNumber: numberOfA });
+  expect(connector.graph.documentOf("connection-1", documentId(0))).toMatchObject({ displayName: "Fireproof: Who requested the medication — Confirmed conflict", updateSequenceNumber: numberOfA });
   expect(numberOfA).toBeGreaterThan(numberOfB);
 });

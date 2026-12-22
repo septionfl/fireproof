@@ -12,7 +12,7 @@ vi.mock("../../src/app/resource-intake", async (importOriginal) => ({
   },
 }));
 
-const UNREADABLE = "ContextGuard couldn't read this text. Check that it's FHIR JSON.";
+const UNREADABLE = "Fireproof couldn't read this text. Check that it's FHIR JSON.";
 
 test("a preview whose parser throws shows that the text could not be read, and no lines", () => {
   expect(previewOf(JSON.stringify(axid))).toEqual({ lines: "", problem: UNREADABLE });

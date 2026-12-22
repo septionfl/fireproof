@@ -1,4 +1,4 @@
-// This file is the contract of what ContextGuard evaluates. A change to it needs a new
+// This file is the contract of what Fireproof evaluates. A change to it needs a new
 // REGISTRY_VERSION. The Settings screen reads the registry from this file, and a module that the
 // frontend uses must not reach node:*, not even through a type import. So nothing here may import
 // canonical.ts. The lookups hash an expression, so they live in registry.ts. rule has

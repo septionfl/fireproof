@@ -20,9 +20,9 @@ afterEach(() => {
 const manifest = readFileSync(new URL("../../manifest.yml", import.meta.url), "utf8");
 const lines = manifest.split("\n");
 
-// A native module with the title "ContextGuard" and no display conditions, whose resolver and
+// A native module with the title "Fireproof" and no display conditions, whose resolver and
 // resource are its own. Forge needs a label beside the title (manifest reference, "Jira issue
-// context"). The head of the folded panel read "ContextGuard ContextGuard" on the tenant, so the
+// context"). The head of the folded panel read "Fireproof Fireproof" on the tenant, so the
 // label is "Finding status".
 test("the manifest has the panel of an issue, with a resolver and a resource of its own and no display conditions", () => {
   expect(manifest).toContain(
@@ -33,7 +33,7 @@ test("the manifest has the panel of an issue, with a resolver and a resource of 
       "      resolver:",
       "        function: issue-panel",
       "      render: native",
-      "      title: ContextGuard",
+      "      title: Fireproof",
       "      label: Finding status",
       "",
     ].join("\n"),
@@ -66,7 +66,7 @@ test("the module of the project page is as it was before the panel", () => {
       "      resolver:",
       "        function: resolver",
       "      render: native",
-      "      title: ContextGuard",
+      "      title: Fireproof",
       "",
     ].join("\n"),
   );
@@ -104,7 +104,7 @@ test("issueFinding is a deployed function of the panel", async () => {
 
   const response = await handler({ call: { functionKey: "issueFinding", payload: {} }, context: {} }, PRINCIPAL);
 
-  expect(response).toEqual({ ok: false, error: { code: "FORBIDDEN", message: "Open ContextGuard from a Jira project." } });
+  expect(response).toEqual({ ok: false, error: { code: "FORBIDDEN", message: "Open Fireproof from a Jira project." } });
 });
 
 test.each(["loadSample", "importBundle", "listAssessments", "getAssessment", "getFinding", "runCheck", "createRemediation", "resetDemo"])(

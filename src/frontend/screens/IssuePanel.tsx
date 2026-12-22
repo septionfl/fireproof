@@ -27,13 +27,13 @@ function Outcome({ finding }: { finding: LinkedFinding }) {
       {/* Jira gave no status, so the panel cannot say whether the work item is Done. */}
       {finding.doneInJiraNotVerified === "UNAVAILABLE" && <Text>{JIRA_STATUS_UNAVAILABLE}</Text>}
       <Text>{`Next step: ${finding.nextStep}`}</Text>
-      <Text>Open ContextGuard on the project page to act on it.</Text>
+      <Text>Open Fireproof on the project page to act on it.</Text>
     </>
   );
 }
 
 // A Jira issue's panel. It asks its resolver once for the finding whose work item the issue is. It
-// has no button, because a finding is acted on in ContextGuard on the project page.
+// has no button, because a finding is acted on in Fireproof on the project page.
 export function IssuePanel() {
   const [finding, setFinding] = useState<Loaded<IssueFinding>>({ status: "loading" });
 
@@ -60,7 +60,7 @@ export function IssuePanel() {
     );
   }
   if (finding.data === "NOT_LINKED") {
-    return <Text>This work item is not linked to a ContextGuard finding.</Text>;
+    return <Text>This work item is not linked to a Fireproof finding.</Text>;
   }
   return (
     <Stack space="space.100">

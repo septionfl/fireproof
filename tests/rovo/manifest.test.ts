@@ -23,14 +23,14 @@ test.each([
 
 test("the prompt has its fixed sentences, and the name of the agent", () => {
   // The first sentence has the name of the agent, which Forge holds to 30 characters.
-  expect(manifest).toContain("You are ContextGuard Assurance Agent. You explain ContextGuard results; you never decide them.");
+  expect(manifest).toContain("You are Fireproof Assurance Agent. You explain Fireproof results; you never decide them.");
   expect(manifest).not.toContain("Assurance Assistant");
   expect(manifest).toContain("Always call get-assessment-status before answering.");
   expect(manifest).toContain("The action returns codes only. Translate them with the glossary below and quote each label exactly.");
   expect(manifest).toContain("Every verdict covers one selected claim on one artifact revision; say so.");
   expect(manifest).toContain("Never say that an artifact or system is compliant with US Core, HL7, FHIR, or any regulation.");
-  expect(manifest).toContain("If the action returns an error or no assessment, say so and suggest opening ContextGuard in the Jira project.");
-  expect(manifest).toContain("You cannot create work items, change verdicts, or run checks; tell the user to do that in ContextGuard.");
+  expect(manifest).toContain("If the action returns an error or no assessment, say so and suggest opening Fireproof in the Jira project.");
+  expect(manifest).toContain("You cannot create work items, change verdicts, or run checks; tell the user to do that in Fireproof.");
   expect(manifest).toContain("A work item that is Done in Jira does not resolve a finding; only a passing check does.");
   expect(manifest).toContain('ADMIN_ATTESTED: "admin-attested external evidence, not independently verified"');
   expect(manifest).toContain('SIMULATED: "simulated evidence from the demo data"');
@@ -66,12 +66,12 @@ test("the prompt names a custom specification with the note that its source is n
 });
 
 // After a try in Rovo Chat: for a project that was not found the agent did not suggest opening
-// ContextGuard. The one answer that is followed by a question, not by the suggestion, is the one
+// Fireproof. The one answer that is followed by a question, not by the suggestion, is the one
 // for a call that names no project.
-test("the prompt ends every error with the suggestion to open ContextGuard, except the one that asks for a project", () => {
-  expect(manifest).toContain("If the action returns an error or no assessment, say so and suggest opening ContextGuard in the Jira project.");
+test("the prompt ends every error with the suggestion to open Fireproof, except the one that asks for a project", () => {
+  expect(manifest).toContain("If the action returns an error or no assessment, say so and suggest opening Fireproof in the Jira project.");
   expect(manifest).toContain(
-    "Except when no Jira project is known, do this for every error, also for a project that is not found or not accessible: end the answer by suggesting that the user open ContextGuard in the Jira project.",
+    "Except when no Jira project is known, do this for every error, also for a project that is not found or not accessible: end the answer by suggesting that the user open Fireproof in the Jira project.",
   );
 });
 
@@ -79,7 +79,7 @@ test("the prompt ends every error with the suggestion to open ContextGuard, exce
 // word.
 test("the prompt holds an answer to the latest result of the action and the glossary", () => {
   expect(lines).toContain(
-    "        Answer only from the latest action result and the glossary below. If the requested information is absent, say that ContextGuard does not provide it. Do not fill gaps using general knowledge, earlier project results, or assumptions.",
+    "        Answer only from the latest action result and the glossary below. If the requested information is absent, say that Fireproof does not provide it. Do not fill gaps using general knowledge, earlier project results, or assumptions.",
   );
 });
 
@@ -121,7 +121,7 @@ test("every function key of the manifest has at most 23 characters", () => {
 const STARTERS = [
   "Which claims need action after the specification upgrade, and why?",
   "Which work items are Done in Jira but not yet verified?",
-  "Summarize this project's ContextGuard assessment.",
+  "Summarize this project's Fireproof assessment.",
 ];
 
 // The starters name no project, because a judge has another one than MHI.
@@ -130,8 +130,8 @@ test("the conversation starters name no project, and the name and the starters a
   expect(lines.filter((line) => /^ {8}- "/.test(line))).toEqual(STARTERS.map((starter) => `        - "${starter}"`));
   expect(STARTERS.every((starter) => starter.length <= 85)).toBe(true);
   expect(manifest).not.toContain("MHI");
-  expect(manifest).toContain("      name: ContextGuard Assurance Agent\n");
-  expect("ContextGuard Assurance Agent".length).toBeLessThanOrEqual(30);
+  expect(manifest).toContain("      name: Fireproof Assurance Agent\n");
+  expect("Fireproof Assurance Agent".length).toBeLessThanOrEqual(30);
 });
 
 // Three starters, and each is a text. Every entry of the list is in quotes, so that YAML
@@ -210,7 +210,7 @@ test("the manifest has one MCP server, with a name that Forge takes and the thre
   expect(lines.filter((line) => line.trim() === "rovo:mcp:")).toEqual(["  rovo:mcp:"]);
   const server = sectionOf("  rovo:mcp:");
   const name = server.flatMap((line) => /^ {6}name: (.+)$/.exec(line)?.slice(1) ?? []);
-  expect(name).toEqual(["ContextGuard"]);
+  expect(name).toEqual(["Fireproof"]);
   expect(name.every((text) => text.length <= 30)).toBe(true);
   expect(listUnder("      tools:")).toEqual(TOOLS);
 });

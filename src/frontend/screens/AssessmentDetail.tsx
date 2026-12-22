@@ -129,7 +129,7 @@ function PageOfAssessment({ page, onInspect }: { page: AssessmentScreenPage; onI
       {shown.length === 0 && <Text>No findings match this filter.</Text>}
       {/* The findings come first. The changes are what a reader looks up after them. */}
       <Heading size="small">What changed in the specification</Heading>
-      <Text color="color.text.subtle">ContextGuard compared the two versions. It evaluates only the supported changes; the others are listed so you can review them.</Text>
+      <Text color="color.text.subtle">Fireproof compared the two versions. It evaluates only the supported changes; the others are listed so you can review them.</Text>
       <Stack space="space.050" alignInline="start">
         {CHANGE_CLASSES.map((changeClass) => (
           <ChangeEvents key={changeClass} label={CHANGE_CLASS_LABELS[changeClass]} events={page.changeGroups[changeClass]} />

@@ -21,7 +21,7 @@ export type Refusal = { ok: false; message: string };
 
 // Fixed texts. They hold nothing of what was asked.
 export const NOT_ACCESSIBLE: Refusal = { ok: false, message: "Project not found or not accessible." };
-export const NO_ASSESSMENT: Refusal = { ok: false, message: "No ContextGuard assessment in this project yet. Open ContextGuard in the project to load or import one." };
+export const NO_ASSESSMENT: Refusal = { ok: false, message: "No Fireproof assessment in this project yet. Open Fireproof in the project to load or import one." };
 // Neither the input nor the context names a project, so the agent asks the user.
 export const PROJECT_NEEDED: Refusal = { ok: false, message: "No Jira project is known for this request. Ask the user for the Jira project key." };
 // The text for a failure without its own text, the same as the resolver's. It names nothing.

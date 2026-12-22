@@ -24,7 +24,7 @@ test.each(["loadSample", "importBundle", "importResources", "listAssessments", "
   async (functionKey) => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const response = await handler({ call: { functionKey, payload: {} }, context: {} }, { principal: { accountId: "acc-1" } });
-    expect(response).toEqual({ ok: false, error: { code: "FORBIDDEN", message: "Open ContextGuard from a Jira project." } });
+    expect(response).toEqual({ ok: false, error: { code: "FORBIDDEN", message: "Open Fireproof from a Jira project." } });
     vi.restoreAllMocks();
   },
 );

@@ -109,7 +109,7 @@ function inputOf(drawnClaim: Claim, evidence: EvidenceView[], constraint: Constr
   };
 }
 
-// What makes an entry a check that ContextGuard ran against the target rule on this revision.
+// What makes an entry a check that Fireproof ran against the target rule on this revision.
 function bindsToTarget(drawnClaim: Claim, entry: EvidenceFields): boolean {
   return (
     entry.origin === "SERVER_CHECK" &&
@@ -272,7 +272,7 @@ test("provenance safety: evidence that is not trusted decides nothing", () => {
   );
 });
 
-// VERIFIED and CONFLICT come only from a server check that ContextGuard ran on this revision
+// VERIFIED and CONFLICT come only from a server check that Fireproof ran on this revision
 // against the target spec and the target constraint. The two tests are the two directions of that
 // rule.
 test("target binding: without a current server check bound to the target, nothing is VERIFIED or CONFLICT", () => {

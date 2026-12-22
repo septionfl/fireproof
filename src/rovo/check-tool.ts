@@ -18,7 +18,7 @@ type Outcome =
   | "passes"
   | "fails"
   | "cannot decide: the intent is missing or not a FHIR code"
-  | "cannot decide: the requester has a shape ContextGuard can't evaluate"
+  | "cannot decide: the requester has a shape Fireproof can't evaluate"
   | "cannot decide";
 
 export type CheckToolResult =
@@ -87,7 +87,7 @@ function outcomeOf(resource: unknown, rule: ElementConstraint): Outcome {
     case "UNDETERMINED_INTENT":
       return "cannot decide: the intent is missing or not a FHIR code";
     case "INVALID_SHAPE":
-      return "cannot decide: the requester has a shape ContextGuard can't evaluate";
+      return "cannot decide: the requester has a shape Fireproof can't evaluate";
     case "OVERLAPS":
       return "cannot decide";
   }
@@ -106,7 +106,7 @@ function summaryOf(usCore311: Outcome, usCore610: Outcome): string {
   if (usCore311 === "fails" && usCore610 === "fails") {
     return "Fails in US Core 3.1.1 and in 6.1.0.";
   }
-  return "ContextGuard can't decide for at least one version. See the result of each version.";
+  return "Fireproof can't decide for at least one version. See the result of each version.";
 }
 
 // A refusal of the input is answered with its own text, and holds nothing of the input.

@@ -22,7 +22,7 @@ function content(lastUpdatedAt = IMPORTED, id = "10000-f_000"): GraphDocumentCon
   return {
     schemaVersion: "1.0",
     id,
-    displayName: "ContextGuard: Who requested the medication — Confirmed conflict",
+    displayName: "Fireproof: Who requested the medication — Confirmed conflict",
     url: "https://example.atlassian.net",
     createdAt: IMPORTED,
     lastUpdatedAt,

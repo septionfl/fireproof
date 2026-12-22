@@ -305,7 +305,7 @@ async function shows(page: Page, text: string): Promise<void> {
 }
 
 // The CI gate comes first, in the three steps of its setup.
-const SETTINGS_HEADINGS = ["Settings", "CI gate", "1. Create a token", "2. Add two secrets", "3. Add the workflow", "What ContextGuard checks", "Versions"];
+const SETTINGS_HEADINGS = ["Settings", "CI gate", "1. Create a token", "2. Add two secrets", "3. Add the workflow", "What Fireproof checks", "Versions"];
 
 // The UI pass: Onboarding has no heading with the name of the app, which the page of Jira has above
 // it.
@@ -371,7 +371,7 @@ test("a project without an assessment shows Onboarding, and the sample opens wit
     "Supported changes on mapped claims",
     "On mapped claims that need context",
     "Supported, but no claim is mapped",
-    "Not evaluated by ContextGuard",
+    "Not evaluated by Fireproof",
   ]);
   expect(texts.filter((text) => text.includes("%"))).toEqual([]);
 
@@ -417,7 +417,7 @@ test("a project without an assessment shows Onboarding, and the sample opens wit
     expect(rowsOf(page)).toHaveLength(1);
   });
   expect(rowsOf(page)[0]?.[2]).toBe("Insufficient context");
-  expect(rowsOf(page)[0]?.[4]).toBe("ContextGuard cannot decide this claim. Confirm with the integration owner whether it applies.");
+  expect(rowsOf(page)[0]?.[4]).toBe("Fireproof cannot decide this claim. Confirm with the integration owner whether it applies.");
 
   choose(page, "finding-filter", "All findings");
   await vi.waitFor(() => {
@@ -585,7 +585,7 @@ test("what the resolver refuses is shown as an error", async () => {
   expect(messages.map((message) => everyText(message))).toEqual(["You need the ADMINISTER_PROJECTS permission in this project."]);
 });
 
-const COULD_NOT_COMPLETE = "ContextGuard could not complete this request. Try again.";
+const COULD_NOT_COMPLETE = "Fireproof could not complete this request. Try again.";
 
 // A resolver that throws makes invoke reject, and the runtime can reject a call too. What invoke
 // rejects with is no text for a user. The page shows the text of COULD_NOT_COMPLETE for a request
@@ -707,7 +707,7 @@ test("Cancel closes the import modal without an import", async () => {
   expect(textsOf(page.doc(), "Heading")[0]).toBe(ONBOARDING_HEADING);
 });
 
-const RESOURCES_WARNING = "Use synthetic or test data only. Don't paste patient data. ContextGuard doesn't detect patient data.";
+const RESOURCES_WARNING = "Use synthetic or test data only. Don't paste patient data. Fireproof doesn't detect patient data.";
 const AXID_EXAMPLE = "Use example: Axid order";
 const TYLENOL_EXAMPLE = "Use example: Tylenol (self-prescribed)";
 const IMPORT_AND_CHECK = "Import and check";
@@ -756,9 +756,9 @@ test("Import your data opens on the tab of MedicationRequest resources, whose Im
   expect(tabsOf(page).props.selected).toBe(0);
   const texts = textsOf(modal);
   for (const shown of [
-    "Paste FHIR R4 MedicationRequest resources. ContextGuard turns them into an assessment for US Core 3.1.1 → 6.1.0 and checks them right away.",
+    "Paste FHIR R4 MedicationRequest resources. Fireproof turns them into an assessment for US Core 3.1.1 → 6.1.0 and checks them right away.",
     "Examples are official HL7 US Core 6.1.0 examples.",
-    "ContextGuard checks one rule here: who requested the medication (MedicationRequest.requester, with us-core-21). It doesn't check the other changes in US Core 6.1.0.",
+    "Fireproof checks one rule here: who requested the medication (MedicationRequest.requester, with us-core-21). It doesn't check the other changes in US Core 6.1.0.",
     RESOURCES_WARNING,
     IMPORT_WARNING,
   ]) {
@@ -1824,7 +1824,7 @@ test("Run check on case-t is a confirmed conflict, and the fixed artifact passes
   page.setNow("2026-12-12T03:01:00.000Z");
   press(page, "Run check");
   await showsVerdict(page, "Confirmed conflict");
-  expect(textsOf(page.doc())).toContain("ContextGuard ran the selected check against the target specification on this artifact revision, and it failed.");
+  expect(textsOf(page.doc())).toContain("Fireproof ran the selected check against the target specification on this artifact revision, and it failed.");
   expect(textRowsOf(tableWithHead(page, "Source"))).toEqual([
     ["Simulated external evidence", "Proven range 0..*", MISSING_12, "source", "partner-test-harness 2.3", shownTime(LOADED_AT)],
     // The check records the intent of the artifact with the count; both fixtures of case-t have "order".
@@ -2125,7 +2125,7 @@ test("a finding whose stored verdict is behind says that the verdict was recalcu
   page.failNextSet((key) => key.includes(":finding:f_"));
   press(page, "Revalidate");
   await vi.waitFor(() => {
-    expect(errorsIn(modalOf(page))).toEqual(["ContextGuard could not complete this request. Try again."]);
+    expect(errorsIn(modalOf(page))).toEqual(["Fireproof could not complete this request. Try again."]);
   });
   // Cancel waits for the reading that follows the check that failed.
   await vi.waitFor(() => {
@@ -2183,7 +2183,7 @@ const CREATE_ANYWAY_QUESTION = `Create a new work item? Do this only if Jira has
 // time: 03:02 UTC is 10:02 in the zone of the tests, which vitest.config.mts sets.
 const COULD_NOT_CONFIRM = "We could not confirm whether a work item was created. Check again after 2026-12-12T03:02:00.000Z.";
 const LOCAL_0302 = new Date("2026-12-12T03:02:00.000Z").toLocaleTimeString(undefined, { timeZone: "Asia/Jakarta" });
-const CREATED_NOT_SAVED = `A work item with label ${LABEL} was created, but ContextGuard could not save the link yet. Choose Check again after 2026-12-12T03:02:00.000Z.`;
+const CREATED_NOT_SAVED = `A work item with label ${LABEL} was created, but Fireproof could not save the link yet. Choose Check again after 2026-12-12T03:02:00.000Z.`;
 const GATEWAY_TIMEOUT = new JiraError(504, "synthetic gateway timeout");
 
 function screenElementsOf(page: Page): ForgeDoc[] {
@@ -2366,7 +2366,7 @@ const DONE_NOT_VERIFIED_1 = { title: "Done in Jira, not verified: 1", texts: ["T
 
 // The finding is resolved, and no status in Jira is changed.
 function resolvedBy(checkedAt: string): string {
-  return `Finding resolved by a check run on ${shownTime(checkedAt)}. ContextGuard doesn’t change the work item’s status in Jira.`;
+  return `Finding resolved by a check run on ${shownTime(checkedAt)}. Fireproof doesn’t change the work item’s status in Jira.`;
 }
 
 const DONE_STILL_OPEN = {
@@ -2423,7 +2423,7 @@ test("a finding that is valid again says that no check has run since its work it
 });
 
 // The check that passes resolves the finding on the artifact as it is, without a new revision.
-// ContextGuard changes no status in Jira: the work item is To Do before the check and after it.
+// Fireproof changes no status in Jira: the work item is To Do before the check and after it.
 test("a passing check resolves the finding of order-e without a new revision, and its work item stays To Do in Jira", async () => {
   const page = openApp(ADMIN);
   setBothClocks(page, LOADED_AT);
@@ -4632,7 +4632,7 @@ test("the summary of an assessment is four cards that wrap, each with its number
     [
       { text: "1", size: "large", weight: "bold", color: undefined },
       { text: "Needs context", size: undefined, weight: undefined, color: "color.text.subtle" },
-      { text: "ContextGuard can't decide without more information.", size: "small", weight: undefined, color: "color.text.subtle" },
+      { text: "Fireproof can't decide without more information.", size: "small", weight: undefined, color: "color.text.subtle" },
     ],
     [
       { text: "0", size: "large", weight: "bold", color: undefined },
@@ -4922,12 +4922,12 @@ test("the modal of a revalidation says below its field that the whole artifact i
 // runs as it is, and the host answers its calls.
 
 const ASK_THE_AGENT = "Ask the Assurance Agent";
-const ROVO_DID_NOT_OPEN = "Rovo Chat could not open from this page. Open Rovo Chat from the top bar and choose ContextGuard Assurance Agent.";
+const ROVO_DID_NOT_OPEN = "Rovo Chat could not open from this page. Open Rovo Chat from the top bar and choose Fireproof Assurance Agent.";
 // What Forge gives a jira:projectPage as its context, as far as the app reads it. The key is synthetic.
 const CONTEXT_OF_DEMO = { extension: { type: "jira:projectPage", project: { id: "10000", key: "DEMO", type: "software" } } };
 // The key and the name of the rovo:agent module of manifest.yml (tests/rovo/manifest.test.ts).
-const AGENT_OF_THE_MANIFEST = { agentKey: "contextguard-assistant", agentName: "ContextGuard Assurance Agent" };
-const QUESTION_FOR_DEMO = "Summarize the ContextGuard assessment for Jira project DEMO: which claims need action, and which work items are Done in Jira but not verified.";
+const AGENT_OF_THE_MANIFEST = { agentKey: "contextguard-assistant", agentName: "Fireproof Assurance Agent" };
+const QUESTION_FOR_DEMO = "Summarize the Fireproof assessment for Jira project DEMO: which claims need action, and which work items are Done in Jira but not verified.";
 
 function holdsTheImportButton(element: ForgeDoc): boolean {
   return element.type === "Inline" && element.children.some((child) => child.type === "Button" && ownText(child) === "Import your data");
@@ -5213,7 +5213,7 @@ test("the button Assessments is the selected one on the screen of a finding, as 
   expect(selected()).toEqual([true, false]);
 
   press(page, "Settings");
-  await shows(page, "What ContextGuard checks");
+  await shows(page, "What Fireproof checks");
   expect(selected()).toEqual([false, true]);
 });
 
@@ -5276,7 +5276,7 @@ test("the panel of a finding whose claim has no name has the path in its heading
 
 // The section of the CI gate in Settings, with its copy.
 const CI_GATE_INTRO =
-  "Let a CI pipeline ask ContextGuard whether a release can go ahead. The build passes only when no finding needs action or context. A pipeline can also send a changed artifact, which ContextGuard checks before it answers.";
+  "Let a CI pipeline ask Fireproof whether a release can go ahead. The build passes only when no finding needs action or context. A pipeline can also send a changed artifact, which Fireproof checks before it answers.";
 const REVOKE_QUESTION = "Pipelines that use this token will fail until you create a new one.";
 // The line of a token whose create stopped after its first write.
 const NOT_STORED_COMPLETELY = "The last token was not stored completely. Revoke it before you create a new one.";
@@ -5337,7 +5337,7 @@ test("Create token shows the token once, Done takes it away, and the section the
   });
   expect(sent.at(0)).toEqual({ functionKey: "createCiToken", payload: {} });
   const modal = modalOf(page);
-  expect(elementsOf(modal, "SectionMessage").map((message) => [message.props.appearance, textsOf(message, "Text")])).toEqual([["warning", ["ContextGuard shows this token only once."]]]);
+  expect(elementsOf(modal, "SectionMessage").map((message) => [message.props.appearance, textsOf(message, "Text")])).toEqual([["warning", ["Fireproof shows this token only once."]]]);
   expect(textsOf(modal, "Code")).toEqual([FIRST_CI_TOKEN]);
   expect(elementsOf(page.doc(), "ModalFooter").map((footer) => textsOf(footer, "Button"))).toEqual([["Done"]]);
 
@@ -5397,7 +5397,7 @@ test("a user who cannot administer the project sees whether there is a token, is
 
   await shows(page, "No token.");
   expect(textsOf(page.doc(), "Text")).toContain("Ask a project admin to create a token.");
-  expect(textsOf(page.doc(), "ListItem")).toEqual(["CONTEXTGUARD_GATE_URL: the gate URL, which a project admin can copy here.", "CONTEXTGUARD_TOKEN: the token from step 1."]);
+  expect(textsOf(page.doc(), "ListItem")).toEqual(["FIREPROOF_GATE_URL: the gate URL, which a project admin can copy here.", "FIREPROOF_TOKEN: the token from step 1."]);
   expect(textsOf(page.doc(), "Text")).toContain(SAMPLE_LABEL);
   expect(textsOf(page.doc(), "Code")).toEqual([sampleId]);
   expect(textsOf(page.doc(), "Button").filter((text) => text.includes("token"))).toEqual([]);
@@ -5626,7 +5626,7 @@ test("Onboarding has three steps in boxes, each with its heading, its text and i
     ],
     [
       ["2. Check your own MedicationRequest"],
-      ["Paste resources from your test system, a Synthea export, or an official HL7 example. ContextGuard checks them against US Core 6.1.0 right away."],
+      ["Paste resources from your test system, a Synthea export, or an official HL7 example. Fireproof checks them against US Core 6.1.0 right away."],
       ["Import your data"],
     ],
     [["3. Gate your releases"], ["Give your CI pipeline a token. A build passes only when no finding needs action or context."], ["Set up the CI gate"]],
@@ -5634,7 +5634,7 @@ test("Onboarding has three steps in boxes, each with its heading, its text and i
   expect(elementsOf(doc, "List").map((list) => list.props.type)).toEqual(["unordered"]);
   expect(textsOf(doc, "ListItem")).toEqual(TERMS_USED);
   expect(textsOf(doc, "Text").at(0)).toBe(
-    "When a FHIR specification changes, ContextGuard shows which recorded evidence still holds, which claims need a new check, and which are in conflict. Only a passing check resolves a finding; moving its Jira work item to Done doesn't.",
+    "When a FHIR specification changes, Fireproof shows which recorded evidence still holds, which claims need a new check, and which are in conflict. Only a passing check resolves a finding; moving its Jira work item to Done doesn't.",
   );
   expect(textsOf(doc, "Text").at(-1)).toBe(
     "The sample is synthetic. Specifications are published HL7 US Core profiles, plus one synthetic specification that is marked as such.",
@@ -5713,7 +5713,7 @@ test("the table says why each verdict holds and what to do next, and Show leaves
   expect(textsOf(page.doc())).not.toContain("No findings match this filter.");
 });
 
-test("what changed in the specification comes after the table, with what ContextGuard evaluates", async () => {
+test("what changed in the specification comes after the table, with what Fireproof evaluates", async () => {
   const page = openApp(ADMIN);
   await loadsTheSample(page);
 
@@ -5723,7 +5723,7 @@ test("what changed in the specification comes after the table, with what Context
   expect(table).toBeGreaterThan(-1);
   expect(table).toBeLessThan(heading);
   const explanation = elementsOf(page.doc(), "Text").find(
-    (text) => ownText(text) === "ContextGuard compared the two versions. It evaluates only the supported changes; the others are listed so you can review them.",
+    (text) => ownText(text) === "Fireproof compared the two versions. It evaluates only the supported changes; the others are listed so you can review them.",
   );
   expect(explanation?.props.color).toBe("color.text.subtle");
 });
@@ -5880,17 +5880,17 @@ test("a page whose assessment moves during each of three reads shows its last re
 
 const NO_ASSESSMENT_YET = "Load the sample or import your data first. Each assessment then appears here with its id.";
 // Step 3 asks for one of the ids that it lists, so it asks only when it lists one.
-const CHOOSE_AN_ID = "Set the repository variable CONTEXTGUARD_ASSESSMENT_ID to one of these assessment ids, then add this workflow under .github/workflows/.";
-const SECRETS_OF_AN_ADMIN = ["CONTEXTGUARD_GATE_URL: the gate URL below.", "CONTEXTGUARD_TOKEN: the token from step 1."];
+const CHOOSE_AN_ID = "Set the repository variable FIREPROOF_ASSESSMENT_ID to one of these assessment ids, then add this workflow under .github/workflows/.";
+const SECRETS_OF_AN_ADMIN = ["FIREPROOF_GATE_URL: the gate URL below.", "FIREPROOF_TOKEN: the token from step 1."];
 
 // The texts of a project that has no assessment yet. Step 3 lists no id, so it asks for none.
 const CI_STEP_TEXTS = [
-  "Let a CI pipeline ask ContextGuard whether a release can go ahead. The build passes only when no finding needs action or context. A pipeline can also send a changed artifact, which ContextGuard checks before it answers.",
+  "Let a CI pipeline ask Fireproof whether a release can go ahead. The build passes only when no finding needs action or context. A pipeline can also send a changed artifact, which Fireproof checks before it answers.",
   "No token.",
-  "ContextGuard shows a token once. Store it as a secret in your CI system.",
+  "Fireproof shows a token once. Store it as a secret in your CI system.",
   "Treat both as secrets. Don't paste them into chats, files, or screenshots.",
   NO_ASSESSMENT_YET,
-  "Exit 0: the gate passes. Exit 1: it's blocked, and the answer names the verdicts that block it. Exit 2: ContextGuard couldn't evaluate it.",
+  "Exit 0: the gate passes. Exit 1: it's blocked, and the answer names the verdicts that block it. Exit 2: Fireproof couldn't evaluate it.",
   "To send a changed artifact from the pipeline, use the second example workflow in the repository.",
 ];
 
@@ -5898,11 +5898,11 @@ const WHAT_IS_CHECKED = [
   "Who requested the medication — MedicationRequest.requester, US Core MedicationRequest",
   "Dosage instructions — MedicationRequest.dosageInstruction, the synthetic sample profile",
   "us-core-21: MedicationRequest.requester is required when intent is order, original-order, reflex-order, filler-order or instance-order (exact published expression).",
-  "ContextGuard doesn't evaluate slicing, choice elements, terminology bindings, Must Support, or general FHIRPath. It doesn't establish US Core or FHIR conformance.",
+  "Fireproof doesn't evaluate slicing, choice elements, terminology bindings, Must Support, or general FHIRPath. It doesn't establish US Core or FHIR conformance.",
 ];
 
 // The CI gate is what an admin comes to Settings for, so it is first, in the order of its setup.
-test("Settings shows the CI gate in three steps with the workflow, then what ContextGuard checks, the versions and Reset demo data", async () => {
+test("Settings shows the CI gate in three steps with the workflow, then what Fireproof checks, the versions and Reset demo data", async () => {
   const page = openApp(ADMIN);
   await showsSettings(page);
   await shows(page, "Reset demo data starts a fresh dataset for this project. Jira work items stay.");
@@ -5915,7 +5915,7 @@ test("Settings shows the CI gate in three steps with the workflow, then what Con
     ["xsmall", "1. Create a token"],
     ["xsmall", "2. Add two secrets"],
     ["xsmall", "3. Add the workflow"],
-    ["small", "What ContextGuard checks"],
+    ["small", "What Fireproof checks"],
     ["small", "Versions"],
   ]);
   expect(textsOf(doc, "Text")).toEqual([

@@ -1,6 +1,6 @@
 # Rovo Search and Chat (Teamwork Graph)
 
-ContextGuard has a connector for Atlassian’s Teamwork Graph. It is optional. When an admin connects it, the connector sends every finding of the site to Teamwork Graph as a document. The goal is that Rovo Search can find a finding and Rovo Chat can refer to it. The connector only reads the findings: it changes none of them, and the app works the same without it.
+Fireproof has a connector for Atlassian’s Teamwork Graph. It is optional. When an admin connects it, the connector sends every finding of the site to Teamwork Graph as a document. The goal is that Rovo Search can find a finding and Rovo Chat can refer to it. The connector only reads the findings: it changes none of them, and the app works the same without it.
 
 Beside them it keeps a small state of its own in app storage: the connection, its scheduled task, the scans that it has finished, the lease of the sync that is running, and the sequence number of its last sync. To build the links it asks Atlassian for the address of the site: the GraphQL gateway first, and Jira only if the gateway gives none.
 
@@ -14,11 +14,11 @@ Not shown yet: that the verdict label of a document changes in Rovo Search when 
 
 One finding is one document:
 
-- Title: "ContextGuard: <claim> — <verdict>", followed by the key of the Jira work item in brackets if the finding has one, for example "ContextGuard: Dosage instructions — Confirmed conflict (MHI-2)".
-- Text: the status (for example "Needs action"), the verdict, the claim with its path, the key of the Jira work item if the finding has one, the time of the last check if one was run, and the sentence "Only a passing check resolves a finding; ContextGuard doesn't change the work item's status in Jira."
+- Title: "Fireproof: <claim> — <verdict>", followed by the key of the Jira work item in brackets if the finding has one, for example "Fireproof: Dosage instructions — Confirmed conflict (MHI-2)".
+- Text: the status (for example "Needs action"), the verdict, the claim with its path, the key of the Jira work item if the finding has one, the time of the last check if one was run, and the sentence "Only a passing check resolves a finding; Fireproof doesn't change the work item's status in Jira."
 - Link: the Jira work item of the finding, or the Jira site if the finding has none.
 
-A document also has technical fields: an id made of the id of the Jira project and the id of the finding, the earliest stored time of the finding and the time of its last stored change, a sequence number, the permission "everyone", and its type (plain text). Nothing else of a finding is sent: no content of an artifact, no part of an imported bundle (so no name of an artifact or of an assessment), and no name or e-mail address of a person. A claim that ContextGuard has no name for is sent as "Custom claim", without its path.
+A document also has technical fields: an id made of the id of the Jira project and the id of the finding, the earliest stored time of the finding and the time of its last stored change, a sequence number, the permission "everyone", and its type (plain text). Nothing else of a finding is sent: no content of an artifact, no part of an imported bundle (so no name of an artifact or of an assessment), and no name or e-mail address of a person. A claim that Fireproof has no name for is sent as "Custom claim", without its path.
 
 ### The sequence number
 
@@ -29,9 +29,9 @@ The sequence number tells Teamwork Graph which version of a document is the newe
 An admin of the Atlassian organization does this once for a site. The site needs Rovo.
 
 1. Open Atlassian Administration, choose Apps, then the site, then "Connected apps".
-2. Find ContextGuard, choose "View app details", then the tab "Connections".
-3. Choose "Connect" under the connector "ContextGuard". Atlassian shows what the connector declares, including that it does not replicate permissions.
-4. Wait until the first sync has run and Rovo has indexed its documents, then search in Rovo Search for "ContextGuard", or ask Rovo Chat about a finding, for example "What is the status of the ContextGuard finding for dosage instructions?".
+2. Find Fireproof, choose "View app details", then the tab "Connections".
+3. Choose "Connect" under the connector "Fireproof". Atlassian shows what the connector declares, including that it does not replicate permissions.
+4. Wait until the first sync has run and Rovo has indexed its documents, then search in Rovo Search for "Fireproof", or ask Rovo Chat about a finding, for example "What is the status of the Fireproof finding for dosage instructions?".
 
 ## How a sync runs
 
@@ -66,21 +66,21 @@ Two Connects can get the lease in another order than they began. A Connect that 
 ### What is sent and shown
 
 - Every document is sent with the permission "everyone". Once Rovo shows it, a finding is visible to everyone in the Atlassian workspace, also to a person who cannot browse the Jira project of the finding: the connector does not copy the permissions of Jira projects. The admin sees this declaration at Connect. Do not connect it on a site where findings must stay inside their project.
-- The connector removes no document. A finding that is gone from ContextGuard, for example after "Reset demo data", stays in Rovo with its last title and text until an admin disconnects the connector; Atlassian then deletes every document of the connection. To clear such documents, disconnect the connector and connect it again.
+- The connector removes no document. A finding that is gone from Fireproof, for example after "Reset demo data", stays in Rovo with its last title and text until an admin disconnects the connector; Atlassian then deletes every document of the connection. To clear such documents, disconnect the connector and connect it again.
 - The manifest asks for the scope `delete:object:jira`, although the connector deletes no document. Atlassian’s manifest reference lists the three object scopes (read, write and delete) as required for a Teamwork Graph connector, and Teamwork Graph refused the request for the schedule of a version that asked for two of them only.
-- The documents of the connector do not carry "Done in Jira, not verified". A document gives the verdict of a finding. That its work item is Done in Jira without a passing check is shown in ContextGuard, and the Rovo agent of the app is given it when it reads the status of an assessment.
+- The documents of the connector do not carry "Done in Jira, not verified". A document gives the verdict of a finding. That its work item is Done in Jira without a passing check is shown in Fireproof, and the Rovo agent of the app is given it when it reads the status of an assessment.
 - Two findings of the same claim with the same verdict have the same title as long as neither has a work item, because the name of an artifact is not sent. A finding with a work item has the key of that work item at the end of its title.
-- A finding without a work item links to the Jira site, not to the ContextGuard page of its project.
+- A finding without a work item links to the Jira site, not to the Fireproof page of its project.
 - The two icons of the connector are files of this repository, which Atlassian Administration loads from GitHub.
 
 ### Timing
 
-- Rovo is behind ContextGuard. 5 minutes is the interval that the connector asks for, not a limit: the time of a sync, a sync that fails or is tried again, and the time that Rovo needs to index a document all add to it, and so does when Atlassian runs a sync (on the demo site the observed intervals varied from about 20 to 33 minutes). A change reaches Rovo only when Teamwork Graph accepts the document of the finding and takes it in the place of the earlier one. A sync that succeeds can still have documents that Teamwork Graph rejected; the log of the app has their number.
+- Rovo is behind Fireproof. 5 minutes is the interval that the connector asks for, not a limit: the time of a sync, a sync that fails or is tried again, and the time that Rovo needs to index a document all add to it, and so does when Atlassian runs a sync (on the demo site the observed intervals varied from about 20 to 33 minutes). A change reaches Rovo only when Teamwork Graph accepts the document of the finding and takes it in the place of the earlier one. A sync that succeeds can still have documents that Teamwork Graph rejected; the log of the app has their number.
 - Every sync sends every document again with a new number, also a document whose content did not change. On the demo site, Teamwork Graph accepted the seven documents of a sync that sent a new number. What Teamwork Graph does with a smaller number, or with the same number and other content, is not shown on a tenant.
 
 ### Failures
 
-- A finding is not sent while the stored data of its project cannot be read. The findings of an assessment are not sent while the assessment names a finding by an id of another form than ContextGuard gives. The log of the app has the number of such projects and of such findings. A document that was sent before stays as it was.
+- A finding is not sent while the stored data of its project cannot be read. The findings of an assessment are not sent while the assessment names a finding by an id of another form than Fireproof gives. The log of the app has the number of such projects and of such findings. A document that was sent before stays as it was.
 - Atlassian Administration shows the connector as connected also when the connector’s own step at Connect failed. This was seen on a tenant: the admin saw no error, no sync was scheduled, and no document was sent. The only sign is a line in the log of the app. The way out is to disconnect the connector and connect it again.
 
 ### A Connect soon after a disconnect

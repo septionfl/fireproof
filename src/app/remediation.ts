@@ -47,7 +47,7 @@ export function buildRemediationIssue(
     type: "doc",
     version: 1,
     content: [
-      paragraph(`Created by ContextGuard from a migration assessment (${specTextOf(context.spec)}).`),
+      paragraph(`Created by Fireproof from a migration assessment (${specTextOf(context.spec)}).`),
       bulletList([
         `Claim: ${finding.elementId} on artifact ${finding.artifactName}`,
         `Artifact revision: ${live.artifactHash.slice(0, 12)}`,
@@ -58,7 +58,7 @@ export function buildRemediationIssue(
       { type: "paragraph", content: [{ type: "text", text: "Acceptance criteria", marks: [{ type: "strong" }] }] },
       bulletList([
         "Update the artifact so it satisfies the target rule.",
-        "Run the selected check in ContextGuard.",
+        "Run the selected check in Fireproof.",
         "This finding resolves only when a passing check is recorded for the current artifact revision. Moving this work item to Done does not resolve it.",
       ]),
     ],
@@ -212,7 +212,7 @@ export async function createRemediation(
   }
   if (stored?.state === "UNCERTAIN" && now < stored.retryNotBefore) {
     throw new UncertainOutcomeError(
-      `ContextGuard is still waiting for Jira search to catch up. Check again after ${stored.retryNotBefore}.`,
+      `Fireproof is still waiting for Jira search to catch up. Check again after ${stored.retryNotBefore}.`,
       stored.correlationKey,
       stored.retryNotBefore,
     );
@@ -334,7 +334,7 @@ export async function createRemediation(
     // replace what the caller must be told.
     const retryNotBefore = instantAfter(now, PENDING_TIMEOUT_MS);
     throw new UncertainOutcomeError(
-      `A work item with label ${remediationLabel(correlationKey)} was created, but ContextGuard could not save the link yet. Choose Check again after ${retryNotBefore}.`,
+      `A work item with label ${remediationLabel(correlationKey)} was created, but Fireproof could not save the link yet. Choose Check again after ${retryNotBefore}.`,
       correlationKey,
       retryNotBefore,
       unsaved,

@@ -1,5 +1,5 @@
 {
-  "name": "contextguard",
+  "name": "fireproof",
   "version": "1.0.0",
   "description": "FHIR change assurance for Jira, built on Atlassian Forge.",
   "main": "index.js",

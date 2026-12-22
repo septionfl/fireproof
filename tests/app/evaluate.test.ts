@@ -169,7 +169,7 @@ test.each([
     targetSpecHash: S610.hash,
     constraintHash: hashJson(R610),
   });
-  expect(live.explanation).toBe("This assessment was created with an earlier version of ContextGuard's rules. Re-import it to evaluate.");
+  expect(live.explanation).toBe("This assessment was created with an earlier version of Fireproof's rules. Re-import it to evaluate.");
 });
 
 // Another engine version is only a reason to compute again, and another evaluator version is for

@@ -373,7 +373,7 @@ const CreateTokenPayloadSchema = z.strictObject({});
 const RevokePayloadSchema = z.strictObject({ confirm: z.literal(true) });
 
 // The text of a call that the bridge rejected.
-const COULD_NOT_COMPLETE = "ContextGuard could not complete this request. Try again.";
+const COULD_NOT_COMPLETE = "Fireproof could not complete this request. Try again.";
 
 // The two verdicts of the group "Needs action".
 function needsAction(view: View): boolean {

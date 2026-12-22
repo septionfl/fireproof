@@ -370,7 +370,7 @@ test.each<{ name: string; applicability: Applicability; verdict: Verdict; reason
   expect(reconcile(input)).toStrictEqual(result(verdict, reasonCode, [], null));
 });
 
-// "No retest required." is said only of evidence that ContextGuard made itself. F28 rests on its
+// "No retest required." is said only of evidence that Fireproof made itself. F28 rests on its
 // server check, although an attestation is beside it. F36 and F37 rest on external evidence.
 test.each([
   { id: "F28", input: F28_INPUT,
@@ -378,12 +378,12 @@ test.each([
   { id: "F36", input: F36_INPUT,
     explanation:
       "Earlier external evidence still covers the target rule for this selected claim and artifact revision. " +
-      "Retained under the external evidence attestation policy; ContextGuard did not run this check. " +
-      "Based on admin-attested external evidence — not independently verified by ContextGuard." },
+      "Retained under the external evidence attestation policy; Fireproof did not run this check. " +
+      "Based on admin-attested external evidence — not independently verified by Fireproof." },
   { id: "F37", input: F37_INPUT,
     explanation:
       "Earlier external evidence still covers the target rule for this selected claim and artifact revision. " +
-      "Retained under the external evidence attestation policy; ContextGuard did not run this check. " +
+      "Retained under the external evidence attestation policy; Fireproof did not run this check. " +
       "Based on simulated evidence included with the demo data." },
 ])("the explanation of $id says on what the retention rests", ({ input, explanation }) => {
   expect(explainResult(reconcile(input))).toBe(explanation);

@@ -18,7 +18,7 @@ import { observedKv } from "../helpers/observed-kv";
 import { DemoSchema, PIPELINE_DEMO as DEMO, RELEASE_ORDER_FIXED as FIXED, STABLE_ORDER_IN_CONFLICT, demoWith, kvThatWritesBetweenTheEvidenceReads } from "../helpers/pipeline-demo";
 
 // The artifact gate: a pipeline sends one artifact of an assessment that a project admin
-// imported, ContextGuard checks it on the server as "Update artifact and revalidate" does, and
+// imported, Fireproof checks it on the server as "Update artifact and revalidate" does, and
 // answers with the gate of the assessment after the checks.
 
 const TOKEN = `cg1_${"P".repeat(43)}`;
@@ -181,7 +181,7 @@ test("after a new revision, a claim whose rule is not evaluated stays insufficie
   expect(state?.live).toMatchObject({
     verdict: "UNKNOWN",
     reasonCode: "UNSUPPORTED_RULE",
-    explanation: "This rule is outside the semantics ContextGuard evaluates. Review it manually.",
+    explanation: "This rule is outside the semantics Fireproof evaluates. Review it manually.",
     artifactHash: hashAfter,
   });
   expect(state?.finding.history.map(({ actor, verdict, trigger }) => [actor, verdict, trigger])).toEqual([
@@ -534,7 +534,7 @@ const SourceSpecSchema = z.looseObject({ structureDefinition: z.looseObject({ sn
 const SpecPairsSchema = z.looseObject({ specPairs: z.array(z.looseObject({ source: SourceSpecSchema })) });
 
 // The source of the demo asks here for at least one dosage instruction, as the target does. An
-// evaluator outside ContextGuard attests, with an admin's approval, that stable-order passes it, so
+// evaluator outside Fireproof attests, with an admin's approval, that stable-order passes it, so
 // stable-order is retained; its artifact has no dosage instruction, so a check on the server
 // contradicts the attestation, and stable-order has insufficient context. release-order has the fix
 // and no evidence. The assessment goes from fail-r to fail-ru to fail-u.

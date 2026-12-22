@@ -105,7 +105,7 @@ test("the walkthrough quotes the explanations that the import gives the rows of 
   const explanations = new Set((await Promise.all(insufficient.map((row) => findingOfTheImport(orderWith(row))))).map(({ explanation }) => explanation ?? ""));
 
   expect([...explanations]).toEqual([
-    "The artifact's value for this element does not have a shape ContextGuard can evaluate, so it is not counted.",
+    "The artifact's value for this element does not have a shape Fireproof can evaluate, so it is not counted.",
     "The evidence does not record a valid request intent, which the target rule depends on.",
   ]);
   expect([...explanations].filter((explanation) => !WALKTHROUGH.includes(`"${explanation}"`))).toEqual([]);

@@ -44,7 +44,7 @@ export const CHANGE_CLASS_LABELS: Record<ChangeClass, string> = {
   MAPPED_SUPPORTED: "Supported changes on mapped claims",
   MAPPED_UNRESOLVED: "On mapped claims that need context",
   SUPPORTED_UNMAPPED: "Supported, but no claim is mapped",
-  NOT_EVALUATED: "Not evaluated by ContextGuard",
+  NOT_EVALUATED: "Not evaluated by Fireproof",
 };
 
 const WORK_ITEM_TEXTS: Record<Extract<WorkItemView, string>, string> = {
@@ -186,7 +186,7 @@ function nextStep({ verdict, workItem, hasRecovery, offersCreate, offersCheck }:
     case "REVALIDATE":
       return { action: offersCheck ? "RUN_CHECK" : undefined, text: "Run the selected check to see whether the evidence still holds." };
     case "UNKNOWN":
-      return { action: undefined, text: "ContextGuard cannot decide this claim. Confirm with the integration owner whether it applies." };
+      return { action: undefined, text: "Fireproof cannot decide this claim. Confirm with the integration owner whether it applies." };
     case "VERIFIED":
     case "RETAINED":
     case "NOT_APPLICABLE":
@@ -261,10 +261,10 @@ function timeText(iso: string, timeStyle: "short" | "medium", locale: string | u
   return instant === undefined ? iso : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle, timeZone }).format(instant);
 }
 
-// A check resolves the finding, and ContextGuard changes no status in Jira. The finding screen and
+// A check resolves the finding, and Fireproof changes no status in Jira. The finding screen and
 // the issue panel both say so with this one text.
 export function resolvedByCheckText(checkedAt: string): string {
-  return `Finding resolved by a check run on ${formatTime(checkedAt)}. ContextGuard doesn’t change the work item’s status in Jira.`;
+  return `Finding resolved by a check run on ${formatTime(checkedAt)}. Fireproof doesn’t change the work item’s status in Jira.`;
 }
 
 // The text for a status that Jira did not give. The issue panel uses it too.
@@ -314,7 +314,7 @@ export function claimHeading(elementId: string, artifactName: string): string {
 export const GROUP_HINTS: Record<VerdictGroup, string> = {
   STILL_VALID: "Earlier evidence or a new check proves the new rule.",
   NEEDS_ACTION: "A check failed, or the evidence must be checked again.",
-  NEEDS_CONTEXT: "ContextGuard can't decide without more information.",
+  NEEDS_CONTEXT: "Fireproof can't decide without more information.",
   EXCLUDED: "An approved scope record leaves these out.",
 };
 
@@ -346,9 +346,9 @@ export function invariantLine(invariant: { key: string; appliesTo: string; rule:
 
 // The Rovo agent that an assessment page opens. rovo.open takes an agent of the same app by its
 // module's key and name. tests/rovo/manifest.test.ts holds these two to manifest.yml.
-export const ASSURANCE_AGENT: { agentKey: string; agentName: string } = { agentKey: "contextguard-assistant", agentName: "ContextGuard Assurance Agent" };
+export const ASSURANCE_AGENT: { agentKey: string; agentName: string } = { agentKey: "contextguard-assistant", agentName: "Fireproof Assurance Agent" };
 
 // The question that the page hands to the agent. The key comes from the Forge context.
 export function questionForAgent(projectKey: string): string {
-  return `Summarize the ContextGuard assessment for Jira project ${projectKey}: which claims need action, and which work items are Done in Jira but not verified.`;
+  return `Summarize the Fireproof assessment for Jira project ${projectKey}: which claims need action, and which work items are Done in Jira but not verified.`;
 }

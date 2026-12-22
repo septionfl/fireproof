@@ -27,7 +27,7 @@ export function Settings({ writes, writeUnderWay, onReset, tokenWritesEnded, dat
     <Stack space="space.200">
       <Heading size="medium">Settings</Heading>
       <CiGate writes={writes} writeUnderWay={writeUnderWay} tokenWritesEnded={tokenWritesEnded} datasetWritesEnded={datasetWritesEnded} />
-      <Heading size="small">What ContextGuard checks</Heading>
+      <Heading size="small">What Fireproof checks</Heading>
       <Stack space="space.050">
         {SUPPORTED_CLAIMS.map((claim) => (
           <Text key={`${claim.profileCanonical} ${claim.elementId}`}>{claimLine(claim)}</Text>
@@ -36,7 +36,7 @@ export function Settings({ writes, writeUnderWay, onReset, tokenWritesEnded, dat
           <Text key={`${invariant.profileCanonical} ${invariant.key}`}>{invariantLine(invariant)}</Text>
         ))}
         <Text>
-          ContextGuard doesn't evaluate slicing, choice elements, terminology bindings, Must Support, or general FHIRPath. It doesn't establish US Core or
+          Fireproof doesn't evaluate slicing, choice elements, terminology bindings, Must Support, or general FHIRPath. It doesn't establish US Core or
           FHIR conformance.
         </Text>
       </Stack>

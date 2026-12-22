@@ -1,11 +1,11 @@
-# ContextGuard release gate (with an artifact): the pipeline sends a new revision of one artifact
-# of an assessment, and ContextGuard checks it on the server and answers with the gate of the
+# Fireproof release gate (with an artifact): the pipeline sends a new revision of one artifact
+# of an assessment, and Fireproof checks it on the server and answers with the gate of the
 # assessment after its checks. That answer is the result of the workflow. See docs/CI_GATE.md.
 #
 # The URL of the gate and the token are secrets: whoever has the URL can send tokens to it, and
 # every call with a token of the right form costs at least one read of the app storage of the Jira
 # site. The id of the assessment, the name of the artifact and the path of its file are no
-# secrets. ContextGuard shows a token once, in Settings; it is never written into this file.
+# secrets. Fireproof shows a token once, in Settings; it is never written into this file.
 #
 # One pipeline sends one artifact to one assessment. A gate over several artifacts of one build is
 # not supported; see "Limits of the gate" in docs/CI_GATE.md. The artifact must be synthetic and
@@ -16,13 +16,13 @@
 # not for the artifact of this build.
 #
 # Exit 0: the gate passes. Exit 1: the gate fails, and the answer names the verdicts that block it.
-# Exit 2: ContextGuard could not check the artifact or evaluate the gate. The file of the artifact
+# Exit 2: Fireproof could not check the artifact or evaluate the gate. The file of the artifact
 # holds one JSON value: a file that is empty or holds more than one ends with exit 2 before the POST.
 #
 # The step checks the HTTP status before it prints anything, and prints an answer only when it is
 # one of the answers of the gate. Any other answer, such as one of the platform before the gate,
 # gets a text of its own and exit 2, so nothing else that came back is printed into the log.
-name: ContextGuard gate with an artifact
+name: Fireproof gate with an artifact
 on:
   push:
     branches: [main]
@@ -32,19 +32,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Send the artifact to ContextGuard
+      - name: Send the artifact to Fireproof
         env:
-          GATE_URL: ${{ secrets.CONTEXTGUARD_GATE_URL }}
-          ASSESSMENT_ID: ${{ vars.CONTEXTGUARD_ASSESSMENT_ID }}
-          ARTIFACT_NAME: ${{ vars.CONTEXTGUARD_ARTIFACT_NAME }}
-          ARTIFACT_FILE: ${{ vars.CONTEXTGUARD_ARTIFACT_FILE }}
-          GATE_TOKEN: ${{ secrets.CONTEXTGUARD_TOKEN }}
+          GATE_URL: ${{ secrets.FIREPROOF_GATE_URL }}
+          ASSESSMENT_ID: ${{ vars.FIREPROOF_ASSESSMENT_ID }}
+          ARTIFACT_NAME: ${{ vars.FIREPROOF_ARTIFACT_NAME }}
+          ARTIFACT_FILE: ${{ vars.FIREPROOF_ARTIFACT_FILE }}
+          GATE_TOKEN: ${{ secrets.FIREPROOF_TOKEN }}
         run: |
-          jq -en --arg id "$ASSESSMENT_ID" --arg name "$ARTIFACT_NAME" --slurpfile artifact "$ARTIFACT_FILE" 'select(($artifact | length) == 1) | {assessmentId: $id, artifacts: [{name: $name, resource: $artifact[0]}]}' > body.json || { echo "ContextGuard could not check the artifact."; exit 2; }
-          status=$(curl -s -o answer.json -w '%{http_code}' -X POST -H "Authorization: Bearer $GATE_TOKEN" -H "Content-Type: application/json" --data-binary @body.json "$GATE_URL") || { echo "ContextGuard could not check the artifact."; exit 2; }
-          [ "$status" = "200" ] || { echo "ContextGuard could not check the artifact (HTTP $status)."; exit 2; }
+          jq -en --arg id "$ASSESSMENT_ID" --arg name "$ARTIFACT_NAME" --slurpfile artifact "$ARTIFACT_FILE" 'select(($artifact | length) == 1) | {assessmentId: $id, artifacts: [{name: $name, resource: $artifact[0]}]}' > body.json || { echo "Fireproof could not check the artifact."; exit 2; }
+          status=$(curl -s -o answer.json -w '%{http_code}' -X POST -H "Authorization: Bearer $GATE_TOKEN" -H "Content-Type: application/json" --data-binary @body.json "$GATE_URL") || { echo "Fireproof could not check the artifact."; exit 2; }
+          [ "$status" = "200" ] || { echo "Fireproof could not check the artifact (HTTP $status)."; exit 2; }
           answer=$(jq -cs 'select(length == 1) | .[0] | select(. == {gate: "pass"} or (type == "object" and keys == ["blocking", "gate"] and .gate == "fail" and (.blocking | type == "array" and length > 0 and (. - ["Confirmed conflict", "Revalidation required", "Insufficient context"]) == [])))' answer.json 2>/dev/null) || answer=""
-          [ -n "$answer" ] || { echo "ContextGuard could not check the artifact."; exit 2; }
+          [ -n "$answer" ] || { echo "Fireproof could not check the artifact."; exit 2; }
           echo "$answer"
           [ "$answer" = '{"gate":"pass"}' ] && exit 0
           exit 1
