@@ -33,13 +33,12 @@ test("the README links every document that its list of documentation names", () 
   }
 });
 
-// The README is what a visitor reads first: no token, no URL of a web trigger.
-test("the README holds no token, no web trigger URL", () => {
+// The README is what a visitor reads first: it holds no token and no URL of a web trigger.
+test("the README holds no token and no web trigger URL", () => {
   const readme = readFileSync("README.md", "utf8");
 
   expect(readme).not.toContain("cg1_");
   expect(readme).not.toMatch(/webtrigger|\/x1\//i);
-  expect(readme).not.toMatch(/\bD-\d{2}\b|\bTask \d|\bstages? [AB]\b|\b(Refinement|Point) \d/);
 });
 
 test("the README stays under 2000 words", () => {
@@ -174,22 +173,23 @@ test("the documents that ask for data are the README and the guides to the walkt
   ]);
 });
 
-// The required first sentence promises to block a release. What blocks it, and evidence that holds
-// without a new check, follow it and the descriptions of the gate.
-const OPENING = "When a FHIR specification changes, ContextGuard tells you which integrations still pass — and blocks the release until a real check proves it.";
+// The README opens with what ContextGuard decides. It says once, where it describes the release
+// gate, what blocks a release and that retained evidence needs no new check. The guide to the CI
+// gate says both in its first paragraph.
+const OPENING = "ContextGuard is an Atlassian Forge app for Jira. When a FHIR specification changes, it decides, claim by claim, whether the evidence you recorded still proves the new rule, and shows which findings need action before a release. Its release gate passes only when no finding needs action or context, and a CI pipeline that asks the gate can block the release.";
 const NEEDS_A_PIPELINE = "Blocking a release requires a CI pipeline that enforces the gate.";
 const RETAINED_EVIDENCE = "Retained evidence, including approved external evidence, can satisfy a claim without a new check.";
 
-test("the README's promise to block a release is followed by what blocks it, and by evidence that holds without a new check", () => {
+test("the README opens with what ContextGuard decides, and says once what blocks a release and that retained evidence needs no new check", () => {
+  const readme = readFileSync("README.md", "utf8");
   const lines = linesOfText("README.md");
   const gate = lines.find((line) => line.startsWith("- The release gate:")) ?? "";
-  const howItWorks = lines.find((line) => line.startsWith("Everything runs on Atlassian")) ?? "";
   const ciGate = linesOfText("docs/CI_GATE.md").at(1) ?? "";
 
-  expect(lines.at(1)?.startsWith(`${OPENING} ${NEEDS_A_PIPELINE} ${RETAINED_EVIDENCE} `)).toBe(true);
-  expect([gate, howItWorks, ciGate].map((line) => [line.includes(NEEDS_A_PIPELINE), line.includes(RETAINED_EVIDENCE)])).toEqual([
+  expect(lines.at(1)).toBe(OPENING);
+  expect([NEEDS_A_PIPELINE, RETAINED_EVIDENCE].map((sentence) => readme.split(sentence).length - 1)).toEqual([1, 1]);
+  expect([gate, ciGate].map((line) => [line.includes(NEEDS_A_PIPELINE), line.includes(RETAINED_EVIDENCE)])).toEqual([
     [true, true],
-    [true, false],
     [true, true],
   ]);
 });

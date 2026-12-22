@@ -22,7 +22,7 @@ test.each([
 });
 
 test("the prompt has its fixed sentences, and the name of the agent", () => {
-  // Decided 14 Dec: the first sentence has the name of the agent, which Forge holds to 30 characters.
+  // The first sentence has the name of the agent, which Forge holds to 30 characters.
   expect(manifest).toContain("You are ContextGuard Assurance Agent. You explain ContextGuard results; you never decide them.");
   expect(manifest).not.toContain("Assurance Assistant");
   expect(manifest).toContain("Always call get-assessment-status before answering.");
@@ -37,21 +37,21 @@ test("the prompt has its fixed sentences, and the name of the agent", () => {
 });
 
 // The agent passes a project key that the user named, calls the action without one otherwise, and
-// asks only when the action says that it knows no project. Decided 14 Dec: a key that stands beside
+// asks only when the action says that it knows no project. A key that stands beside
 // another question is not asked for a second time.
 test("the prompt says when the agent asks for the Jira project key, and that a key anywhere in a message is not asked for again", () => {
   expect(manifest).toContain("If the user names a Jira project key anywhere in a message, also next to another question, pass it as projectKey and do not ask for it again.");
   expect(manifest).toContain("If the action answers that no Jira project is known, ask the user for the Jira project key");
 });
 
-// Decided 14 Dec, after a try in Rovo Chat: the agent put codes in brackets behind the labels.
+// After a try in Rovo Chat: the agent put codes in brackets behind the labels.
 test("the prompt keeps the codes themselves out of an answer", () => {
   expect(manifest).toContain(
     "Never show the codes themselves in an answer (for example REVALIDATE, NEEDS_ACTION, EVIDENCE_INSUFFICIENT or SIMULATED), not even in brackets; show only the label or the text that the glossary gives for them.",
   );
 });
 
-// Decided 14 Dec, after a try in Rovo Chat: the agent gave "from version 3.1.1 to 6.1.0" to the
+// After a try in Rovo Chat: the agent gave "from version 3.1.1 to 6.1.0" to the
 // finding of the synthetic specification too.
 test("the prompt gives versions to a finding of the published specification only", () => {
   expect(manifest).toContain(
@@ -59,7 +59,7 @@ test("the prompt gives versions to a finding of the published specification only
   );
 });
 
-// Decided 14 Dec: a custom specification is named with the note that the page of the app gives
+// A custom specification is named with the note that the page of the app gives
 // it, and it has no version in the answer of the action either.
 test("the prompt names a custom specification with the note that its source is not verified, and gives it no version", () => {
   expect(manifest).toContain('For a finding whose specLabel is CUSTOM, say "a custom specification (source not verified)" and give no version.');
@@ -124,7 +124,7 @@ const STARTERS = [
   "Summarize this project's ContextGuard assessment.",
 ];
 
-// Decided 14 Dec: the starters name no project, because a judge has another one than MHI.
+// The starters name no project, because a judge has another one than MHI.
 // Forge takes at most 30 characters for the name of an agent and 85 for a starter.
 test("the conversation starters name no project, and the name and the starters are within the lengths that Forge takes", () => {
   expect(lines.filter((line) => /^ {8}- "/.test(line))).toEqual(STARTERS.map((starter) => `        - "${starter}"`));

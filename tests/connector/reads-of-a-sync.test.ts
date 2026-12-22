@@ -10,10 +10,10 @@ import { fakeGraph } from "../helpers/fake-graph";
 import { fakePrefixKv } from "../helpers/fake-prefix-kv";
 import { seqGen } from "../helpers/generation-ids";
 
-// The reads of app storage in one sync, which the README states under "Limits of the connector".
-// The site has projects that each hold the sample: 7 findings in one assessment. How many reads a
-// project needs depends on what it holds, its evidence and check runs too, not only on the number
-// of its findings.
+// The reads of app storage in one sync, which docs/TEAMWORK_GRAPH.md states under "Limits of the
+// connector". The site has projects that each hold the sample: 7 findings in one assessment. How
+// many reads a project needs depends on what it holds, its evidence and check runs too, not only
+// on the number of its findings.
 
 const TASK = "00000000-0000-4000-8000-000000000001";
 const ACTOR = { accountId: "synthetic-account-1" };

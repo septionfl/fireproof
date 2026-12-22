@@ -264,7 +264,7 @@ const LATER = "2026-12-21T04:00:00.000Z";
 // on "Revalidation required" until a check of release-order passes.
 const DEMO_TO_REVALIDATE = demoWith({ releaseOrder: RELEASE_ORDER_FIXED, seedsOf: ["stable-order"] });
 
-// The case of the review. The tool chooses the demo as the newest assessment. Before it reads the
+// The tool chooses the demo as the newest assessment. Before it reads the
 // demo, another user imports the sample, which is newer and blocked, and the check of release-order
 // passes, so the demo passes. The tool chooses again after it has read the view, and answers for
 // the sample, which is the newest assessment when it answers.

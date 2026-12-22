@@ -257,7 +257,7 @@ test.each([
   ]);
 });
 
-// Decided 18 Dec: when the gateway names no site, Jira is asked for its base URL, as the app.
+// When the gateway names no site, Jira is asked for its base URL, as the app.
 test("a site that the gateway does not name is taken from the server info of Jira, and the log says so", async () => {
   const runtime = forgeRuntime(null, () => Response.json({ baseUrl: "https://example.atlassian.net", version: "1001.0.0-SNAPSHOT" }));
   vi.spyOn(console, "info").mockImplementation(() => undefined);

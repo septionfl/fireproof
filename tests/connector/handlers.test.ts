@@ -84,8 +84,7 @@ function connectorOf(findings: FindingForGraph[]): Connector {
   };
 }
 
-// The request is the first argument, and holds more than the
-// connector reads.
+// The request is the first argument, and holds more than the connector reads.
 function change(action: string, connectionId = "connection-1"): unknown {
   return { action, connectionId, configProperties: {}, appId: "synthetic-app" };
 }
@@ -180,7 +179,7 @@ test("the first documents of a connection are sent by the first run of its task"
   expect(graph.documentIdsOf("connection-1")).toEqual([documentId(0), documentId(1)]);
 });
 
-// The type of a task is a value of the SDK.
+// Forge's orchestration takes the type of a task as a value of the SDK, not as free text.
 test("the type of the scheduled task is the one that the SDK names a full ingestion of objects", async () => {
   const { deps, graph } = connectorOf([]);
 
@@ -189,8 +188,7 @@ test("the type of the scheduled task is the one that the SDK names a full ingest
   expect(graph.requests.scheduleOrUpdateTask.map((request) => request.task.taskType)).toEqual([types.FORGE_TASK_TYPES.ENTITY_INGESTION_FULL]);
 });
 
-// The task runner reads the TaskInfo, so it is there before a
-// task can run.
+// The task runner reads the TaskInfo, so it is there before a task can run.
 test("the TaskInfo is written before the task is scheduled", async () => {
   const { deps, graph, kv } = connectorOf(findingsForGraph(1));
   const atTheSchedule: unknown[] = [];
@@ -312,8 +310,7 @@ test("UPDATED of a connection that has the tombstone of a DELETED at the time of
   expect(lines).toEqual([{ handler: "onConnectionChange", error: "ConnectionGone" }]);
 });
 
-// The generation is a new UUID at every CREATED. The task id stays,
-// so the schedule is updated.
+// The generation is a new UUID at every CREATED. The task id stays, so the schedule is updated.
 test("every CREATED draws a new generation, and keeps the task of the connection", async () => {
   const { deps, graph, kv } = connectorOf(findingsForGraph(1));
   await onConnectionChange(deps, change("CREATED"));
@@ -1152,10 +1149,10 @@ test("a second connection has a task of its own", async () => {
   ]);
 });
 
-// An answer of the orchestration has an error or has none. The
-// connection and its TaskInfo are stored before the request, and nothing removes them when it
-// fails, so a run of the task, which Atlassian sends when it scheduled the task though its answer
-// was lost, syncs. The README states this under "Limits of the connector".
+// An answer of the orchestration has an error or has none. The connection and its TaskInfo are
+// stored before the request, and nothing removes them when it fails, so a run of the task, which
+// Atlassian sends when it scheduled the task though its answer was lost, syncs. The README states
+// this under "Limits of the connector".
 test("a schedule that Teamwork Graph refuses fails the change and is logged, and keeps the connection and its task, whose run syncs", async () => {
   const { deps, graph, kv, lines } = connectorOf(findingsForGraph(7));
   graph.failEvery("scheduleOrUpdateTask");
@@ -1169,8 +1166,7 @@ test("a schedule that Teamwork Graph refuses fails the change and is logged, and
   expect(graph.requests.setObjects.flatMap((request) => request.objects)).toHaveLength(7);
 });
 
-// Atlassian deletes the data of the graph. The connector has no call
-// that deletes a document.
+// Atlassian deletes the data of the graph. The connector has no call that deletes a document.
 test("DELETED leaves a tombstone of the connection, removes what the connector stored for it, and asks Teamwork Graph for nothing", async () => {
   const { deps, graph, kv } = connectorOf(findingsForGraph(2));
   await onConnectionChange(deps, change("CREATED"));

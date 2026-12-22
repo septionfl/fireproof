@@ -12,13 +12,13 @@ import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
 import { buildMaxBundle } from "../helpers/max-bundle";
 
-// The get and set operations on app storage in one POST of the CI gate, which the README states
-// under the limits of the gate. A get is counted as tests/ci/reads-of-a-gate.test.ts counts it: in
-// requests of 10 KB, the size of a get taken as the length of its key and of the JSON of its value.
-// A POST can get a key more than once, so these are operations, not keys. What a POST gets and sets
-// depends on what was stored before it, so each test names the state that it begins from. Forge
-// counts the writes of an installation too, at most 4000 a minute (reference "KVS and Custom Entity
-// Store limits").
+// The get and set operations on app storage in one POST of the CI gate, which docs/CI_GATE.md
+// states under the limits of the gate. A get is counted as tests/ci/reads-of-a-gate.test.ts counts
+// it: in requests of 10 KB, the size of a get taken as the length of its key and of the JSON of
+// its value. A POST can get a key more than once, so these are operations, not keys. What a POST
+// gets and sets depends on what was stored before it, so each test names the state that it begins
+// from. Forge counts the writes of an installation too, at most 4000 a minute (reference "KVS and
+// Custom Entity Store limits").
 
 const TOKEN = `cg1_${"W".repeat(43)}`;
 const NOW = "2026-12-20T15:00:00.000Z";

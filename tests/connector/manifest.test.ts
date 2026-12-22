@@ -8,7 +8,7 @@ import * as entry from "../../src/connector/index";
 const manifest = readFileSync(new URL("../../manifest.yml", import.meta.url), "utf8");
 const lines = manifest.split("\n");
 
-// Decided 18 Dec: the icons are files of the repository, named by their raw URL on GitHub.
+// The icons are files of the repository, named by their raw URL on GitHub.
 const RAW = "https://raw.githubusercontent.com/septionfl/contextguard/master/";
 const ICONS = ["assets/icons/contextguard-light.png", "assets/icons/contextguard-dark.png"] as const;
 

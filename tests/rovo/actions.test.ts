@@ -126,7 +126,7 @@ test("the sample is answered with its summary and its four findings that need ac
   expect(await getAssessmentStatusAction(at.rovo, { projectKey: "MHI" })).toStrictEqual({ ok: true, data: SAMPLE_STATUS });
 });
 
-// Decided 14 Dec, after a try in Rovo Chat: the two specifications of the sample are of one
+// After a try in Rovo Chat: the two specifications of the sample are of one
 // resource type, and the agent gave the versions of US Core to case-t too. So a finding says which
 // specification it belongs to, by the label of that specification.
 test("a finding names the label of its own specification: the synthetic one for case-t, the published one for the others", async () => {

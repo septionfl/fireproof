@@ -1,7 +1,6 @@
 # ContextGuard release gate (with an artifact): the pipeline sends a new revision of one artifact
 # of an assessment, and ContextGuard checks it on the server and answers with the gate of the
-# assessment after its checks. That answer is the result of the workflow. See "Use ContextGuard as
-# a release gate in CI" in the README.
+# assessment after its checks. That answer is the result of the workflow. See docs/CI_GATE.md.
 #
 # The URL of the gate and the token are secrets: whoever has the URL can send tokens to it, and
 # every call with a token of the right form costs at least one read of the app storage of the Jira
@@ -9,8 +8,8 @@
 # secrets. ContextGuard shows a token once, in Settings; it is never written into this file.
 #
 # One pipeline sends one artifact to one assessment. A gate over several artifacts of one build is
-# not supported; see "Limits of the gate" in the README. The artifact must be synthetic and contain
-# no patient data.
+# not supported; see "Limits of the gate" in docs/CI_GATE.md. The artifact must be synthetic and
+# contain no patient data.
 #
 # The workflow does not ask the gate again after the POST: another pipeline, or a revalidation in
 # the app, can change the assessment right after it, and a later answer would be for that change and

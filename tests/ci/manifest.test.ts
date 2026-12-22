@@ -9,9 +9,9 @@ import * as entry from "../../src/ci/index";
 const manifest = readFileSync(new URL("../../manifest.yml", import.meta.url), "utf8");
 const lines = manifest.split("\n");
 
-// The outputs of the read-only gate and the artifact gate as they were decided: the texts of the
+// The outputs of the read-only gate and the artifact gate as the manifest fixes them: the texts of the
 // app that the resolvers answer with (src/resolvers/handlers.ts and src/app/repository.ts), the
-// verdict labels of VERDICT_LABELS, the approved copy of the section of the CI gate, and the body
+// verdict labels of VERDICT_LABELS, the copy of the section of the CI gate, and the body
 // of method-not-allowed of the artifact gate.
 const OUTPUTS: { key: string; statusCode: number; body: string }[] = [
   { key: "gate-pass", statusCode: 200, body: '{"gate":"pass"}' },

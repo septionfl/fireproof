@@ -1,6 +1,6 @@
 # ContextGuard — FHIR change assurance for Jira
 
-When a FHIR specification changes, ContextGuard tells you which integrations still pass — and blocks the release until a real check proves it. Blocking a release requires a CI pipeline that enforces the gate. Retained evidence, including approved external evidence, can satisfy a claim without a new check. ContextGuard is an Atlassian Forge app for Jira. It decides, claim by claim, whether recorded evidence still holds, and only a passing check closes a finding.
+ContextGuard is an Atlassian Forge app for Jira. When a FHIR specification changes, it decides, claim by claim, whether the evidence you recorded still proves the new rule, and shows which findings need action before a release. Its release gate passes only when no finding needs action or context, and a CI pipeline that asks the gate can block the release.
 
 The sample and the examples are synthetic data or official HL7 examples, and the US Core specifications are the official HL7 files; see [docs/PROVENANCE.md](docs/PROVENANCE.md).
 
@@ -84,7 +84,7 @@ src/rovo/       the agent's action and the MCP tools, all read-only
 src/connector/  the optional Teamwork Graph connector
 ```
 
-Everything runs on Atlassian: Forge functions, Forge storage, and Jira's REST API. There's no external backend and no egress. The CI gate is a Forge web trigger whose answers are fixed in the manifest. Blocking a release requires a CI pipeline that enforces the gate. Verdicts come from deterministic code, and no AI decides them: the agent and the MCP tools only read and report them. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Everything runs on Atlassian: Forge functions, Forge storage, and Jira's REST API. There's no external backend and no egress. The CI gate is a Forge web trigger whose answers are fixed in the manifest. Verdicts come from deterministic code, and no AI decides them: the agent and the MCP tools only read and report them. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 The production version, 3.5.0, is eligible for Atlassian's Runs on Atlassian program.
 

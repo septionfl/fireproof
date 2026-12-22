@@ -163,9 +163,9 @@ test("a changed artifact whose first claim is evaluated gets that check only, as
   expect(await repo.listCheckRuns(intent)).toEqual([]);
 });
 
-// As the README states it: a claim whose rule the engine does not evaluate gets no check. After a
-// new revision it is still "Insufficient context" with its explanation, at the new revision, its
-// history names the CI pipeline, and it blocks the gate as every UNKNOWN does.
+// As docs/CI_GATE.md states it: a claim whose rule the engine does not evaluate gets no check.
+// After a new revision it is still "Insufficient context" with its explanation, at the new
+// revision, its history names the CI pipeline, and it blocks the gate as every UNKNOWN does.
 test("after a new revision, a claim whose rule is not evaluated stays insufficient context at that revision and blocks the gate", async () => {
   const site = await siteWith(buildMaxBundle());
   const { intent, body } = await changedMax01(site);

@@ -46,7 +46,7 @@ test("the site is the host name of the tenant of the cloud id, over https, and J
   expect(reached.gatewayFailures).toEqual([]);
 });
 
-// Decided 18 Dec: the gateway first, and the server info of Jira when the gateway gives no site.
+// The gateway first, and the server info of Jira when the gateway gives no site.
 // A host name becomes the start of every link, so only a host name is taken.
 test.each<{ name: string; cloudId?: string; gateway: () => Promise<Response>; failure: SourceFailure }>([
   { name: "an answer that is no success", cloudId: "synthetic-cloud-id", gateway: answering({ message: "synthetic" }, 403), failure: { reason: "REQUEST_REFUSED", status: 403 } },

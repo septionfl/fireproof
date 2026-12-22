@@ -4560,7 +4560,7 @@ const MODALS_LEFT_OPEN: { modal: string; open: (page: Page) => Promise<Kept[]>; 
   },
 ];
 
-// "dibatalkan atau dilepas": the tests above cancel the modal first, so its token alone refuses the
+// Cancelled or left: the tests above cancel the modal first, so its token alone refuses the
 // confirmation. Here the modal is open when its screen is taken away, as for the modals of a
 // finding. Of 1000 runs of the property test, only one comes to this order, so it is held here.
 test.each(MODALS_LEFT_OPEN)("the callbacks of $modal begin nothing after its screen was left with the modal open", async ({ open, leave }) => {
@@ -5274,7 +5274,7 @@ test("the panel of a finding whose claim has no name has the path in its heading
   expect(textsOf(panel, "Text")).not.toContain("MedicationRequest.intent");
 });
 
-// The section of the CI gate in Settings, with its approved copy.
+// The section of the CI gate in Settings, with its copy.
 const CI_GATE_INTRO =
   "Let a CI pipeline ask ContextGuard whether a release can go ahead. The build passes only when no finding needs action or context. A pipeline can also send a changed artifact, which ContextGuard checks before it answers.";
 const REVOKE_QUESTION = "Pipelines that use this token will fail until you create a new one.";

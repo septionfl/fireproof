@@ -13,14 +13,14 @@ import { fakeKv } from "../helpers/fake-kv";
 import { seqGen } from "../helpers/generation-ids";
 import { buildMaxBundle } from "../helpers/max-bundle";
 
-// The reads of app storage in one call of the CI gate, which the README states under the limits of
-// the gate. Forge counts the reads of an installation in requests of 10 KB, at most 4000 a minute,
-// shared with the screens and the connector, and rounds the size of a request up to the next
-// 10 KB (reference "KVS and Custom Entity Store limits", read 20 Dec 2026). The size of a read is
-// taken as the length of the JSON of its key and value, as tests/connector/reads-of-a-sync.test.ts
-// takes it; what Forge counts as the size of an answer is not shown. A key without a value is a
-// read too, and so is the second read of each key that was missing, which shows that what was read
-// held at one moment.
+// The reads of app storage in one call of the CI gate, which docs/CI_GATE.md states under the
+// limits of the gate. Forge counts the reads of an installation in requests of 10 KB, at most 4000
+// a minute, shared with the screens and the connector, and rounds the size of a request up to the
+// next 10 KB (reference "KVS and Custom Entity Store limits", read 20 Dec 2026). The size of a
+// read is taken as the length of the JSON of its key and value, as
+// tests/connector/reads-of-a-sync.test.ts takes it; what Forge counts as the size of an answer is
+// not shown. A key without a value is a read too, and so is the second read of each key that was
+// missing, which shows that what was read held at one moment.
 
 const TOKEN = `cg1_${"R".repeat(43)}`;
 const NOW = "2026-12-20T13:00:00.000Z";
@@ -73,7 +73,7 @@ test("a call of the gate for the demo bundle makes 26 get operations, in 26 requ
 });
 
 // The numbers above are of an assessment that was just imported. A check stores records that the
-// gate reads, so they grow after a check or a revalidation, as the README states.
+// gate reads, so they grow after a check or a revalidation, as docs/CI_GATE.md states.
 async function checksReleaseOrder(deps: AppDeps, assessmentId: string, revision?: unknown): Promise<void> {
   const assessment = await deps.repo.getAssessment(assessmentId);
   const mapping = assessment?.mappings.find((candidate) => candidate.artifactName === "release-order");

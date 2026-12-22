@@ -12,7 +12,7 @@ Traceability, baselines and suspect links already exist. The difference is decid
 
 ## 3. Did the official change cause a regression?
 
-No. The requester change is a relaxation, and ContextGuard reports it as one: no false alarm. The tightening shown is clearly labelled synthetic.
+No. The requester change is a relaxation, and ContextGuard reports it as one. The tightening in the sample is synthetic and labelled as such.
 
 ## 4. Is the demo hard-coded?
 
@@ -28,7 +28,7 @@ No. Verdicts are deterministic; the Rovo agent only translates the codes.
 
 ## 7. How much time does it save?
 
-Not measured, so not claimed. What ContextGuard offers is coordination, and findings that are resolved only on new evidence.
+That hasn't been measured, so no figure is claimed. ContextGuard shows which evidence still holds and which claims need a new check, and it keeps a finding open until a check passes.
 
 ## 8. Does it handle patient data?
 

@@ -1,7 +1,6 @@
 # ContextGuard release gate (read-only): the pipeline asks whether an assessment of a Jira project
-# passes. See "Use ContextGuard as a release gate in CI" in the README. The answer is for the
-# assessment as it is stored when the gate is asked, whoever wrote it last: a revalidation in the
-# app, or a pipeline that sent an artifact.
+# passes. See docs/CI_GATE.md. The answer is for the assessment as it is stored when the gate is
+# asked, whoever wrote it last: a revalidation in the app, or a pipeline that sent an artifact.
 #
 # The URL of the gate and the token are secrets: whoever has the URL can send tokens to it, and
 # every call with a token of the right form costs at least one read of the app storage of the Jira
