@@ -708,8 +708,8 @@ test.each(["CREATED", "UPDATED"])("a %s that does not get the lease within its t
 // Every read and write of the storage, and the request for the schedule, is answered after a given
 // number of milliseconds, and the clock of the change goes on with them and with every pause.
 // Operations that begin together end together, as a batch of deletes does. The tests that time a
-// change give each of them 400 ms, a value chosen for the simulation, not a measurement; the README
-// gives their times under "Limits of the connector".
+// change give each of them 400 ms, a value chosen for the simulation, not a measurement;
+// docs/TEAMWORK_GRAPH.md gives their times under "Limits of the connector".
 type SlowConnector = { deps: ConnectorDeps; elapsed(): number };
 
 function slowConnectorOf(connector: Connector, startsAt: string, latencyMs: number): SlowConnector {
@@ -782,8 +782,8 @@ async function tombstonesOfEarlierDeleted(kv: FakePrefixKv, count: number, delet
 // dead. The lease of the window before is free 10 seconds after the start, so the CREATED gets it
 // at its fourth try, its last. It reads the tombstones 8 at a time, so every 8 of them add one
 // read. The function of a change has 25 seconds (Forge, invocation limits), and 183 tombstones are
-// the most after which such a CREATED ends within them. The README gives these times under "Limits
-// of the connector".
+// the most after which such a CREATED ends within them. docs/TEAMWORK_GRAPH.md gives these times
+// under "Limits of the connector".
 const MOST_TOMBSTONES_WITHIN_25_SECONDS = 183;
 
 test.each([
@@ -1151,8 +1151,8 @@ test("a second connection has a task of its own", async () => {
 
 // An answer of the orchestration has an error or has none. The connection and its TaskInfo are
 // stored before the request, and nothing removes them when it fails, so a run of the task, which
-// Atlassian sends when it scheduled the task though its answer was lost, syncs. The README states
-// this under "Limits of the connector".
+// Atlassian sends when it scheduled the task though its answer was lost, syncs.
+// docs/TEAMWORK_GRAPH.md states this under "Limits of the connector".
 test("a schedule that Teamwork Graph refuses fails the change and is logged, and keeps the connection and its task, whose run syncs", async () => {
   const { deps, graph, kv, lines } = connectorOf(findingsForGraph(7));
   graph.failEvery("scheduleOrUpdateTask");

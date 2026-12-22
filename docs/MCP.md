@@ -6,7 +6,7 @@ ContextGuard has an MCP server, `contextguard-mcp`, named "ContextGuard". It off
 | --- | --- | --- | --- |
 | `check-medication-request` | Checks 1 to 8 FHIR R4 MedicationRequest resources against `MedicationRequest.requester` (with us-core-21) in US Core 3.1.1 and 6.1.0, and says per version whether each passes. | Only the resources it's given. It reads no Jira data and stores nothing. | "Does this MedicationRequest still pass the requester rule in US Core 6.1.0?" |
 | `get-release-gate` | Says whether the newest assessment of a Jira project passes the release gate, which verdicts block it, and the next step for each finding that needs attention. | The newest ContextGuard assessment of the project, and the status of its work items in Jira. | "Can the release of project MHI go ahead?" |
-| `get-assessment-status` | Reads the newest assessment of a Jira project as codes: verdicts, groups, reason codes, and the status of the work items. It's the same action that the Rovo agent uses. | The newest ContextGuard assessment of the project, and the status of its work items in Jira. | "Which claims need action after the upgrade, and why?" |
+| `get-assessment-status` | Reads the newest assessment of a Jira project as codes: verdicts, groups, reason codes, and the status of the work items. It's the same action that the Rovo agent uses, so the agent answers for the newest assessment too, whichever one is open on the page. | The newest ContextGuard assessment of the project, and the status of its work items in Jira. | "Which claims need action after the upgrade, and why?" |
 
 Use synthetic or test data only. ContextGuard doesn't detect patient data.
 

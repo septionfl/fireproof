@@ -87,8 +87,8 @@ test("right after the import of the demo, a POST of the fixed artifact of releas
   expect(await storageOfAPost(await imported(DEMO), "release-order", FIXED)).toEqual({ output: "gate-pass", gets: 44, requestsOf10Kb: 44, sets: 10 });
 });
 
-// The order of builds of the demo (README): right after the import, the first build sends the
-// artifact of release-order as the bundle has it, and the second the fixed one.
+// The order of builds of the demo (docs/CI_GATE.md): right after the import, the first build sends
+// the artifact of release-order as the bundle has it, and the second the fixed one.
 test("in the order of builds of the demo, the first build makes 49 get and 7 set operations, and the second 46 get and 10 set", async () => {
   const site = await imported(DEMO);
 

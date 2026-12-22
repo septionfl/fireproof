@@ -63,7 +63,7 @@ test("the web trigger of the CI gate is static, with the outputs of the gate and
 });
 
 // A body in single quotes is the text as it is only while it holds no single quote, and each is
-// JSON that the example of the README reads with jq.
+// JSON that the example workflows read with jq.
 test.each(OUTPUTS)("the body of $key is JSON in at most 1024 characters", ({ body }) => {
   expect(body).not.toContain("'");
   expect(body.length).toBeLessThanOrEqual(1024);
